@@ -1,9 +1,10 @@
 // Shared by the Outcomes graduates table and the External lists (OutreachLists).
 import { useState, useEffect, type MouseEvent } from 'react';
-import { AlertCircle, Briefcase, CheckCircle, Loader2, Mail, MailX, Phone, PhoneMissed, Send } from 'lucide-react';
+import { AlertCircle, Briefcase, CheckCircle, Loader2, Mail, MailX, Phone, PhoneMissed, PhoneOutgoing, Send, X } from 'lucide-react';
 import { formatDisplayDate } from '../lib/dateUtils';
 import { employmentTypeLabel, type OutcomeTrackingStatus } from '../lib/employmentTypes';
 import { formatPhoneDisplay, formatPhoneForCall } from '../lib/contactUtils';
+import { formatClaimAge, formatClaimerShortName, type OutcomeCallClaim } from '../lib/callClaims';
 import { useIsMobile } from '../hooks/useScreenSize';
 
 const pillCls = 'inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full';
@@ -116,7 +117,17 @@ export function CallMarkButton({ status, calledAt, busy, onToggle, name }: {
  * Shows a formatted phone number. On desktop (with a mouse) clicking copies it to the
  * clipboard and briefly displays "Copied"; on mobile/touch it dials via tel:.
  */
-export function PhoneLink({ phone }: { phone: string | null | undefined }) {
+export function PhoneLink({
+    phone,
+    onInteract,
+    blockedByColleague = false,
+}: {
+    phone: string | null | undefined;
+    /** Called when the user clicks to copy (desktop) or tap to dial (mobile). */
+    onInteract?: () => void;
+    /** When true, intercepts the click so the parent can show a takeover confirmation first. */
+    blockedByColleague?: boolean;
+}) {
     const isMobile = useIsMobile();
     const [phoneCopied, setPhoneCopied] = useState(false);
 
@@ -144,15 +155,27 @@ export function PhoneLink({ phone }: { phone: string | null | undefined }) {
                 href={telUrl}
                 onClick={e => {
                     e.stopPropagation();
+                    if (blockedByColleague) {
+                        e.preventDefault();
+                        onInteract?.();
+                        return;
+                    }
                     if (copiesPhone) {
                         e.preventDefault();
                         copyPhone(display);
                     }
+                    onInteract?.();
                 }}
                 className={`inline-flex items-center gap-1 text-xs tabular-nums transition-colors truncate ${
                     phoneCopied ? 'text-status-confirmed font-semibold' : 'text-muted hover:text-brand-500'
                 }`}
-                title={copiesPhone ? 'Click to copy the number' : 'Click to call'}
+                title={
+                    blockedByColleague
+                        ? 'A colleague is currently calling this person'
+                        : copiesPhone
+                            ? 'Click to copy the number'
+                            : 'Click to call'
+                }
             >
                 <Phone size={10} className="shrink-0" />
                 <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : display}</span>
@@ -165,6 +188,153 @@ export function PhoneLink({ phone }: { phone: string | null | undefined }) {
             <Phone size={10} className="shrink-0" />
             <span className="truncate">{display}</span>
         </span>
+    );
+}
+
+/**
+ * Live presence pill shown on a row while someone is actively calling that person.
+ * Own claim includes an inline release (×) button; colleague claim shows who & since when.
+ */
+export function CallClaimBadge({
+    claim,
+    isMine,
+    nowMs,
+    onRelease,
+    onTakeOver,
+}: {
+    claim: OutcomeCallClaim;
+    isMine: boolean;
+    nowMs?: number;
+    onRelease?: () => void;
+    onTakeOver?: () => void;
+}) {
+    const shortName = formatClaimerShortName(claim.claimer_name);
+    const age = formatClaimAge(claim.claimed_at, nowMs);
+
+    if (isMine) {
+        return (
+            <span
+                className="inline-flex items-center gap-1 text-[11px] font-bold pl-2 pr-1 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 shrink-0"
+                title={`Claimed by you (${age}) — colleagues see this person as in progress`}
+            >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" aria-hidden />
+                <span>You&apos;re calling</span>
+                {onRelease && (
+                    <button
+                        type="button"
+                        onClick={e => {
+                            e.stopPropagation();
+                            onRelease();
+                        }}
+                        aria-label="Release call claim"
+                        title="Release claim"
+                        className="ml-0.5 p-0.5 rounded-full hover:bg-emerald-500/20 transition-colors cursor-pointer"
+                    >
+                        <X size={10} />
+                    </button>
+                )}
+            </span>
+        );
+    }
+
+    if (onTakeOver) {
+        return (
+            <button
+                type="button"
+                onClick={e => {
+                    e.stopPropagation();
+                    onTakeOver();
+                }}
+                title={`${claim.claimer_name || shortName} started calling ${age}. Click to take over if needed.`}
+                className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-colors shrink-0 cursor-pointer"
+            >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" aria-hidden />
+                <span>Calling · {shortName}</span>
+            </button>
+        );
+    }
+
+    return (
+        <span
+            title={`${claim.claimer_name || shortName} started calling ${age}`}
+            className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 shrink-0"
+        >
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" aria-hidden />
+            <span>Calling · {shortName}</span>
+        </span>
+    );
+}
+
+/**
+ * Compact desktop action button so someone reading a number off-screen to dial on a desk phone
+ * can claim/release a row in one click without needing to copy the number or open Edit.
+ */
+export function CallingToggleButton({
+    name,
+    isMine,
+    colleagueClaim,
+    busy,
+    onToggle,
+}: {
+    name: string;
+    isMine: boolean;
+    colleagueClaim: OutcomeCallClaim | null;
+    busy?: boolean;
+    onToggle: () => void;
+}) {
+    const click = (e: MouseEvent) => {
+        e.stopPropagation();
+        if (!busy) onToggle();
+    };
+
+    if (isMine) {
+        return (
+            <button
+                type="button"
+                onClick={click}
+                disabled={busy}
+                aria-pressed="true"
+                aria-label={`Release call lock for ${name}`}
+                title="You're calling this person — click to release"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+            >
+                {busy ? <Loader2 size={12} className="animate-spin" /> : <PhoneOutgoing size={12} />}
+                <span className="hidden lg:inline">Calling</span>
+                <X size={11} className="opacity-75" />
+            </button>
+        );
+    }
+
+    if (colleagueClaim) {
+        const shortName = formatClaimerShortName(colleagueClaim.claimer_name);
+        return (
+            <button
+                type="button"
+                onClick={click}
+                disabled={busy}
+                aria-label={`${shortName} is calling ${name}. Click to take over`}
+                title={`${colleagueClaim.claimer_name || shortName} is calling — click to take over`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+            >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" aria-hidden />
+                <span className="hidden lg:inline">{shortName}</span>
+            </button>
+        );
+    }
+
+    return (
+        <button
+            type="button"
+            onClick={click}
+            disabled={busy}
+            aria-pressed="false"
+            aria-label={`Mark ${name} as currently calling`}
+            title="Dialing on a separate phone? Click to mark as calling so colleagues don't call at the same time"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-emerald-700 dark:hover:text-emerald-300 bg-surface-elevated/60 hover:bg-emerald-500/10 border border-border-subtle hover:border-emerald-500/35 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
+        >
+            {busy ? <Loader2 size={12} className="animate-spin" /> : <PhoneOutgoing size={12} />}
+            <span className="hidden lg:inline">Calling</span>
+        </button>
     );
 }
 

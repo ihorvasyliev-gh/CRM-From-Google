@@ -512,6 +512,7 @@ export function MobileRowActions({
     status,
     calledAt,
     callBusy,
+    blockedByColleague = false,
     onDial,
     onToggleNoAnswer,
     onEdit,
@@ -521,6 +522,7 @@ export function MobileRowActions({
     status: OutcomeTrackingStatus;
     calledAt: string | null | undefined;
     callBusy: boolean;
+    blockedByColleague?: boolean;
     onDial: () => void;
     onToggleNoAnswer: () => void;
     onEdit: () => void;
@@ -539,13 +541,20 @@ export function MobileRowActions({
                     href={telUrl}
                     onClick={e => {
                         e.stopPropagation();
+                        if (blockedByColleague) {
+                            e.preventDefault();
+                        }
                         onDial();
                     }}
-                    aria-label={`Call ${name}`}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/20 active:scale-[0.98] transition-all whitespace-nowrap"
+                    aria-label={blockedByColleague ? `Take over call for ${name}` : `Call ${name}`}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-xs font-semibold border active:scale-[0.98] transition-all whitespace-nowrap ${
+                        blockedByColleague
+                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/20'
+                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                    }`}
                 >
                     <Phone size={13} aria-hidden />
-                    <span>Call</span>
+                    <span>{blockedByColleague ? 'In call' : 'Call'}</span>
                 </a>
             )}
 

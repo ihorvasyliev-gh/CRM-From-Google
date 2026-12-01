@@ -222,6 +222,13 @@ export function useGlobalRealtimeSync() {
                     () => {
                         queueInvalidation(['outreach_lists']);
                     }
+                )
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'outcome_call_claims' },
+                    () => {
+                        queueInvalidation(['outcome_call_claims']);
+                    }
                 );
         }
 

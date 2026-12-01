@@ -719,4 +719,46 @@ describe('OutcomesList', () => {
         expect(await screen.findByText('Edit Employment Status')).toBeInTheDocument();
         expect(screen.getByLabelText('Select Cara Collins')).not.toBeChecked();
     });
+
+    it('supports desktop Calling toggle (1 claim at a time) and Focus Call Mode queue', async () => {
+        renderOutcomes();
+        expect(await screen.findByText('Cara Collins')).toBeInTheDocument();
+
+        // Toggle "Calling" on Cara (desktop button) — marks row as "You're calling"
+        const caraRow = screen.getByText('Cara Collins').closest('tr')!;
+        fireEvent.click(within(caraRow).getByRole('button', { name: 'Mark Cara Collins as currently calling' }));
+        expect(await within(caraRow).findByText("You're calling")).toBeInTheDocument();
+
+        // Toggling "Calling" on Eva automatically releases Cara (1 active claim per caller)
+        const evaRow = screen.getByText('Eva Egan').closest('tr')!;
+        fireEvent.click(within(evaRow).getByRole('button', { name: 'Mark Eva Egan as currently calling' }));
+        expect(await within(evaRow).findByText("You're calling")).toBeInTheDocument();
+        expect(within(caraRow).queryByText("You're calling")).not.toBeInTheDocument();
+
+        // Release Eva manually
+        fireEvent.click(within(evaRow).getByRole('button', { name: 'Release call lock for Eva Egan' }));
+        expect(within(evaRow).queryByText("You're calling")).not.toBeInTheDocument();
+
+        // Launch Focus Call Mode: Cara (s3), Eva (s5), and Frank (s6) are uncalled with phones; David (s4) already called
+        const startButtons = screen.getAllByRole('button', { name: /Start calling/i });
+        expect(startButtons[0]).toHaveTextContent('3');
+        fireEvent.click(startButtons[0]);
+
+        const dialog = await screen.findByRole('dialog');
+        expect(within(dialog).getByText('Cara Collins')).toBeInTheDocument();
+        expect(within(dialog).getByText('086 333 4444')).toBeInTheDocument();
+
+        // Skip Cara -> advances to Eva Egan
+        fireEvent.click(within(dialog).getByRole('button', { name: /Skip/i }));
+        expect(await within(dialog).findByText('Eva Egan')).toBeInTheDocument();
+
+        // Skip Eva -> advances to Frank Flynn
+        fireEvent.click(within(dialog).getByRole('button', { name: /Skip/i }));
+        expect(await within(dialog).findByText('Frank Flynn')).toBeInTheDocument();
+
+        // Skip Frank -> queue complete with option to revisit skipped
+        fireEvent.click(within(dialog).getByRole('button', { name: /Skip/i }));
+        expect(await within(dialog).findByText('Queue complete')).toBeInTheDocument();
+        expect(within(dialog).getByRole('button', { name: /Revisit 3 skipped/i })).toBeInTheDocument();
+    });
 });

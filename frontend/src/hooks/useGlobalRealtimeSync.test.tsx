@@ -106,7 +106,7 @@ describe('useGlobalRealtimeSync', () => {
         );
     });
 
-    it('invalidates sessions, reminders, and opt-outs on invite_dates and email_opt_outs events', () => {
+    it('invalidates sessions, reminders, call claims, and opt-outs on realtime events', () => {
         const { invalidatedKeys } = setup();
 
         act(() => {
@@ -114,12 +114,14 @@ describe('useGlobalRealtimeSync', () => {
             handlers.email_opt_outs({ eventType: 'INSERT' });
             handlers.pdf_form_templates({ eventType: 'UPDATE' });
             handlers.certificate_templates({ eventType: 'UPDATE' });
+            handlers.outcome_call_claims({ eventType: 'INSERT' });
         });
         act(() => { vi.advanceTimersByTime(250); });
 
         expect(invalidatedKeys()).toEqual(expect.arrayContaining([
             'course_sessions', 'reminders_sent', 'reminders_tomorrow_sent',
             'email_opt_outs', 'pdf_form_templates', 'certificate_templates',
+            'outcome_call_claims',
         ]));
     });
 
