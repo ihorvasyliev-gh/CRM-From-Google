@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { useOptionalAuth } from '../contexts/AuthContext';
+import { supabase } from '../lib/supabase';
+import { subscribeWithRetry } from '../lib/realtimeSync';
 import {
     CALL_CLAIM_HEARTBEAT_MS,
     CALL_CLAIM_SWEEP_MS,
@@ -22,6 +25,9 @@ import {
 
 export const CALL_CLAIMS_KEY_PREFIX = 'outcome_call_claims';
 export const callClaimsKey = (targetType: CallClaimTargetType) => [CALL_CLAIMS_KEY_PREFIX, targetType] as const;
+
+/** Lightweight safety-net poll while Outcomes is visible, in case WebSockets are blocked or drop silently. */
+const CALL_CLAIMS_FALLBACK_POLL_MS = 10_000;
 
 export interface TargetClaimState {
     claim: OutcomeCallClaim | null;
@@ -82,10 +88,14 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
         return (meta?.full_name || meta?.name || user?.email || 'You').trim();
     }, [user]);
 
-    const { data } = useQuery<CallClaimsFetchResult>({
+    const { data, dataUpdatedAt } = useQuery<CallClaimsFetchResult>({
         queryKey: callClaimsKey(targetType),
         queryFn: () => fetchCallClaims(targetType),
-        staleTime: 30_000,
+        staleTime: 0,
+        refetchOnWindowFocus: true,
+        refetchOnReconnect: true,
+        refetchInterval: query => (query.state.data?.available ? CALL_CLAIMS_FALLBACK_POLL_MS : false),
+        refetchIntervalInBackground: false,
         retry: false,
     });
 
@@ -95,6 +105,55 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
     // Local fallback claim so Call Mode & row highlighting still work before migration 102 runs
     const [localClaim, setLocalClaim] = useState<OutcomeCallClaim | null>(null);
     const [nowMs, setNowMs] = useState<number>(() => Date.now());
+    const effectiveNowMs = Math.max(nowMs, dataUpdatedAt || 0);
+
+    // Dedicated realtime channel for instant multi-caller sync:
+    // 1. Broadcast ping (~50ms over WebSocket, carries no PII — triggers an RLS-checked DB refetch)
+    // 2. Dedicated postgres_changes listener on outcome_call_claims (independent of global_sync)
+    const channelRef = useRef<RealtimeChannel | null>(null);
+
+    const broadcastClaimChanged = useCallback(() => {
+        const ch = channelRef.current;
+        if (!ch || typeof ch.send !== 'function') return;
+        void ch.send({
+            type: 'broadcast',
+            event: 'claim_changed',
+            payload: { targetType, ts: Date.now() },
+        });
+    }, [targetType]);
+
+    useEffect(() => {
+        if (!available) return;
+        if (typeof supabase.channel !== 'function' || typeof supabase.removeChannel !== 'function') return;
+
+        const key = callClaimsKey(targetType);
+        const triggerRefresh = () => {
+            setNowMs(Date.now());
+            void queryClient.invalidateQueries({ queryKey: key });
+        };
+
+        const channelName = `outcome_call_claims:${targetType}`;
+        const stop = subscribeWithRetry(() => {
+            const ch = supabase
+                .channel(channelName, { config: { broadcast: { self: false } } })
+                .on('broadcast', { event: 'claim_changed' }, triggerRefresh)
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'outcome_call_claims' },
+                    triggerRefresh,
+                );
+            channelRef.current = ch;
+            return ch;
+        }, channelName);
+
+        // Also refetch immediately whenever this channel connects/re-mounts (e.g. returning to Outcomes tab)
+        triggerRefresh();
+
+        return () => {
+            channelRef.current = null;
+            stop();
+        };
+    }, [available, targetType, queryClient]);
 
     const rawClaims = useMemo(() => {
         if (available) return serverRows;
@@ -115,7 +174,7 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
         let mine: OutcomeCallClaim | null = null;
 
         for (const c of rawClaims) {
-            if (!isClaimActive(c, nowMs)) continue;
+            if (!isClaimActive(c, effectiveNowMs)) continue;
             byId.set(c.target_id, c);
             if (isOwnClaim(c, userId, sessionId)) {
                 mine = c;
@@ -131,7 +190,7 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
             myClaim: mine,
             activeColleagues: Array.from(colleagueNames),
         };
-    }, [rawClaims, nowMs, userId, sessionId]);
+    }, [rawClaims, effectiveNowMs, userId, sessionId]);
 
     const patchCacheWithClaim = useCallback((nextClaim: OutcomeCallClaim, isMineClaim: boolean) => {
         setNowMs(Date.now());
@@ -207,18 +266,21 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
         }
         if (res.status === 'claimed') {
             patchCacheWithClaim(res.claim, true);
+            broadcastClaimChanged();
         } else if (res.status === 'conflict') {
             patchCacheWithClaim(res.claim, false);
         }
         return res;
-    }, [available, targetType, userId, sessionId, myDisplayName, patchCacheWithClaim]);
+    }, [available, targetType, userId, sessionId, myDisplayName, patchCacheWithClaim, broadcastClaimChanged]);
 
     const claimNext = useCallback(async (candidateIds: string[]): Promise<ClaimNextCallResult> => {
         if (candidateIds.length === 0) {
             setLocalClaim(null);
             removeOwnFromCache();
             if (available) {
-                void releaseOutcomeCall({ sessionId, targetType }).catch(() => {});
+                void releaseOutcomeCall({ sessionId, targetType })
+                    .then(() => broadcastClaimChanged())
+                    .catch(() => {});
             }
             return { status: 'empty' };
         }
@@ -247,11 +309,13 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
         }
         if (res.status === 'claimed') {
             patchCacheWithClaim(res.claim, true);
+            broadcastClaimChanged();
         } else if (res.status === 'empty') {
             removeOwnFromCache();
+            broadcastClaimChanged();
         }
         return res;
-    }, [available, targetType, userId, sessionId, myDisplayName, patchCacheWithClaim, removeOwnFromCache]);
+    }, [available, targetType, userId, sessionId, myDisplayName, patchCacheWithClaim, removeOwnFromCache, broadcastClaimChanged]);
 
     const release = useCallback(async (targetId?: string): Promise<void> => {
         setLocalClaim(prev => {
@@ -263,10 +327,11 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
         if (!available) return;
         try {
             await releaseOutcomeCall({ sessionId, targetType, targetId });
+            broadcastClaimChanged();
         } catch (err) {
             console.warn('[useCallClaims] Could not release claim:', err);
         }
-    }, [available, sessionId, targetType, removeOwnFromCache]);
+    }, [available, sessionId, targetType, removeOwnFromCache, broadcastClaimChanged]);
 
     const getTargetClaim = useCallback((targetId: string): TargetClaimState => {
         const found = claimsById.get(targetId) ?? null;
@@ -281,7 +346,7 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
         otherClaimedIds,
         myClaim,
         activeColleagues,
-        nowMs,
+        nowMs: effectiveNowMs,
         getTargetClaim,
         claim,
         claimNext,
