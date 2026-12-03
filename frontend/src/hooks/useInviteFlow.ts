@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import type { EnrollmentRow } from './useEnrollments';
@@ -261,6 +261,8 @@ export function useInviteFlow({
     const [reminding, setReminding] = useState(false);
     const [copyingLink, setCopyingLink] = useState(false);
 
+    const fetchSeqRef = useRef(0);
+
     /** The course's upcoming dates; the next one is preselected unless a date was preset or picked meanwhile. */
     function showSavedDates(upcoming: string[], keepPreset = false) {
         setSavedInviteDates(upcoming);
@@ -270,6 +272,10 @@ export function useInviteFlow({
     }
 
     async function fetchCourseDates(courseId: string, keepPreset = false) {
+        const seq = ++fetchSeqRef.current;
+        if (courseId !== targetCourseId) {
+            setSavedInviteDates([]);
+        }
         setTargetCourseId(courseId);
         const today = todayISO();
         const { data, error } = await supabase
@@ -277,6 +283,7 @@ export function useInviteFlow({
             .select(SESSION_COLUMNS)
             .eq('course_id', courseId)
             .order('invite_date', { ascending: true });
+        if (seq !== fetchSeqRef.current) return;
         if (error) {
             console.warn('Course date schedules unavailable (is migration 79 applied?):', error);
             setScheduleSupported(false);
@@ -286,6 +293,7 @@ export function useInviteFlow({
                 .eq('course_id', courseId)
                 .gte('invite_date', today)
                 .order('invite_date', { ascending: true });
+            if (seq !== fetchSeqRef.current) return;
             showSavedDates(plain ? plain.map((d: { invite_date: string }) => d.invite_date) : [], keepPreset);
             return;
         }

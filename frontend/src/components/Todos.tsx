@@ -245,10 +245,12 @@ export default function Todos({
         }
     };
 
-    const handleSaveDetail = async (input: UpdateTodoInput) => {
+    const handleSaveDetail = async (input: UpdateTodoInput, options?: { silent?: boolean }) => {
         try {
             await updateTodo.mutateAsync(input);
-            toast.success('Changes saved');
+            if (!options?.silent) {
+                toast.success('Changes saved');
+            }
         } catch (err) {
             toast.error(errorMessage(err, 'Could not save changes'));
             throw err;

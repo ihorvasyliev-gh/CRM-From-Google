@@ -550,7 +550,7 @@ export function buildStatusEmailBodyHtml(statusLink: string, customConfig?: AppC
         </tr>
         <tr>
           <td style="padding:3px 10px 3px 0;vertical-align:top;font-size:14px;line-height:21px;color:#0284c7;width:14px;font-weight:bold;font-family:${font};">&bull;</td>
-          <td style="padding:3px 0;vertical-align:top;font-size:14px;line-height:21px;color:#0f172a;font-family:${font};">Is it full-time or part-time?</td>
+          <td style="padding:3px 0;vertical-align:top;font-size:14px;line-height:21px;color:#0f172a;font-family:${font};">What type of work is it? (Full-time, part-time, self-employed, or CE / TUS)</td>
         </tr>
       </table>
       <div style="font-size:13px;color:#0369a1;font-weight:bold;line-height:20px;margin-top:10px;">&#9201; Takes less than a minute &mdash; online or by replying to this email</div>

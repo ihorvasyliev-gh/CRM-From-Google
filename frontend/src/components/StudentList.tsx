@@ -386,7 +386,15 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
     async function openExistingStudent(id: string) {
         setStudentModalOpen(false);
         try {
-            setDetailStudent(await fetchStudent(id));
+            const existing = await fetchStudent(id);
+            if (onOpenStudentDetail) {
+                onOpenStudentDetail(existing, {
+                    onEdit: openEdit,
+                    onDelete: target => setDeleteTarget(target),
+                });
+            } else {
+                setDetailStudent(existing);
+            }
         } catch (err) {
             notify({ message: errorMessage(err, 'Could not open that student'), type: 'error' });
         }

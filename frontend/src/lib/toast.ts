@@ -9,6 +9,7 @@ export interface ToastData {
     action?: {
         label: string;
         onClick: () => void;
+        kind?: 'undo' | 'navigate' | 'default';
     };
     duration?: number;
 }

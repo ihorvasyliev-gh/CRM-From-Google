@@ -38,10 +38,11 @@ export default function ConfirmDateModal({ target, date, onDateChange, busy, onC
 
     // Places on the chosen date: the course's limit per date, counting the people being confirmed
     // (the ones already confirmed for that date are in the count already)
+    const targetCourseId = people[0]?.course_id;
     const maxCapacity = people[0]?.courses?.max_capacity ?? null;
     const day = date ? date.split('T')[0] : '';
     const joining = people.filter(e => !(e.status === 'confirmed' && (e.confirmed_date || '').split('T')[0] === day)).length;
-    const after = date ? getDateStats(date).confirmed + joining : 0;
+    const after = date ? getDateStats(date, targetCourseId).confirmed + joining : 0;
     const overBy = maxCapacity != null && date ? after - maxCapacity : 0;
 
     return (
@@ -93,7 +94,7 @@ export default function ConfirmDateModal({ target, date, onDateChange, busy, onC
                         <p id="confirm-saved-dates-label" className="block text-xs font-medium text-muted mb-2">Saved Course Dates</p>
                         <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                             {savedDates.map(d => {
-                                const stats = getDateStats(d);
+                                const stats = getDateStats(d, targetCourseId);
                                 const isSelected = date === d;
                                 return (
                                     <button
@@ -144,12 +145,12 @@ export default function ConfirmDateModal({ target, date, onDateChange, busy, onC
                         <span className="text-xs text-muted">On this date:</span>
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-status-confirmed">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            {getDateStats(date).confirmed}{maxCapacity != null ? `/${maxCapacity}` : ''} confirmed
+                            {getDateStats(date, targetCourseId).confirmed}{maxCapacity != null ? `/${maxCapacity}` : ''} confirmed
                         </span>
                         <span className="text-border-subtle">•</span>
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-status-invited">
                             <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-                            {getDateStats(date).pending} pending
+                            {getDateStats(date, targetCourseId).pending} pending
                         </span>
                     </div>
                 )}

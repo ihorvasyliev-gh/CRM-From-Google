@@ -90,6 +90,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     const courseName = courseId === 'all' ? null : courses.find(c => c.id === courseId)?.name ?? null;
 
     // The chosen course(s): every enrollment (to list ignored course runs), and the counted ones
+    const allReportable = useMemo(() => allEnrollments.filter(isReportable), [allEnrollments]);
     const scoped = useMemo(
         () => (courseId === 'all' ? allEnrollments : allEnrollments.filter(e => e.course_id === courseId)),
         [allEnrollments, courseId],
@@ -105,6 +106,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     // The figures render from deferred copies: the period buttons respond at once while the
     // page re-counts in the background
     const deferredCounted = useDeferredValue(counted);
+    const deferredAllReportable = useDeferredValue(allReportable);
     const deferredPeriod = useDeferredValue(period);
     const isStale = deferredCounted !== counted || deferredPeriod !== period;
 
@@ -117,6 +119,10 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     const inPeriod = useMemo(
         () => deferredCounted.filter(e => registeredIn(e, deferredPeriod) || completedIn(e, deferredPeriod)),
         [deferredCounted, deferredPeriod],
+    );
+    const inPeriodAllCourses = useMemo(
+        () => deferredAllReportable.filter(e => registeredIn(e, deferredPeriod) || completedIn(e, deferredPeriod)),
+        [deferredAllReportable, deferredPeriod],
     );
 
     // What the Outcomes page shows: everyone who ever completed a course, ignored runs included
@@ -268,7 +274,17 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                             </div>
                         }
                     >
-                        <MultiCourseCompletersTab allEnrollments={deferredCounted} filteredEnrollments={inPeriod} onOpenStudent={setSelectedStudent} />
+                        <MultiCourseCompletersTab
+                            allEnrollments={deferredAllReportable}
+                            filteredEnrollments={inPeriodAllCourses}
+                            onOpenStudent={student => {
+                                if (onOpenStudentDetail) {
+                                    onOpenStudentDetail(student.id);
+                                } else {
+                                    setSelectedStudent(student);
+                                }
+                            }}
+                        />
                     </Suspense>
                 )}
             </div>

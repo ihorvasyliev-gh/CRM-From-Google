@@ -233,12 +233,12 @@ function outcomeSentences(d: Insights): string[] {
     if (o.working > 0) {
         const notWorkingClause = o.notWorking > 0 ? `, while ${count(o.notWorking)} reported not working yet` : '';
         out.push(
-            `Based on the responses received, ${count(o.working)} of the ${count(o.asked)} surveyed graduates ` +
-            `(${percent(o.working, o.asked)}%) ${be(o.working)} confirmed to be working` +
+            `Based on the responses received, ${count(o.working)} of the ${count(o.responded)} respondents ` +
+            `(${percent(o.working, o.responded)}%, or ${percent(o.working, o.asked)}% of all ${count(o.asked)} surveyed) ${be(o.working)} confirmed to be working` +
             `${split.length ? ` (${listOf(split)})` : ''}${notWorkingClause}.`,
         );
     } else {
-        out.push(`None of the ${count(o.asked)} surveyed graduates (${count(o.responded)} answered) reported working yet.`);
+        out.push(`None of the ${count(o.responded)} respondents (${count(o.asked)} surveyed) reported working yet.`);
     }
     const namedFields = o.fields.filter(f => f.name !== 'Other' && f.name !== NOT_KNOWN);
     const multiFields = namedFields.filter(f => f.count >= 2).slice(0, 3);
@@ -359,7 +359,7 @@ function buildHighlights(d: Insights): ReportHighlights {
             );
         } else if (o.asked > 0 && o.responded > 0) {
             bullets.push(
-                `Post-course employment: ${count(o.working)} of ${count(o.asked)} surveyed graduates (${percent(o.working, o.asked)}%) ${be(o.working)} confirmed working (${count(o.responded)} responses).`,
+                `Post-course employment: ${count(o.working)} of ${count(o.responded)} respondents (${percent(o.working, o.responded)}%, or ${percent(o.working, o.asked)}% of ${count(o.asked)} surveyed) ${be(o.working)} confirmed working.`,
             );
         }
 
@@ -416,7 +416,7 @@ function buildHighlights(d: Insights): ReportHighlights {
         outcomesLead =
             `${count(o.asked)} of ${plural(o.graduates, 'graduate')} (${percent(o.asked, o.graduates)}%) were surveyed; ` +
             `${count(o.responded)} (${percent(o.responded, o.asked)}%) answered${awaiting > 0 ? ` (${count(awaiting)} awaiting reply)` : ''}, ` +
-            `and ${count(o.working)} of ${count(o.asked)} surveyed (${percent(o.working, o.asked)}%) ${be(o.working)} confirmed working` +
+            `and ${count(o.working)} of ${count(o.responded)} respondents (${percent(o.working, o.responded)}%, or ${percent(o.working, o.asked)}% of surveyed) ${be(o.working)} confirmed working` +
             `${o.working > 0 && split.length ? ` (${listOf(split)})` : ''}.` +
             `${o.responded < 10 ? ` Early indication based on ${plural(o.responded, 'response')}.` : ''}`;
     }

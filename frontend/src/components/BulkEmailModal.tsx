@@ -3,8 +3,10 @@ import {
     AlertTriangle,
     Check,
     CheckCircle2,
+    ChevronDown,
     Copy,
     ExternalLink,
+    Eye,
     FileCode2,
     Mail,
     Type,
@@ -19,6 +21,7 @@ import {
     subscribeBulkEmail,
     type BulkEmailPayload,
 } from '../lib/mailtoHelper';
+import { kbdLabel } from '../lib/platform';
 import { toast } from '../lib/toast';
 import { useLastPresent } from '../hooks/usePresence';
 import DialogLayer from './ui/DialogLayer';
@@ -26,16 +29,54 @@ import { Button } from './ui/Button';
 import Badge from './ui/Badge';
 import { calloutCls, eyebrowCls, panelCls, toneChipCls } from './ui/styles';
 
+/** Convert email HTML into a readable plain-text clipboard fallback. */
+function htmlToPlainText(html: string): string {
+    return html
+        .replace(/<style[\s\S]*?<\/style>/gi, '')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(p|div|tr|li|h[1-6])>/gi, '\n')
+        .replace(/<li[^>]*>/gi, '• ')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/&mdash;/gi, '—')
+        .replace(/&rarr;/gi, '→')
+        .replace(/&bull;/gi, '•')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+}
+
+async function writeHtmlToClipboard(html: string): Promise<void> {
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        const plain = htmlToPlainText(html) || 'Please view this email in an HTML-compatible client.';
+        await navigator.clipboard.write([
+            new ClipboardItem({
+                'text/html': new Blob([html], { type: 'text/html' }),
+                'text/plain': new Blob([plain], { type: 'text/plain' }),
+            }),
+        ]);
+    } else {
+        await navigator.clipboard.writeText(html);
+    }
+}
+
 /**
  * Global bulk-email helper modal.
  *
  * Mount once near the root of the app shell. Opens automatically whenever a
- * `mailto:` link would exceed Windows/Outlook's safe URL length limit (or when
- * Webmail mode is requested), offering one-click Webmail copy and safe desktop batches.
+ * `mailto:` link would exceed Windows/Outlook's safe URL length limit,
+ * offering one-click copy and safe desktop batches.
  */
 export default function BulkEmailModal() {
     const [payload, setPayload] = useState<BulkEmailPayload | null>(null);
     const [openedBatches, setOpenedBatches] = useState<Set<number>>(() => new Set());
+    const [expandedBatches, setExpandedBatches] = useState<Set<number>>(() => new Set());
+    const [clipboardState, setClipboardState] = useState<'html' | 'bcc' | 'subject'>('html');
+    const [previewOpen, setPreviewOpen] = useState(false);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -43,6 +84,9 @@ export default function BulkEmailModal() {
         return subscribeBulkEmail(next => {
             setPayload(next);
             setOpenedBatches(new Set());
+            setExpandedBatches(new Set());
+            setClipboardState('html');
+            setPreviewOpen(false);
             setCopiedKey(null);
         });
     }, []);
@@ -62,6 +106,7 @@ export default function BulkEmailModal() {
 
     if (!shown) return null;
 
+    const pasteKey = kbdLabel('Mod', 'V');
     const close = () => setPayload(null);
 
     const flashCopied = (key: string) => {
@@ -79,6 +124,7 @@ export default function BulkEmailModal() {
         }
         try {
             await navigator.clipboard.writeText(shown.emails.join('; '));
+            setClipboardState('bcc');
             flashCopied('all-bcc');
             toast.success(`Copied ${shown.emails.length} BCC email${shown.emails.length === 1 ? '' : 's'}`);
         } catch (err) {
@@ -90,6 +136,7 @@ export default function BulkEmailModal() {
     const handleCopySubject = async () => {
         try {
             await navigator.clipboard.writeText(shown.subject);
+            setClipboardState('subject');
             flashCopied('subject');
             toast.success('Subject copied');
         } catch (err) {
@@ -100,25 +147,25 @@ export default function BulkEmailModal() {
 
     const handleCopyHtmlBody = async () => {
         try {
-            if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
-                await navigator.clipboard.write([
-                    new ClipboardItem({
-                        'text/html': new Blob([shown.html], { type: 'text/html' }),
-                        'text/plain': new Blob(['Please view this email in an HTML-compatible client.'], { type: 'text/plain' }),
-                    }),
-                ]);
-            } else {
-                await navigator.clipboard.writeText(shown.html);
-            }
+            await writeHtmlToClipboard(shown.html);
+            setClipboardState('html');
             flashCopied('html-body');
-            toast.success('HTML email body copied — press Ctrl+V to paste');
+            toast.success(`HTML email body copied — press ${pasteKey} to paste`);
         } catch (err) {
             console.error('Failed to copy HTML body:', err);
             toast.error('Could not copy HTML email body');
         }
     };
 
-    const handleOpenBatch = (index: number, batch: string[]) => {
+    const handleOpenBatch = async (index: number, batch: string[]) => {
+        if (clipboardState !== 'html') {
+            try {
+                await writeHtmlToClipboard(shown.html);
+                setClipboardState('html');
+            } catch {
+                // Non-fatal: user can still click Re-copy HTML body
+            }
+        }
         const url = buildMailtoUrl(batch, shown.subject);
         mailtoLauncher.open(url);
         setOpenedBatches(prev => {
@@ -131,12 +178,22 @@ export default function BulkEmailModal() {
     const handleCopyBatchBcc = async (index: number, batch: string[]) => {
         try {
             await navigator.clipboard.writeText(batch.join('; '));
+            setClipboardState('bcc');
             flashCopied(`batch-${index}`);
             toast.success(`Copied Batch ${index + 1} (${batch.length} email${batch.length === 1 ? '' : 's'})`);
         } catch (err) {
             console.error('Failed to copy batch BCC:', err);
             toast.error('Could not copy batch emails');
         }
+    };
+
+    const toggleExpandBatch = (index: number) => {
+        setExpandedBatches(prev => {
+            const next = new Set(prev);
+            if (next.has(index)) next.delete(index);
+            else next.add(index);
+            return next;
+        });
     };
 
     const totalRecipients = shown.emails.length;
@@ -168,14 +225,25 @@ export default function BulkEmailModal() {
                         </p>
                     </div>
                 </div>
-                <button
-                    type="button"
-                    onClick={close}
-                    aria-label="Close"
-                    className="p-2 text-muted hover:text-primary hover:bg-surface-elevated rounded-lg transition-colors shrink-0 cursor-pointer"
-                >
-                    <X size={18} />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                        variant={previewOpen ? 'brand-soft' : 'ghost'}
+                        size="sm"
+                        onClick={() => setPreviewOpen(v => !v)}
+                        aria-expanded={previewOpen}
+                    >
+                        <Eye size={14} />
+                        <span className="hidden sm:inline">{previewOpen ? 'Hide preview' : 'Preview'}</span>
+                    </Button>
+                    <button
+                        type="button"
+                        onClick={close}
+                        aria-label="Close"
+                        className="p-2 text-muted hover:text-primary hover:bg-surface-elevated rounded-lg transition-colors shrink-0 cursor-pointer"
+                    >
+                        <X size={18} />
+                    </button>
+                </div>
             </div>
 
             {/* Body */}
@@ -199,6 +267,21 @@ export default function BulkEmailModal() {
                         )}
                     </p>
                 </div>
+
+                {previewOpen && (
+                    <section className={`${panelCls} overflow-hidden`} aria-label="Email preview">
+                        <div className="px-3.5 py-2 border-b border-border-subtle bg-surface-elevated/60 flex items-center justify-between text-xs text-muted">
+                            <span className="font-semibold text-primary">Rendered email preview</span>
+                            <span className="truncate max-w-[65%]">{shown.subject}</span>
+                        </div>
+                        <iframe
+                            title="Bulk email HTML preview"
+                            sandbox=""
+                            srcDoc={shown.html}
+                            className="w-full h-64 bg-white border-0"
+                        />
+                    </section>
+                )}
 
                 {/* Section 1: Webmail / One-Click Copy Mode */}
                 <section className={`${panelCls} p-4 space-y-3`}>
@@ -266,7 +349,7 @@ export default function BulkEmailModal() {
                             <div className="space-y-0.5">
                                 <p className={eyebrowCls}>Outlook Desktop Batches</p>
                                 <p className="text-xs text-muted">
-                                    Each batch stays within the safe {MAX_SAFE_MAILTO_LENGTH}-character link limit. Paste the HTML body with Ctrl+V in each draft.
+                                    Each batch stays within the safe {MAX_SAFE_MAILTO_LENGTH}-character link limit. Paste the HTML body with {pasteKey} in each draft.
                                 </p>
                             </div>
                             <Badge
@@ -281,53 +364,71 @@ export default function BulkEmailModal() {
                         <ul className="space-y-2">
                             {batches.map((batch, index) => {
                                 const opened = openedBatches.has(index);
+                                const expanded = expandedBatches.has(index);
                                 const copiedBatch = copiedKey === `batch-${index}`;
                                 return (
                                     <li
                                         key={`batch-${index}`}
-                                        className={`flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl border transition-colors ${
+                                        className={`p-3 rounded-xl border transition-colors space-y-2 ${
                                             opened
                                                 ? 'bg-success/5 border-success/25'
                                                 : 'bg-surface border-border-subtle'
                                         }`}
                                     >
-                                        <div className="flex items-center gap-2.5 min-w-0">
-                                            {opened ? (
-                                                <CheckCircle2 size={16} className="text-success shrink-0" aria-label="Opened" />
-                                            ) : (
-                                                <span className="w-4 h-4 rounded-full border border-border-strong inline-flex items-center justify-center text-[10px] font-bold text-muted shrink-0 tabular-nums">
-                                                    {index + 1}
-                                                </span>
-                                            )}
-                                            <div className="min-w-0">
-                                                <p className="text-xs sm:text-sm font-semibold text-primary tabular-nums">
-                                                    Batch {index + 1} ({batch.length} recipient{batch.length === 1 ? '' : 's'})
-                                                </p>
-                                                <p className="text-[11px] text-muted truncate max-w-[260px] sm:max-w-[320px]">
-                                                    {batch.slice(0, 3).join(', ')}
-                                                    {batch.length > 3 ? ` +${batch.length - 3} more` : ''}
-                                                </p>
+                                        <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                            <div className="flex items-center gap-2.5 min-w-0">
+                                                {opened ? (
+                                                    <CheckCircle2 size={16} className="text-success shrink-0" aria-label="Opened" />
+                                                ) : (
+                                                    <span className="w-4 h-4 rounded-full border border-border-strong inline-flex items-center justify-center text-[10px] font-bold text-muted shrink-0 tabular-nums">
+                                                        {index + 1}
+                                                    </span>
+                                                )}
+                                                <div className="min-w-0">
+                                                    <p className="text-xs sm:text-sm font-semibold text-primary tabular-nums">
+                                                        Batch {index + 1} ({batch.length} recipient{batch.length === 1 ? '' : 's'})
+                                                    </p>
+                                                    <p className="text-[11px] text-muted truncate max-w-[260px] sm:max-w-[320px]">
+                                                        {batch.slice(0, 3).join(', ')}
+                                                        {batch.length > 3 && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => toggleExpandBatch(index)}
+                                                                className="ml-1 inline-flex items-center gap-0.5 text-brand-600 dark:text-brand-400 font-semibold hover:underline cursor-pointer"
+                                                            >
+                                                                +{batch.length - 3} more
+                                                                <ChevronDown size={11} className={`transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                                                            </button>
+                                                        )}
+                                                    </p>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                <Button
+                                                    variant="secondary"
+                                                    size="sm"
+                                                    onClick={() => void handleCopyBatchBcc(index, batch)}
+                                                >
+                                                    {copiedBatch ? <Check size={13} className="text-success" /> : <Copy size={13} />}
+                                                    <span>Copy batch BCC</span>
+                                                </Button>
+                                                <Button
+                                                    variant={opened ? 'secondary' : 'primary'}
+                                                    size="sm"
+                                                    onClick={() => void handleOpenBatch(index, batch)}
+                                                >
+                                                    {opened ? <Check size={13} className="text-success" /> : <ExternalLink size={13} />}
+                                                    <span>{opened ? 'Opened' : 'Open in Email App'}</span>
+                                                </Button>
                                             </div>
                                         </div>
 
-                                        <div className="flex items-center gap-1.5 shrink-0">
-                                            <Button
-                                                variant="secondary"
-                                                size="sm"
-                                                onClick={() => void handleCopyBatchBcc(index, batch)}
-                                            >
-                                                {copiedBatch ? <Check size={13} className="text-success" /> : <Copy size={13} />}
-                                                <span>Copy batch BCC</span>
-                                            </Button>
-                                            <Button
-                                                variant={opened ? 'secondary' : 'primary'}
-                                                size="sm"
-                                                onClick={() => handleOpenBatch(index, batch)}
-                                            >
-                                                {opened ? <Check size={13} className="text-success" /> : <ExternalLink size={13} />}
-                                                <span>{opened ? 'Opened' : 'Open in Email App'}</span>
-                                            </Button>
-                                        </div>
+                                        {expanded && (
+                                            <div className="rounded-lg bg-surface-elevated/70 border border-border-subtle px-2.5 py-2 text-[11px] text-muted font-mono break-all max-h-28 overflow-y-auto">
+                                                {batch.join('; ')}
+                                            </div>
+                                        )}
                                     </li>
                                 );
                             })}
@@ -337,10 +438,25 @@ export default function BulkEmailModal() {
             </div>
 
             {/* Footer */}
-            <div className="flex items-center justify-between gap-2 px-5 sm:px-6 py-3.5 border-t border-border-subtle bg-surface-elevated/40 shrink-0">
-                <span className="text-xs text-muted">
-                    HTML template is already on your clipboard — press Ctrl+V in each draft.
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-5 sm:px-6 py-3.5 border-t border-border-subtle bg-surface-elevated/40 shrink-0">
+                {clipboardState === 'html' ? (
+                    <span className="text-xs text-muted">
+                        HTML template is on your clipboard — press {pasteKey} in each draft.
+                    </span>
+                ) : (
+                    <div className="flex items-center gap-2 text-xs text-status-requested font-medium">
+                        <span>
+                            Clipboard holds {clipboardState === 'bcc' ? 'BCC addresses' : 'the Subject'}.
+                        </span>
+                        <button
+                            type="button"
+                            onClick={() => void handleCopyHtmlBody()}
+                            className="font-semibold text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
+                        >
+                            Re-copy HTML body
+                        </button>
+                    </div>
+                )}
                 <Button variant="secondary" size="sm" onClick={close}>
                     Done
                 </Button>

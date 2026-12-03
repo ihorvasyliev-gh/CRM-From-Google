@@ -8,8 +8,11 @@ import LoginPage from './components/LoginPage';
 import BulkEmailModal from './components/BulkEmailModal';
 import { useConfirmationNotifier } from './hooks/useConfirmationNotifier';
 import { useGlobalRealtimeSync } from './hooks/useGlobalRealtimeSync';
-import { fullName, Student, StudentPayload } from './lib/types';
-import { createStudent, fetchStudent, fetchStudentByEmail } from './lib/students';
+import { fullName, Student, StudentFormData, StudentPayload } from './lib/types';
+import { createStudent, deleteStudent, fetchStudent, fetchStudentByEmail, updateStudent } from './lib/students';
+import { applyStudentChange } from './lib/studentCache';
+import ConfirmDialog from './components/ConfirmDialog';
+import { deleteStudentMessage } from './components/Students/studentListData';
 import MobileBottomNav from './components/MobileBottomNav';
 import MobileFloatingActions from './components/MobileFloatingActions';
 import { canManagePdfForms, getUserRole } from './lib/roles';
@@ -31,8 +34,9 @@ import { useGlobalHotkeys } from './hooks/useGlobalHotkeys';
 import { useNotificationBanner } from './hooks/useNotificationBanner';
 import type { NavigateFn, NavState } from './lib/navigation';
 import { kbdLabel, shortcutLabel } from './lib/platform';
-import { ENROLLMENTS_KEY } from './lib/enrollmentCache';
+import { ENROLLMENTS_KEY, removeCachedEnrollments } from './lib/enrollmentCache';
 import type { EnrollmentWithRelations } from './lib/documentRender';
+import type { EnrollmentRow } from './hooks/useEnrollments';
 
 // Lazy load heavy route components with retry logic to prevent "Failed to fetch dynamically imported module" errors
 const Dashboard = lazyWithRetry(() => import('./components/Dashboard'));
@@ -162,6 +166,8 @@ function App() {
     const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
     const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
     const [globalAddStudentOpen, setGlobalAddStudentOpen] = useState(false);
+    const [globalEditStudent, setGlobalEditStudent] = useState<StudentFormData | null>(null);
+    const [globalDeleteStudent, setGlobalDeleteStudent] = useState<Student | null>(null);
     const [globalEnrollModalOpen, setGlobalEnrollModalOpen] = useState(false);
     const [globalEnrollStudentId, setGlobalEnrollStudentId] = useState<string | undefined>();
     const [globalStudentDetail, setGlobalStudentDetail] = useState<Student | null>(null);
@@ -211,6 +217,8 @@ function App() {
         setCommandPaletteOpen(false);
         setShortcutsModalOpen(false);
         setGlobalAddStudentOpen(false);
+        setGlobalEditStudent(null);
+        setGlobalDeleteStudent(null);
         setGlobalEnrollModalOpen(false);
         setGlobalEnrollStudentId(undefined);
         setGlobalStudentDetail(null);
@@ -353,19 +361,91 @@ function App() {
         navigate,
         toggleCommandPalette: () => setCommandPaletteOpen(prev => !prev),
         toggleShortcuts: () => setShortcutsModalOpen(prev => !prev),
-        openAddStudent: () => setGlobalAddStudentOpen(true),
+        openAddStudent: () => openGlobalAddStudent(),
         openAddEnrollment: () => setGlobalEnrollModalOpen(true),
         toggleDarkMode,
         toggleDensity,
     });
 
-    const handleSaveNewStudent = async (formData: StudentPayload) => {
+    const openGlobalAddStudent = () => {
+        setGlobalEditStudent(null);
+        setGlobalAddStudentOpen(true);
+    };
+
+    const openGlobalEditStudent = (student: Student) => {
+        setGlobalEditStudent({
+            id: student.id,
+            first_name: student.first_name || '',
+            last_name: student.last_name || '',
+            email: student.email || '',
+            phone: student.phone || '',
+            address: student.address || '',
+            eircode: student.eircode || '',
+            dob: student.dob || '',
+        });
+        setGlobalAddStudentOpen(true);
+    };
+
+    const handleSaveGlobalStudent = async (formData: StudentPayload): Promise<Student | null> => {
+        const { id, ...fields } = formData;
+        if (id) {
+            const saved = await updateStudent(id, fields);
+            const normalizedFields = {
+                id,
+                first_name: fields.first_name,
+                last_name: fields.last_name,
+                email: fields.email ?? '',
+                phone: fields.phone ?? '',
+                address: fields.address ?? null,
+                eircode: fields.eircode ?? null,
+                dob: fields.dob ?? null,
+            };
+            const fallback: Student = {
+                ...(globalStudentDetail ?? {
+                    created_at: new Date().toISOString(),
+                }),
+                ...normalizedFields,
+            };
+            const updated = applyStudentChange(queryClient, saved ?? normalizedFields)
+                ?? saved
+                ?? fallback;
+            if (globalStudentDetail?.id === id) {
+                setGlobalStudentDetail(updated);
+            }
+            queryClient.invalidateQueries({ queryKey: ['students'] });
+            toast.success(`Saved changes to ${fullName(formData)}`);
+            setGlobalAddStudentOpen(false);
+            setGlobalEditStudent(null);
+            return updated;
+        }
         const created = await createStudent(formData);
         queryClient.invalidateQueries({ queryKey: ['students'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
         toast.success(`${fullName(formData)} added`);
         setGlobalAddStudentOpen(false);
         return created;
+    };
+
+    const handleConfirmGlobalDeleteStudent = async () => {
+        if (!globalDeleteStudent) return;
+        const target = globalDeleteStudent;
+        setGlobalDeleteStudent(null);
+        try {
+            await deleteStudent(target.id);
+        } catch (err) {
+            console.error('Failed to delete student:', err);
+            toast.error(`Could not delete ${fullName(target)}. Please try again.`);
+            return;
+        }
+        removeCachedEnrollments(queryClient, e => e.student_id === target.id);
+        queryClient.invalidateQueries({ queryKey: ['students'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
+        queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });
+        queryClient.invalidateQueries({ queryKey: ['outcomes_graduates'] });
+        if (globalStudentDetail?.id === target.id) {
+            closeStudentDetail();
+        }
+        toast.success(`Deleted ${fullName(target)}`);
     };
 
     // "Save and enroll": the new student, already chosen, in the enrollment dialog
@@ -739,7 +819,7 @@ function App() {
                                             onOpenStudentDetail={handleOpenStudentDetail}
                                             pendingApprovalsCount={pendingApprovalsCount}
                                             onOpenApprovals={() => setApprovalsModalOpen(true)}
-                                            onAddStudent={() => setGlobalAddStudentOpen(true)}
+                                            onAddStudent={() => openGlobalAddStudent()}
                                             onAddEnrollment={() => setGlobalEnrollModalOpen(true)}
                                         />
                                     )}
@@ -799,7 +879,7 @@ function App() {
                 have their own add button, and the other pages are not about adding */}
             {showFab && (
                 <MobileFloatingActions
-                    onOpenAddStudent={() => setGlobalAddStudentOpen(true)}
+                    onOpenAddStudent={() => openGlobalAddStudent()}
                     onOpenEnrollment={() => setGlobalEnrollModalOpen(true)}
                     isViewer={isViewer}
                 />
@@ -834,7 +914,7 @@ function App() {
                                 openStudentRecord(student);
                             }
                         }}
-                        onOpenAddStudent={() => setGlobalAddStudentOpen(true)}
+                        onOpenAddStudent={() => openGlobalAddStudent()}
                         onOpenApprovals={() => setApprovalsModalOpen(true)}
                         onOpenShortcuts={() => setShortcutsModalOpen(true)}
                         darkMode={darkMode}
@@ -859,16 +939,24 @@ function App() {
                 </Suspense>
             )}
 
-            {/* Global Add Student Modal */}
+            {/* Global Add / Edit Student Modal */}
             {addStudentMount.mounted && (
                 <Suspense fallback={null}>
                     <StudentModal
                         key={addStudentMount.key}
                         open={globalAddStudentOpen}
-                        student={null}
-                        onSave={handleSaveNewStudent}
-                        onSaveAndEnroll={enrollNewStudent}
-                        onClose={() => setGlobalAddStudentOpen(false)}
+                        student={globalEditStudent}
+                        onSave={handleSaveGlobalStudent}
+                        onSaveAndEnroll={globalEditStudent ? undefined : enrollNewStudent}
+                        onOpenExisting={studentId => {
+                            setGlobalAddStudentOpen(false);
+                            setGlobalEditStudent(null);
+                            void handleOpenStudentDetail(studentId);
+                        }}
+                        onClose={() => {
+                            setGlobalAddStudentOpen(false);
+                            setGlobalEditStudent(null);
+                        }}
                     />
                 </Suspense>
             )}
@@ -920,12 +1008,16 @@ function App() {
                         open={!!globalStudentDetail}
                         student={shownStudentDetail}
                         onClose={closeStudentDetail}
-                        onEdit={studentDetailActions?.onEdit}
-                        onDelete={studentDetailActions?.onDelete ? () => {
+                        onEdit={studentDetailActions?.onEdit ?? openGlobalEditStudent}
+                        onDelete={() => {
                             const target = shownStudentDetail;
-                            closeStudentDetail();
-                            studentDetailActions.onDelete?.(target);
-                        } : undefined}
+                            if (studentDetailActions?.onDelete) {
+                                closeStudentDetail();
+                                studentDetailActions.onDelete(target);
+                            } else {
+                                setGlobalDeleteStudent(target);
+                            }
+                        }}
                         onNavigate={navigate}
                         onStudentUpdated={setGlobalStudentDetail}
                         onEnroll={() => {
@@ -935,6 +1027,20 @@ function App() {
                     />
                 </Suspense>
             )}
+
+            <ConfirmDialog
+                open={!!globalDeleteStudent}
+                title={`Delete ${fullName(globalDeleteStudent) || 'student'}?`}
+                message={deleteStudentMessage(
+                    globalDeleteStudent,
+                    globalDeleteStudent
+                        ? (queryClient.getQueryData<EnrollmentRow[]>(ENROLLMENTS_KEY)?.filter(e => e.student_id === globalDeleteStudent.id))
+                        : undefined,
+                )}
+                confirmLabel="Delete student"
+                onConfirm={handleConfirmGlobalDeleteStudent}
+                onCancel={() => setGlobalDeleteStudent(null)}
+            />
         </TooltipProvider>
         </NetworkStatusProvider>
     );

@@ -92,7 +92,7 @@ export default function Overview({ insights, narrative, enrollments, runs, every
                     tone="completed"
                     value={outcomes.responded > 0 ? `${percent(outcomes.working, outcomes.responded)}%` : '—'}
                     hint={outcomes.responded > 0
-                        ? `${count(outcomes.working)} of ${count(outcomes.responded)} who answered the survey`
+                        ? `${count(outcomes.working)} of ${count(outcomes.responded)} answered (${percent(outcomes.working, outcomes.asked)}% of ${count(outcomes.asked)} surveyed)`
                         : 'No survey answers for this period yet'}
                     loading={loading}
                 />
@@ -418,7 +418,7 @@ function OutcomesCard({ insights, note, everyGraduate }: { insights: Insights; n
         { label: 'Completed a course', value: o.graduates, of: o.graduates },
         { label: 'Sent the survey', value: o.asked, of: o.graduates },
         { label: 'Answered', value: o.responded, of: o.asked },
-        { label: 'Working', value: o.working, of: o.asked },
+        { label: 'Working', value: o.working, of: o.responded },
     ];
     const max = Math.max(1, o.graduates);
     const fields = o.fields.slice(0, 5);
@@ -441,13 +441,18 @@ function OutcomesCard({ insights, note, everyGraduate }: { insights: Insights; n
                                         />
                                     )}
                                 </span>
-                                <span className="text-right tabular-nums">
+                                <span className="text-right tabular-nums" title={i === 3 && o.asked > 0 ? `${formatPercent(o.working, o.asked)} of all ${count(o.asked)} surveyed` : undefined}>
                                     <span className="font-semibold text-primary">{count(s.value)}</span>
                                     {i > 0 && s.of > 0 && <span className="text-muted"> · {formatPercent(s.value, s.of)}</span>}
                                 </span>
                             </li>
                         ))}
                     </ul>
+                    {o.responded > 0 && o.asked > 0 && (
+                        <p className="text-[11px] text-muted mt-2 tabular-nums">
+                            {formatPercent(o.working, o.responded)} of respondents · {formatPercent(o.working, o.asked)} of all {count(o.asked)} surveyed
+                        </p>
+                    )}
 
                     {o.working > 0 && (
                         <div className="mt-4 pt-4 border-t border-border-subtle grid grid-cols-1 sm:grid-cols-2 gap-4">

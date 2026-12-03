@@ -549,6 +549,41 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         }
     }
 
+    const [editingName, setEditingName] = useState(false);
+    const [firstNameDraft, setFirstNameDraft] = useState('');
+    const [lastNameDraft, setLastNameDraft] = useState('');
+    const [savingName, setSavingName] = useState(false);
+
+    useEffect(() => {
+        setEditingName(false);
+    }, [student.id]);
+
+    async function handleSaveName() {
+        const nextFirst = firstNameDraft.trim();
+        const nextLast = lastNameDraft.trim();
+        if (!nextFirst && !nextLast) {
+            notify({ message: 'Please enter a first or last name', type: 'error' });
+            return;
+        }
+        if (nextFirst === (student.first_name || '') && nextLast === (student.last_name || '')) {
+            setEditingName(false);
+            return;
+        }
+        setSavingName(true);
+        try {
+            const row = await patchStudent(student.id, { first_name: nextFirst, last_name: nextLast });
+            const updated = applyStudentChange(queryClient, row ?? { id: student.id, first_name: nextFirst, last_name: nextLast })
+                ?? ({ ...student, ...row, first_name: nextFirst, last_name: nextLast } as Student);
+            onStudentUpdated?.(updated);
+            setEditingName(false);
+            notify({ message: 'Name saved', type: 'success' });
+        } catch (err) {
+            notify({ message: errorMessage(err, 'Failed to update name'), type: 'error' });
+        } finally {
+            setSavingName(false);
+        }
+    }
+
     return (
         <>
             <DialogLayer
@@ -565,22 +600,98 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
 
                 {/* Header */}
                 <div className="sticky top-0 z-10 bg-surface border-b border-border-subtle px-5 py-3.5 sm:py-4">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                            <div className={`w-11 h-11 bg-linear-to-br ${getAvatarGradient(student.id)} rounded-full flex items-center justify-center text-white font-bold text-sm ring-2 ring-surface-elevated shadow-md`}>
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div className={`w-11 h-11 bg-linear-to-br ${getAvatarGradient(student.id)} rounded-full flex items-center justify-center text-white font-bold text-sm ring-2 ring-surface-elevated shadow-md shrink-0`}>
                                 {(student.first_name?.[0] || '').toUpperCase()}{(student.last_name?.[0] || '').toUpperCase()}
                             </div>
-                            <div>
-                                <h2 className="font-bold text-primary">
-                                    <button
-                                        type="button"
-                                        onClick={() => handleCopyField(fullName(student), 'Name')}
-                                        className="text-left cursor-pointer hover:text-brand-500 dark:hover:text-brand-400 transition-colors"
-                                        title="Click to copy name to clipboard"
+                            <div className="min-w-0 flex-1">
+                                {editingName ? (
+                                    <form
+                                        onSubmit={e => {
+                                            e.preventDefault();
+                                            void handleSaveName();
+                                        }}
+                                        className="space-y-1.5"
                                     >
-                                        {student.first_name} {student.last_name}
-                                    </button>
-                                </h2>
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="text"
+                                                value={firstNameDraft}
+                                                onChange={e => setFirstNameDraft(e.target.value)}
+                                                onKeyDown={e => {
+                                                    if (e.key === 'Escape') {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        setEditingName(false);
+                                                    }
+                                                }}
+                                                placeholder="First name"
+                                                aria-label="First name"
+                                                autoFocus
+                                                className="w-1/2 px-2 py-1 text-xs font-semibold text-primary bg-surface-elevated border border-brand-500/40 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
+                                            />
+                                            <input
+                                                type="text"
+                                                value={lastNameDraft}
+                                                onChange={e => setLastNameDraft(e.target.value)}
+                                                onKeyDown={e => {
+                                                    if (e.key === 'Escape') {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        setEditingName(false);
+                                                    }
+                                                }}
+                                                placeholder="Last name"
+                                                aria-label="Last name"
+                                                className="w-1/2 px-2 py-1 text-xs font-semibold text-primary bg-surface-elevated border border-brand-500/40 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
+                                            />
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                type="submit"
+                                                disabled={savingName}
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold bg-brand-500 text-white rounded-md hover:bg-brand-600 disabled:opacity-50"
+                                            >
+                                                {savingName ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />}
+                                                Save
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setEditingName(false)}
+                                                className="px-2 py-0.5 text-[11px] font-medium text-muted hover:text-primary rounded-md hover:bg-surface-elevated"
+                                            >
+                                                Cancel
+                                            </button>
+                                        </div>
+                                    </form>
+                                ) : (
+                                    <div className="flex items-center gap-1 min-w-0 group/name">
+                                        <h2 className="font-bold text-primary truncate">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCopyField(fullName(student), 'Name')}
+                                                className="text-left cursor-pointer hover:text-brand-500 dark:hover:text-brand-400 transition-colors truncate max-w-full"
+                                                title="Click to copy name to clipboard"
+                                            >
+                                                {student.first_name} {student.last_name}
+                                            </button>
+                                        </h2>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setFirstNameDraft(student.first_name || '');
+                                                setLastNameDraft(student.last_name || '');
+                                                setEditingName(true);
+                                            }}
+                                            aria-label="Edit name"
+                                            title="Edit name"
+                                            className="p-1 text-muted/40 group-hover/name:text-muted hover:text-brand-500 hover:bg-brand-500/10 rounded-md transition-colors shrink-0"
+                                        >
+                                            <Edit2 size={11} />
+                                        </button>
+                                    </div>
+                                )}
                                 <p className="text-xs text-muted">{enrollments.length} enrollment{enrollments.length !== 1 ? 's' : ''}</p>
                             </div>
                         </div>
@@ -974,7 +1085,22 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                 open={mergeModalOpen}
                 student={student}
                 onClose={() => setMergeModalOpen(false)}
-                onSuccess={onClose}
+                onSuccess={async (survivingId) => {
+                    if (!survivingId) {
+                        onClose();
+                        return;
+                    }
+                    try {
+                        const updated = await fetchStudent(survivingId);
+                        onStudentUpdated?.(updated);
+                        queryClient.invalidateQueries({ queryKey: studentRecordKey(survivingId) });
+                        queryClient.invalidateQueries({ queryKey: ['enrollments', 'by_student', survivingId] });
+                        queryClient.invalidateQueries({ queryKey: ['outcomes_graduates', 'by_student', survivingId] });
+                        notify({ message: 'Students merged', type: 'success' });
+                    } catch {
+                        onClose();
+                    }
+                }}
             />
             {outcomeModalMount.mounted && shownOutcome && (
                 <OutcomeEditModal

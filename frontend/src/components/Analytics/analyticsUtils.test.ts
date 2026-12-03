@@ -1,7 +1,42 @@
-import { describe, it, expect } from 'vitest';
-import { normalizeCorkAddress } from './analyticsUtils';
+import { describe, it, expect, vi } from 'vitest';
+import { normalizeCorkAddress, copyEmailsToClipboard, isUnknownDistrict } from './analyticsUtils';
 
 describe('analyticsUtils', () => {
+    describe('isUnknownDistrict', () => {
+        it('flags unknown, unspecified, and outside-Cork districts', () => {
+            expect(isUnknownDistrict(null)).toBe(true);
+            expect(isUnknownDistrict('Unknown / Not Provided')).toBe(true);
+            expect(isUnknownDistrict('Unspecified Address')).toBe(true);
+            expect(isUnknownDistrict('Other Cork Location')).toBe(true);
+            expect(isUnknownDistrict('Outside Cork (Dublin)')).toBe(true);
+            expect(isUnknownDistrict('Douglas')).toBe(false);
+        });
+    });
+
+    describe('copyEmailsToClipboard', () => {
+        it('excludes opted-out addresses, deduplicates, and joins with semicolons', async () => {
+            const writeText = vi.fn().mockResolvedValue(undefined);
+            Object.assign(navigator, { clipboard: { writeText } });
+
+            const result = await copyEmailsToClipboard(
+                ['Alice@Example.ie', 'bob@example.ie', 'alice@example.ie', 'invalid', ''],
+                new Set(['bob@example.ie']),
+            );
+
+            expect(result).toEqual({ copied: 1, skippedOptOut: 1 });
+            expect(writeText).toHaveBeenCalledWith('alice@example.ie');
+        });
+
+        it('does not touch clipboard when every email is opted out or invalid', async () => {
+            const writeText = vi.fn().mockResolvedValue(undefined);
+            Object.assign(navigator, { clipboard: { writeText } });
+
+            const result = await copyEmailsToClipboard(['bob@example.ie', 'nope'], new Set(['bob@example.ie']));
+            expect(result).toEqual({ copied: 0, skippedOptOut: 1 });
+            expect(writeText).not.toHaveBeenCalled();
+        });
+    });
+
     describe('normalizeCorkAddress', () => {
         it('normalizes exact Cork City districts correctly', () => {
             const res1 = normalizeCorkAddress('12 Grand Parade, City Centre, Cork', null);

@@ -59,7 +59,9 @@ export async function exportAnalyticsExcel({ insights, narrative, enrollments, e
         figure('Completed a course in the period (people)', outcomes.graduates),
         figure('Sent the survey', outcomes.asked, `${percent(outcomes.asked, outcomes.graduates)}%`),
         figure('Answered', outcomes.responded, `${percent(outcomes.responded, outcomes.asked)}% of those asked`),
-        figure('Working', outcomes.working, `${percent(outcomes.working, outcomes.asked)}% of those surveyed`),
+        figure('Working', outcomes.working, outcomes.responded > 0
+            ? `${percent(outcomes.working, outcomes.responded)}% of respondents (${percent(outcomes.working, outcomes.asked)}% of surveyed)`
+            : '0%'),
         figure('Full-time', outcomes.fullTime),
         figure('Part-time', outcomes.partTime),
         figure('Self-employed', outcomes.selfEmployed),

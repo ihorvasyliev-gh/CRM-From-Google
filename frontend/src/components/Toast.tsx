@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { Toaster, toast as sonner } from 'sonner';
-import { CheckCircle, XCircle, AlertCircle, X, RotateCcw } from 'lucide-react';
+import { CheckCircle, XCircle, AlertCircle, X, RotateCcw, ArrowUpRight } from 'lucide-react';
 import { subscribeToasts, type ToastData } from '../lib/toast';
 
 export type { ToastData };
@@ -10,12 +10,19 @@ function toastDuration(t: ToastData): number {
     return t.duration || (t.action || t.type === 'error' ? 5000 : 3000);
 }
 
+function actionIcon(action: NonNullable<ToastData['action']>): ReactNode {
+    const kind = action.kind ?? (/^undo\b/i.test(action.label) ? 'undo' : /^open\b|^view\b/i.test(action.label) ? 'navigate' : 'default');
+    if (kind === 'undo') return <RotateCcw size={12} />;
+    if (kind === 'navigate') return <ArrowUpRight size={12} />;
+    return null;
+}
+
 function show(t: ToastData) {
     sonner[t.type](t.message, {
         duration: toastDuration(t),
         // The action closes the toast after running (sonner's default)
         action: t.action && {
-            label: <><RotateCcw size={12} />{t.action.label}</>,
+            label: <>{actionIcon(t.action)}{t.action.label}</>,
             onClick: t.action.onClick,
         },
     });

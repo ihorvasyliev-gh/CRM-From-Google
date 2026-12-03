@@ -69,9 +69,9 @@ describe('SummaryReportSheet', () => {
         expect(screen.getByText('▲ 23%')).toBeInTheDocument();
         expect(screen.getByText('5 course registrations')).toBeInTheDocument();
         expect(screen.getByText('with graduates, across 2 courses')).toBeInTheDocument();
-        // 3 working out of 6 surveyed = 50%
-        expect(screen.getByText('50%')).toBeInTheDocument();
-        expect(screen.getByText('3 of 6 surveyed (4 answered)')).toBeInTheDocument();
+        // 3 working out of 4 answered = 75% (50% of 6 surveyed)
+        expect(screen.getByText('75%')).toBeInTheDocument();
+        expect(screen.getByText('3 of 4 answered (50% of 6 surveyed)')).toBeInTheDocument();
         expect(screen.getByRole('img', { name: 'Registrations and completions by month' })).toBeInTheDocument();
         const table = screen.getByRole('table');
         expect(within(table).getByText('Waiting now')).toBeInTheDocument();

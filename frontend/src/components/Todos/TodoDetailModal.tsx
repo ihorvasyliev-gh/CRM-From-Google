@@ -37,10 +37,11 @@ import { useCourseSessions } from '../../hooks/useCourseSessions';
 import { toast } from '../../lib/toast';
 import { errorMessage } from '../../lib/errors';
 import Modal from '../ui/Modal';
+import ConfirmDialog from '../ConfirmDialog';
 import { Button, IconButton } from '../ui/Button';
 import { DateInput } from '../ui/DatePicker';
 import { Segmented } from '../ui/Tabs';
-import { fieldCls, inputCls, labelCls, panelCls } from '../ui/styles';
+import { calloutCls, fieldCls, inputCls, labelCls, panelCls } from '../ui/styles';
 import AdminAvatar from './AdminAvatar';
 import { CATEGORY_META, formatRelativeTimestamp, PRIORITY_META, STATUS_META } from './todoMeta';
 import TodoStudentPicker from './TodoStudentPicker';
@@ -54,7 +55,7 @@ export interface TodoDetailModalProps {
     currentUserId?: string;
     saving?: boolean;
     onClose: () => void;
-    onSave: (input: UpdateTodoInput) => Promise<void> | void;
+    onSave: (input: UpdateTodoInput, options?: { silent?: boolean }) => Promise<void> | void;
     onRequestDelete: (todo: AdminTodo) => void;
     onOpenCourse?: (courseId: string, courseDate?: string | null) => void;
     onOpenStudent?: (studentId: string) => void;
@@ -89,29 +90,55 @@ export default function TodoDetailModal({
     const [newCheckText, setNewCheckText] = useState('');
     const [commentText, setCommentText] = useState('');
     const [linkCopied, setLinkCopied] = useState(false);
+    const [remoteUpdated, setRemoteUpdated] = useState(false);
+    const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
     const linkCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const syncedSignatureRef = useRef<string>('');
+    const isDirtyRef = useRef(false);
+
+    const hydrateFromTodo = (source: AdminTodo) => {
+        setTitle(source.title);
+        setDescription(source.description);
+        setCategory(source.category);
+        setStatus(source.status);
+        setPriority(source.priority);
+        setIsPinned(source.is_pinned);
+        setDueDate(source.due_date ?? '');
+        setAssigneeId(source.assignee_id ?? '');
+        setCourseId(source.course_id ?? '');
+        setCourseDate(source.course_date ?? '');
+        setStudent(source.students ?? null);
+        setChecklist(source.checklist);
+        setRemoteUpdated(false);
+    };
 
     // Re-sync local form state whenever a different todo is opened
     const todoId = todo?.id ?? null;
+    const todoUpdatedAt = todo?.updated_at ?? null;
     useEffect(() => {
         if (!todo) return;
-        setTitle(todo.title);
-        setDescription(todo.description);
-        setCategory(todo.category);
-        setStatus(todo.status);
-        setPriority(todo.priority);
-        setIsPinned(todo.is_pinned);
-        setDueDate(todo.due_date ?? '');
-        setAssigneeId(todo.assignee_id ?? '');
-        setCourseId(todo.course_id ?? '');
-        setCourseDate(todo.course_date ?? '');
-        setStudent(todo.students ?? null);
-        setChecklist(todo.checklist);
+        hydrateFromTodo(todo);
         setNewCheckText('');
         setCommentText('');
         setLinkCopied(false);
+        setPendingLeaveAction(null);
+        syncedSignatureRef.current = `${todo.id}:${todo.updated_at}`;
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [todoId]);
+
+    // Sync Realtime edits from colleagues without clobbering local unsaved work
+    useEffect(() => {
+        if (!todo || !open) return;
+        const sig = `${todo.id}:${todo.updated_at}`;
+        if (syncedSignatureRef.current === sig) return;
+        syncedSignatureRef.current = sig;
+        if (!isDirtyRef.current) {
+            hydrateFromTodo(todo);
+        } else {
+            setRemoteUpdated(true);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [todoUpdatedAt, open]);
 
     useEffect(() => {
         return () => {
@@ -137,21 +164,38 @@ export default function TodoDetailModal({
     const addComment = useAddTodoComment();
     const deleteComment = useDeleteTodoComment();
 
+    const isDirty = Boolean(
+        todo && (
+            title.trim() !== todo.title ||
+            description.trim() !== todo.description ||
+            category !== todo.category ||
+            status !== todo.status ||
+            priority !== todo.priority ||
+            isPinned !== todo.is_pinned ||
+            (dueDate || null) !== todo.due_date ||
+            (assigneeId || null) !== todo.assignee_id ||
+            (courseId || null) !== todo.course_id ||
+            (courseId ? (courseDate || null) : null) !== todo.course_date ||
+            (student?.id ?? null) !== todo.student_id ||
+            JSON.stringify(checklist) !== JSON.stringify(todo.checklist)
+        ),
+    );
+
+    useEffect(() => {
+        isDirtyRef.current = isDirty;
+    }, [isDirty]);
+
     if (!todo) return null;
 
-    const isDirty =
-        title.trim() !== todo.title ||
-        description.trim() !== todo.description ||
-        category !== todo.category ||
-        status !== todo.status ||
-        priority !== todo.priority ||
-        isPinned !== todo.is_pinned ||
-        (dueDate || null) !== todo.due_date ||
-        (assigneeId || null) !== todo.assignee_id ||
-        (courseId || null) !== todo.course_id ||
-        (courseId ? (courseDate || null) : null) !== todo.course_date ||
-        (student?.id ?? null) !== todo.student_id ||
-        JSON.stringify(checklist) !== JSON.stringify(todo.checklist);
+    const requestLeave = (action: () => void) => {
+        if (isDirty) {
+            setPendingLeaveAction(() => action);
+        } else {
+            action();
+        }
+    };
+
+    const requestClose = () => requestLeave(onClose);
 
     const handleSave = async () => {
         const trimmed = title.trim();
@@ -176,14 +220,17 @@ export default function TodoDetailModal({
                 checklist,
             },
         });
+        setRemoteUpdated(false);
         onClose();
     };
 
     const persistChecklist = async (next: TodoChecklistItem[]) => {
+        const prev = checklist;
         setChecklist(next);
         try {
-            await onSave({ id: todo.id, patch: { checklist: next } });
+            await onSave({ id: todo.id, patch: { checklist: next } }, { silent: true });
         } catch (err) {
+            setChecklist(prev);
             toast.error(errorMessage(err, 'Could not update checklist'));
         }
     };
@@ -251,9 +298,10 @@ export default function TodoDetailModal({
     });
 
     return (
+        <>
         <Modal
             open={open}
-            onClose={onClose}
+            onClose={requestClose}
             size="xl"
             sheetOnMobile
             icon={CheckSquare}
@@ -295,7 +343,7 @@ export default function TodoDetailModal({
                         {isDirty ? 'Unsaved changes' : 'All changes saved'}
                     </span>
                     <div className="flex items-center gap-2">
-                        <Button variant="secondary" size="sm" onClick={onClose}>
+                        <Button variant="secondary" size="sm" onClick={requestClose}>
                             Close
                         </Button>
                         <Button
@@ -311,7 +359,28 @@ export default function TodoDetailModal({
                 </div>
             }
         >
-            <div className="space-y-5">
+            {/* eslint-disable-next-line jsx-a11y-x/no-static-element-interactions -- modal-wide Ctrl/Cmd+Enter save shortcut */}
+            <div
+                className="space-y-5"
+                onKeyDown={e => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        const target = e.target as HTMLElement | null;
+                        if (target?.getAttribute('data-todo-comment-input') === 'true') return;
+                        if (isDirty && title.trim() && !saving) {
+                            e.preventDefault();
+                            void handleSave();
+                        }
+                    }
+                }}
+            >
+                {remoteUpdated && (
+                    <div className={`${calloutCls.warning} px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs`}>
+                        <span>This task was updated by a colleague while you were editing.</span>
+                        <Button variant="secondary" size="sm" onClick={() => hydrateFromTodo(todo)}>
+                            Reload latest
+                        </Button>
+                    </div>
+                )}
                 {/* Title & Status */}
                 <div className="space-y-3">
                     <div>
@@ -452,10 +521,10 @@ export default function TodoDetailModal({
                                 {courseId && onOpenCourse && (
                                     <button
                                         type="button"
-                                        onClick={() => {
+                                        onClick={() => requestLeave(() => {
                                             onClose();
                                             onOpenCourse(courseId, courseDate || null);
-                                        }}
+                                        })}
                                         className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
                                     >
                                         Open board <ArrowUpRight size={12} />
@@ -531,10 +600,10 @@ export default function TodoDetailModal({
                                 {student && onOpenStudent && (
                                     <button
                                         type="button"
-                                        onClick={() => {
+                                        onClick={() => requestLeave(() => {
                                             onClose();
                                             onOpenStudent(student.id);
-                                        }}
+                                        })}
                                         className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
                                     >
                                         Open profile <ArrowUpRight size={12} />
@@ -686,6 +755,7 @@ export default function TodoDetailModal({
 
                     <div className="flex items-end gap-2">
                         <textarea
+                            data-todo-comment-input="true"
                             value={commentText}
                             onChange={e => setCommentText(e.target.value)}
                             onKeyDown={e => {
@@ -713,5 +783,18 @@ export default function TodoDetailModal({
                 </div>
             </div>
         </Modal>
+        <ConfirmDialog
+            open={Boolean(pendingLeaveAction)}
+            title="Discard unsaved changes?"
+            message="You have unsaved edits to this to-do. Leave without saving?"
+            confirmLabel="Discard changes"
+            onConfirm={() => {
+                const action = pendingLeaveAction;
+                setPendingLeaveAction(null);
+                action?.();
+            }}
+            onCancel={() => setPendingLeaveAction(null)}
+        />
+        </>
     );
 }

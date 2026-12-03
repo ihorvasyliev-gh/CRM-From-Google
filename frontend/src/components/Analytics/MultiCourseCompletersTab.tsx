@@ -17,7 +17,9 @@ import type { EnrollmentWithRelations } from '../../lib/documentUtils';
 import type { Student } from '../../lib/types';
 import { getAvatarGradient } from '../../lib/types';
 import { formatDisplayDate } from '../../lib/dateUtils';
-import { copyEmailsToClipboard } from './analyticsUtils';
+import { copyEmailsToClipboard, isUnknownDistrict } from './analyticsUtils';
+import { fetchOptedOutEmails, skippedNote } from '../../lib/emailOptOut';
+import { toast } from '../../lib/toast';
 import Card, { SectionHeader } from '../ui/Card';
 import Badge from '../ui/Badge';
 import StatTile from '../ui/StatTile';
@@ -78,7 +80,7 @@ export default function MultiCourseCompletersTab({
     const availableDistricts = useMemo(() => {
         const set = new Set<string>();
         studentProfiles.forEach(p => {
-            if (p.district && p.district !== 'Unknown / Outside Cork') {
+            if (!isUnknownDistrict(p.district)) {
                 set.add(p.district);
             }
         });
@@ -95,12 +97,13 @@ export default function MultiCourseCompletersTab({
         });
     }, [studentProfiles, selectedCourseIds, matchMode, searchQuery, districtFilter]);
 
-    // Pagination
+    // Pagination (clamped so toggling data scope never leaves user on an empty trailing page)
     const totalPages = Math.ceil(filteredProfiles.length / itemsPerPage) || 1;
+    const safePage = Math.min(currentPage, totalPages);
     const paginatedProfiles = useMemo(() => {
-        const start = (currentPage - 1) * itemsPerPage;
+        const start = (safePage - 1) * itemsPerPage;
         return filteredProfiles.slice(start, start + itemsPerPage);
-    }, [filteredProfiles, currentPage]);
+    }, [filteredProfiles, safePage]);
 
     // Quick Course Toggles
     const toggleCourse = useCallback((courseId: string) => {
@@ -146,7 +149,7 @@ export default function MultiCourseCompletersTab({
         // District distribution
         const distMap = new Map<string, number>();
         filteredProfiles.forEach(p => {
-            if (p.district && p.district !== 'Unknown / Outside Cork') {
+            if (!isUnknownDistrict(p.district)) {
                 distMap.set(p.district, (distMap.get(p.district) || 0) + 1);
             }
         });
@@ -167,11 +170,24 @@ export default function MultiCourseCompletersTab({
     }, [filteredProfiles, studentProfiles]);
 
     // Handlers
-    const handleCopyEmails = () => {
+    const handleCopyEmails = async () => {
         const emails = filteredProfiles.map(p => p.email).filter(Boolean);
-        copyEmailsToClipboard(emails);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
+        try {
+            const optedOut = await fetchOptedOutEmails(emails);
+            const { copied: count, skippedOptOut } = await copyEmailsToClipboard(emails, optedOut);
+            if (count === 0) {
+                toast.info(skippedOptOut > 0
+                    ? `No emails to copy (${skippedOptOut} unsubscribed)`
+                    : 'No valid email addresses to copy');
+                return;
+            }
+            setCopied(true);
+            toast.success(`Copied ${count} email${count === 1 ? '' : 's'}${skippedNote(skippedOptOut)}`);
+            setTimeout(() => setCopied(false), 2500);
+        } catch (err) {
+            console.error('Failed to copy graduate emails:', err);
+            toast.error('Could not copy emails to clipboard');
+        }
     };
 
     const handleExportExcel = async () => {
@@ -199,7 +215,10 @@ export default function MultiCourseCompletersTab({
                         </Button>
                         <Button
                             variant={useAllTimeData ? 'secondary' : 'brand-soft'}
-                            onClick={() => setUseAllTimeData(!useAllTimeData)}
+                            onClick={() => {
+                                setUseAllTimeData(v => !v);
+                                setCurrentPage(1);
+                            }}
                             title="Toggle between all-time CRM records or the global date filter"
                         >
                             <Calendar size={13} />
@@ -426,7 +445,7 @@ export default function MultiCourseCompletersTab({
                 )}
 
                 <Pagination
-                    page={currentPage}
+                    page={safePage}
                     totalPages={totalPages}
                     totalItems={filteredProfiles.length}
                     pageSize={itemsPerPage}

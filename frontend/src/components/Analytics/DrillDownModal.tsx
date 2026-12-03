@@ -14,6 +14,8 @@ import { formatPhoneDisplay } from '../../lib/contactUtils';
 import { cleanVariant } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
 import { copyEmailsToClipboard, exportCustomCSV, normalizeCorkAddress } from './analyticsUtils';
+import { fetchOptedOutEmails, skippedNote } from '../../lib/emailOptOut';
+import { toast } from '../../lib/toast';
 
 interface DrillDownModalProps {
     isOpen: boolean;
@@ -66,11 +68,24 @@ export default function DrillDownModal({ isOpen, onClose, title, data, onSelectS
         return filteredData.slice(start, start + itemsPerPage);
     }, [filteredData, safePage]);
 
-    const handleCopyEmails = () => {
+    const handleCopyEmails = async () => {
         const emails = filteredData.map(e => e.students?.email || '').filter(Boolean);
-        const count = copyEmailsToClipboard(emails);
-        setCopiedCount(count);
-        setTimeout(() => setCopiedCount(null), 2500);
+        try {
+            const optedOut = await fetchOptedOutEmails(emails);
+            const { copied, skippedOptOut } = await copyEmailsToClipboard(emails, optedOut);
+            if (copied === 0) {
+                toast.info(skippedOptOut > 0
+                    ? `No emails to copy (${skippedOptOut} unsubscribed)`
+                    : 'No valid email addresses to copy');
+                return;
+            }
+            setCopiedCount(copied);
+            toast.success(`Copied ${copied} email${copied === 1 ? '' : 's'}${skippedNote(skippedOptOut)}`);
+            setTimeout(() => setCopiedCount(null), 2500);
+        } catch (err) {
+            console.error('Failed to copy cohort emails:', err);
+            toast.error('Could not copy emails to clipboard');
+        }
     };
 
     const handleExportCohort = () => {

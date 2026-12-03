@@ -267,6 +267,7 @@ export default function CommandPalette({
                 { id: 'nav-home', title: 'Home', subtitle: 'Upcoming sessions & what needs attention', tab: 'home', icon: <LayoutDashboard size={17} />, shortcut: '1' },
                 { id: 'nav-students', title: 'Students', subtitle: 'Search and browse student history & contacts', tab: 'students', icon: <Users size={17} />, shortcut: '2' },
                 { id: 'nav-courses', title: 'Courses', subtitle: 'Course rosters, dates & completion requests', tab: 'courses', icon: <BookOpen size={17} />, shortcut: '3' },
+                { id: 'nav-external-lists', title: 'External Lists', subtitle: 'Outreach contacts & employment surveys', tab: 'external-lists', icon: <Briefcase size={17} />, shortcut: '4' },
                 { id: 'nav-pdf-forms', title: 'PDF Forms', subtitle: 'Fill PDF forms from a spreadsheet', tab: 'pdf-forms', icon: <FileInput size={17} />, shortcut: '5' },
             ];
             viewerNavs.forEach(nav => {
