@@ -599,3 +599,110 @@ export function buildStatusEmailSubject(customConfig?: AppConfig, audience: Stat
         ? config.outreachEmailSubjectFormat?.trim() || DEFAULT_CONFIG.outreachEmailSubjectFormat
         : config.statusEmailSubjectFormat?.trim() || DEFAULT_CONFIG.statusEmailSubjectFormat;
 }
+
+/**
+ * Gentle follow-up email for people who were already invited and haven't confirmed yet.
+ * Reuses their existing confirmation link without resetting `invited_at`.
+ */
+export function buildInviteFollowUpHtml(
+    courseName: string,
+    dateOrDates: string | string[],
+    confirmationLink: string,
+    remainingLabel?: string,
+    courseInfo?: CourseEmailInfo | null,
+    sessions?: CourseSession[] | null,
+    customConfig?: AppConfig,
+): string {
+    const config = customConfig || getConfig();
+    const emailStyle = normalizeEmailStyle(config.emailStyle);
+    const font = emailFont(emailStyle);
+    const safeCourseTitle = escapeHtml(courseName);
+    const dates = Array.isArray(dateOrDates) ? dateOrDates : [dateOrDates];
+    const dateLine = escapeHtml(dates.filter(Boolean).join(', '));
+    const firstSession = sessions?.find(s => s.start_time || s.end_time || s.location);
+    const timeStr = firstSession ? formatTimeRange(firstSession.start_time, firstSession.end_time) : '';
+    const placeLine = firstSession?.location ? placeHtml(firstSession.location, font) : '';
+    const deadlineNote = remainingLabel
+        ? `Please confirm as soon as possible (${escapeHtml(remainingLabel)} left to respond), as places are limited.`
+        : 'Please confirm as soon as possible, as places are limited.';
+
+    const body = `
+<p style="margin:0 0 14px 0;">Hello,</p>
+<p style="margin:0 0 14px 0;">This is a friendly reminder that you were recently invited to join our <strong>${safeCourseTitle}</strong> course.</p>
+<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="width:100%;max-width:600px;border-collapse:collapse;margin:16px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-left:5px solid #0284c7;border-radius:8px;">
+  <tr>
+    <td style="padding:16px 20px;font-family:${font};">
+      <div style="${LABEL_CSS}">Course</div>
+      <div style="font-size:17px;font-weight:bold;color:#0f172a;line-height:24px;margin-top:2px;">${safeCourseTitle}</div>
+      ${courseInfo?.description ? cardText(courseInfo.description, emailStyle) : ''}
+      ${dateLine ? `<div style="${LABEL_CSS};margin-top:12px;">${dates.length > 1 ? 'Available dates' : 'Date'}</div><div style="${FIRST_DAY_CSS};margin-top:2px;">${dateLine}</div>` : ''}
+      ${timeStr ? `<div style="${NEXT_DAY_CSS};margin-top:4px;"><strong>Time:</strong> ${escapeHtml(timeStr)}</div>` : ''}
+      ${placeLine ? `<div style="${NEXT_DAY_CSS};margin-top:4px;"><strong>Location:</strong> ${placeLine}</div>` : ''}
+      ${courseInfo?.details ? cardText(courseInfo.details, emailStyle) : ''}
+    </td>
+  </tr>
+</table>
+<p style="margin:0 0 14px 0;">${deadlineNote}</p>
+<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;margin:20px 0;">
+  <tr>
+    <td align="left" style="padding:0;">
+      <table role="presentation" border="0" cellpadding="0" cellspacing="0" style="border-collapse:separate;">
+        <tr>
+          <td align="center" bgcolor="#0284c7" style="border-radius:8px;background-color:#0284c7;padding:13px 26px;">
+            <a href="${escapeHtml(confirmationLink)}" target="_blank" style="font-family:${font};font-size:15px;font-weight:bold;color:#ffffff;text-decoration:none;display:inline-block;line-height:20px;">Confirm My Place &rarr;</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+<p style="margin:0 0 10px 0;">If you are no longer interested or cannot attend these dates, simply reply to this email to let us know.</p>
+<p style="margin:0;">Kind regards,<br/>Cork City Partnership</p>`;
+
+    return getEmailWrapper(body, 'invite', config.includeLogosInEmails ?? false, emailStyle, safeCourseTitle);
+}
+
+export function buildInviteFollowUpSubject(courseName: string, date: string): string {
+    return `Reminder to confirm your place: ${courseName}${date ? ` (${date})` : ''}`;
+}
+
+/**
+ * Reschedule notice email for confirmed participants whose cohort moved to a new date.
+ */
+export function buildRescheduleNoticeHtml(
+    courseName: string,
+    oldDateLabel: string | null,
+    newDateLabel: string,
+    session?: CourseSession | null,
+    customConfig?: AppConfig,
+): string {
+    const config = customConfig || getConfig();
+    const emailStyle = normalizeEmailStyle(config.emailStyle);
+    const font = emailFont(emailStyle);
+    const safeCourseTitle = escapeHtml(courseName);
+    const timeStr = session ? formatTimeRange(session.start_time, session.end_time) : '';
+    const placeLine = session?.location ? placeHtml(session.location, font) : '';
+
+    const body = `
+<p style="margin:0 0 14px 0;">Hello,</p>
+<p style="margin:0 0 14px 0;">Please note that the date for your <strong>${safeCourseTitle}</strong> course has changed${oldDateLabel ? ` (previously scheduled for ${escapeHtml(oldDateLabel)})` : ''}.</p>
+<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="width:100%;max-width:600px;border-collapse:collapse;margin:16px 0;background-color:#f8fafc;border:1px solid #e2e8f0;border-left:5px solid #059669;border-radius:8px;">
+  <tr>
+    <td style="padding:16px 20px;font-family:${font};">
+      <div style="${LABEL_CSS}">Updated course date</div>
+      <div style="font-size:17px;font-weight:bold;color:#0f172a;line-height:24px;margin-top:2px;">${safeCourseTitle}</div>
+      <div style="font-size:15px;color:#059669;font-weight:bold;line-height:22px;margin-top:8px;">New date: ${escapeHtml(newDateLabel)}</div>
+      ${timeStr ? `<div style="${NEXT_DAY_CSS};margin-top:4px;"><strong>Time:</strong> ${escapeHtml(timeStr)}</div>` : ''}
+      ${placeLine ? `<div style="${NEXT_DAY_CSS};margin-top:4px;"><strong>Location:</strong> ${placeLine}</div>` : ''}
+    </td>
+  </tr>
+</table>
+<p style="margin:0 0 14px 0;">Your place remains confirmed for the new date. If you can no longer attend, please reply to this email as soon as possible so we can offer the spot to someone on the waiting list.</p>
+<p style="margin:0;">Kind regards,<br/>Cork City Partnership</p>`;
+
+    return getEmailWrapper(body, 'reminder', config.includeLogosInEmails ?? false, emailStyle, safeCourseTitle);
+}
+
+export function buildRescheduleNoticeSubject(courseName: string, newDate: string): string {
+    return `Date change: ${courseName} — now ${newDate}`;
+}

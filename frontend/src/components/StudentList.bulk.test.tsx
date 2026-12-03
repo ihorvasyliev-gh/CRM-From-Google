@@ -76,7 +76,7 @@ const tableShows = (names: string[]) => waitFor(() => {
 });
 
 describe('StudentList — filters', () => {
-    beforeEach(() => { db.inserts = []; });
+    beforeEach(() => { db.inserts = []; sessionStorage.clear(); });
 
     it('shows only students not on any course, as a chip that Reset takes off', async () => {
         renderList();
@@ -105,7 +105,7 @@ describe('StudentList — filters', () => {
 });
 
 describe('StudentList — selected students', () => {
-    beforeEach(() => { db.inserts = []; });
+    beforeEach(() => { db.inserts = []; sessionStorage.clear(); });
 
     it('enrolls the selected students on a course, skipping who is already on it', async () => {
         renderList();

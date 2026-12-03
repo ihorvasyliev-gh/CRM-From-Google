@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { ArrowDown, ArrowUp, BookOpen, Users, Globe, Languages, Mail, BellRing, AlertTriangle } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Users, Globe, Languages, Mail, BellRing, AlertTriangle, CalendarClock } from 'lucide-react';
 import { Course, CourseEmailInfo, DocumentTemplate, templateLabel } from '../lib/types';
 import { getConfig, type InviteEmailKind } from '../lib/appConfig';
 import { buildEmailBodyHtml } from '../lib/emailTemplates';
@@ -12,6 +12,7 @@ import { Segmented } from './ui/Tabs';
 import { fieldCls, labelCls } from './ui/styles';
 import FieldError from './ui/FieldError';
 import ConfirmDialog from './ConfirmDialog';
+import SessionManagerModal from './EnrollmentBoard/SessionManagerModal';
 import { useFieldErrors } from '../hooks/useFieldErrors';
 
 interface Props {
@@ -63,6 +64,7 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
     const [error, setError] = useState('');
     const { errors, check, formProps, fieldProps } = useFieldErrors();
     const [confirmDiscard, setConfirmDiscard] = useState(false);
+    const [sessionsOpen, setSessionsOpen] = useState(false);
 
     useEffect(() => {
         if (open) {
@@ -372,6 +374,19 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
                         </p>
                     </div>
                 </Section>
+
+                {isEditing && course?.id && (
+                    <Section title="Sessions & Dates" help="Edit times, venues, multi-day schedules, or remove erroneous saved dates without re-inviting students.">
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            type="button"
+                            onClick={() => setSessionsOpen(true)}
+                        >
+                            <CalendarClock size={14} /> Manage sessions &amp; dates…
+                        </Button>
+                    </Section>
+                )}
             </form>
             <ConfirmDialog
                 open={confirmDiscard}
@@ -382,6 +397,15 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
                 onConfirm={() => { setConfirmDiscard(false); onClose(); }}
                 onCancel={() => setConfirmDiscard(false)}
             />
+            {isEditing && course?.id && sessionsOpen && (
+                <SessionManagerModal
+                    open={sessionsOpen}
+                    courseId={course.id}
+                    courseName={name.trim() || course.name}
+                    maxCapacity={course.max_capacity}
+                    onClose={() => setSessionsOpen(false)}
+                />
+            )}
         </Modal>
     );
 }

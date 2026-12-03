@@ -373,3 +373,108 @@ export function selectDashboardTodos(todos: readonly AdminTodo[], today = todayI
     const active = todos.filter(t => t.status !== 'done');
     return sortTodos(active, 'active', today).slice(0, limit);
 }
+
+/** ISO date string for the next Monday strictly after `from`. */
+export function nextMondayISO(from = todayISO()): string {
+    const [y, m, d] = from.slice(0, 10).split('-').map(Number);
+    const dt = new Date(y, (m || 1) - 1, d || 1);
+    const day = dt.getDay(); // 0 = Sun, 1 = Mon, ...
+    const delta = day === 0 ? 1 : (8 - day);
+    return addDaysISO(from.slice(0, 10), delta);
+}
+
+/** Active todos due on or before today + 7 days (matches the `due_soon` filter exactly). */
+export function countDueSoonTodos(todos: readonly AdminTodo[], today = todayISO()): number {
+    const weekCutoff = addDaysISO(today, 7);
+    let count = 0;
+    for (const todo of todos) {
+        if (todo.status === 'done') continue;
+        if (todo.due_date && todo.due_date.slice(0, 10) <= weekCutoff) count++;
+    }
+    return count;
+}
+
+export function nextPriority(priority: TodoPriority): TodoPriority {
+    if (priority === 'normal') return 'high';
+    if (priority === 'high') return 'urgent';
+    return 'normal';
+}
+
+export type TodoGroupBy = 'none' | 'due' | 'course' | 'assignee';
+
+export interface TodoGroup {
+    key: string;
+    label: string;
+    items: AdminTodo[];
+}
+
+export function groupTodos(
+    todos: readonly AdminTodo[],
+    groupBy: TodoGroupBy,
+    profilesById: ReadonlyMap<string, AdminProfile>,
+    today = todayISO(),
+): TodoGroup[] {
+    if (groupBy === 'none') {
+        return [{ key: 'all', label: '', items: [...todos] }];
+    }
+    const map = new Map<string, TodoGroup>();
+    const add = (key: string, label: string, item: AdminTodo) => {
+        const g = map.get(key);
+        if (g) g.items.push(item);
+        else map.set(key, { key, label, items: [item] });
+    };
+
+    if (groupBy === 'due') {
+        const weekCutoff = addDaysISO(today, 7);
+        const order = [
+            { key: 'overdue', label: 'Overdue' },
+            { key: 'today', label: 'Due Today' },
+            { key: 'week', label: 'Next 7 Days' },
+            { key: 'later', label: 'Later' },
+            { key: 'none', label: 'No Due Date' },
+        ];
+        for (const item of todos) {
+            if (!item.due_date) {
+                add('none', 'No Due Date', item);
+            } else {
+                const d = item.due_date.slice(0, 10);
+                if (d < today && item.status !== 'done') add('overdue', 'Overdue', item);
+                else if (d === today) add('today', 'Due Today', item);
+                else if (d <= weekCutoff) add('week', 'Next 7 Days', item);
+                else add('later', 'Later', item);
+            }
+        }
+        return order.map(o => map.get(o.key)).filter((g): g is TodoGroup => Boolean(g && g.items.length > 0));
+    }
+
+    if (groupBy === 'course') {
+        for (const item of todos) {
+            if (item.course_id && item.courses?.name) {
+                add(`course:${item.course_id}`, item.courses.name, item);
+            } else {
+                add('no-course', 'No linked course', item);
+            }
+        }
+        return [...map.values()].sort((a, b) => {
+            if (a.key === 'no-course') return 1;
+            if (b.key === 'no-course') return -1;
+            return a.label.localeCompare(b.label);
+        });
+    }
+
+    // groupBy === 'assignee'
+    for (const item of todos) {
+        if (item.assignee_id) {
+            const p = profilesById.get(item.assignee_id);
+            add(`assignee:${item.assignee_id}`, adminDisplayName(p), item);
+        } else {
+            add('unassigned', 'Unassigned', item);
+        }
+    }
+    return [...map.values()].sort((a, b) => {
+        if (a.key === 'unassigned') return 1;
+        if (b.key === 'unassigned') return -1;
+        return a.label.localeCompare(b.label);
+    });
+}
+

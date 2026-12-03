@@ -13,7 +13,7 @@ import FieldError from './ui/FieldError';
 import ConfirmDialog from './ConfirmDialog';
 import StudentModal from './StudentModal';
 import { DateInput } from './ui/DatePicker';
-import type { EnrollmentRow } from '../hooks/useEnrollments';
+import { useEnrollmentList, type EnrollmentRow } from '../hooks/useEnrollments';
 import { refreshCachedEnrollments } from '../lib/enrollmentCache';
 import { toast } from '../lib/toast';
 
@@ -37,6 +37,8 @@ interface EnrollmentModalProps {
     preselectedCourseId?: string;
     /** The language the form starts with (the board's language filter) */
     preselectedVariant?: string;
+    /** The course date the form starts with (the board's date filter) */
+    preselectedCourseDate?: string;
     onSave: () => void;
     onClose: () => void;
 }
@@ -62,7 +64,7 @@ function prefillStudentFromQuery(query: string): StudentFormData {
     return { ...empty, first_name: parts[0] || '', last_name: parts.slice(1).join(' ') };
 }
 
-export default function EnrollmentModal({ open, preselectedStudentId, preselectedCourseId, preselectedVariant, onSave, onClose }: EnrollmentModalProps) {
+export default function EnrollmentModal({ open, preselectedStudentId, preselectedCourseId, preselectedVariant, preselectedCourseDate, onSave, onClose }: EnrollmentModalProps) {
     const queryClient = useQueryClient();
     const [studentSearch, setStudentSearch] = useState('');
     const debouncedSearch = useDebounce(studentSearch.trim(), 250);
@@ -71,6 +73,7 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
     const [variant, setVariant] = useState('');
     const [status, setStatus] = useState('requested');
     const [courseDate, setCourseDate] = useState(todayISO());
+    const [responseDays, setResponseDays] = useState(7);
     const [dateTouched, setDateTouched] = useState(false);
     const [isPriority, setIsPriority] = useState(false);
     const [notes, setNotes] = useState('');
@@ -96,8 +99,8 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
         enabled: open,
     });
 
-    // Saved upcoming course dates for quick picking when enrolling directly as Invited or Confirmed
-    const needsCourseDate = status === 'invited' || status === 'confirmed';
+    // Saved upcoming course dates for quick picking when enrolling directly as Invited, Confirmed, or Completed
+    const needsCourseDate = status === 'invited' || status === 'confirmed' || status === 'completed';
     const { data: savedCourseDates = NO_DATES } = useQuery<string[]>({
         queryKey: ['enrollment_modal_dates', selectedCourseId],
         queryFn: async () => {
@@ -122,12 +125,14 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
     // Auto-select the next upcoming saved date unless the user already picked a date manually
     useEffect(() => {
         if (!needsCourseDate || dateTouched) return;
-        if (savedCourseDates.length > 0) {
+        if (preselectedCourseDate && preselectedCourseDate !== 'all') {
+            setCourseDate(preselectedCourseDate);
+        } else if (status !== 'completed' && savedCourseDates.length > 0) {
             setCourseDate(savedCourseDates[0]);
         } else {
             setCourseDate(todayISO());
         }
-    }, [needsCourseDate, savedCourseDates, dateTouched]);
+    }, [needsCourseDate, savedCourseDates, dateTouched, preselectedCourseDate, status]);
 
     // Server-side student search (includes phone so searching by phone confirms the right person)
     const { data: studentResults = NO_STUDENTS, isFetching: searchingStudents } = useQuery<StudentOption[]>({
@@ -154,8 +159,9 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
         setSelectedCourseId(preselectedCourseId || '');
         setVariant(preselectedVariant || '');
         setStatus('requested');
-        setCourseDate(todayISO());
-        setDateTouched(false);
+        setCourseDate(preselectedCourseDate && preselectedCourseDate !== 'all' ? preselectedCourseDate : todayISO());
+        setResponseDays(7);
+        setDateTouched(Boolean(preselectedCourseDate && preselectedCourseDate !== 'all'));
         setIsPriority(false);
         setNotes('');
         setError('');
@@ -187,14 +193,15 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
             })();
             return () => { active = false; };
         }
-    }, [open, preselectedStudentId, preselectedCourseId, preselectedVariant, queryClient]);
+    }, [open, preselectedStudentId, preselectedCourseId, preselectedVariant, preselectedCourseDate, queryClient]);
 
     useEffect(() => {
         setHighlightIndex(0);
     }, [studentResults]);
 
-    // Existing enrollments (from the shared cache) power variant suggestions and a duplicate warning
-    const cachedEnrollments = queryClient.getQueryData<EnrollmentRow[]>(['enrollments']);
+    // Load enrollments actively (uses shared cache if warm, fetches if opened from a page that hasn't loaded enrollments yet)
+    const { data: enrollmentsList } = useEnrollmentList();
+    const cachedEnrollments = enrollmentsList ?? queryClient.getQueryData<EnrollmentRow[]>(['enrollments']);
     const selectedCourseName = courses.find(c => c.id === selectedCourseId)?.name || '';
 
     const variantSuggestions = useMemo(() => {
@@ -343,7 +350,7 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
             if (status === 'invited') {
                 payload.invited_date = effectiveDate;
                 payload.invited_at = nowIso;
-                payload.response_days = 7;
+                payload.response_days = responseDays;
             } else if (status === 'confirmed') {
                 payload.confirmed_date = effectiveDate;
                 payload.confirmed_at = nowIso;
@@ -380,14 +387,23 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
             queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
             queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });
 
-            if (keepOpenForNext && !preselectedStudentId) {
-                setSelectedStudent(null);
-                setStudentSearch('');
-                setNotes('');
-                setError('');
-                setMissing(null);
-                setShowStudentDropdown(false);
-                setTimeout(() => document.getElementById('enroll-student-search')?.focus(), 0);
+            if (keepOpenForNext) {
+                if (preselectedStudentId) {
+                    setSelectedCourseId('');
+                    setVariant('');
+                    setNotes('');
+                    setError('');
+                    setMissing(null);
+                    setTimeout(() => document.getElementById('enroll-course')?.focus(), 0);
+                } else {
+                    setSelectedStudent(null);
+                    setStudentSearch('');
+                    setNotes('');
+                    setError('');
+                    setMissing(null);
+                    setShowStudentDropdown(false);
+                    setTimeout(() => document.getElementById('enroll-student-search')?.focus(), 0);
+                }
             } else {
                 onClose();
             }
@@ -672,6 +688,7 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
                                 <option value="requested">Requested</option>
                                 <option value="invited">Invited</option>
                                 <option value="confirmed">Confirmed</option>
+                                <option value="completed">Completed</option>
                             </select>
                         </div>
 
@@ -690,14 +707,18 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
                         </button>
                     </div>
 
-                    {/* Course Date picker when enrolling directly as Invited or Confirmed */}
+                    {/* Course Date picker when enrolling directly as Invited, Confirmed, or Completed */}
                     {needsCourseDate && (
                         <div className="p-3.5 rounded-xl bg-surface-elevated/50 border border-border-subtle space-y-2.5">
                             <label htmlFor="enroll-course-date" className="text-xs font-semibold text-primary flex items-center gap-1.5">
                                 <Calendar size={13} className="text-brand-500" />
-                                {status === 'confirmed' ? 'Confirmed course date' : 'Invited course date'}
+                                {status === 'confirmed'
+                                    ? 'Confirmed course date'
+                                    : status === 'completed'
+                                        ? 'Completion date'
+                                        : 'Invited course date'}
                             </label>
-                            {savedCourseDates.length > 0 && (
+                            {status !== 'completed' && savedCourseDates.length > 0 && (
                                 <div className="flex flex-wrap gap-1.5">
                                     {savedCourseDates.map(d => (
                                         <button
@@ -722,6 +743,28 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
                                 onChange={d => { setCourseDate(d); setDateTouched(true); }}
                                 className={FIELD_CLASS}
                             />
+                            {status === 'invited' && (
+                                <div className="flex items-center justify-between gap-2 pt-1">
+                                    <span className="text-xs text-muted">Response deadline</span>
+                                    <div className="flex items-center gap-1">
+                                        {[3, 5, 7, 14].map(d => (
+                                            <button
+                                                key={d}
+                                                type="button"
+                                                aria-pressed={responseDays === d}
+                                                onClick={() => setResponseDays(d)}
+                                                className={`px-2 py-0.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                                                    responseDays === d
+                                                        ? 'bg-blue-500 text-white border-blue-500'
+                                                        : 'bg-surface text-muted border-border-subtle hover:text-primary hover:border-blue-400'
+                                                }`}
+                                            >
+                                                {d}d
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
 
@@ -749,16 +792,14 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
                         >
                             Cancel
                         </button>
-                        {!preselectedStudentId && (
-                            <button
-                                type="submit"
-                                onClick={() => { addAnotherRef.current = true; }}
-                                disabled={saving || !!existingEnrollment}
-                                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-semibold text-brand-600 dark:text-brand-400 bg-brand-500/10 hover:bg-brand-500/15 border border-brand-500/25 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-                            >
-                                Save &amp; add another
-                            </button>
-                        )}
+                        <button
+                            type="submit"
+                            onClick={() => { addAnotherRef.current = true; }}
+                            disabled={saving || !!existingEnrollment}
+                            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-semibold text-brand-600 dark:text-brand-400 bg-brand-500/10 hover:bg-brand-500/15 border border-brand-500/25 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                        >
+                            Save &amp; add another
+                        </button>
                         <button
                             type="submit"
                             onClick={() => { addAnotherRef.current = false; }}

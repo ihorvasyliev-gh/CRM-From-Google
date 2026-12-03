@@ -154,3 +154,105 @@ export function formatEircode(value: string): string {
     if (/^[A-Z0-9]{7}$/.test(compact)) return `${compact.slice(0, 3)} ${compact.slice(3)}`;
     return value.toUpperCase();
 }
+
+/**
+ * Generates a WhatsApp link with a pre-filled text message (`https://wa.me/<digits>?text=...`).
+ */
+export function formatWhatsAppUrlWithText(phone: string | null | undefined, text: string): string | null {
+    const base = formatPhoneForWhatsApp(phone);
+    if (!base) return null;
+    const trimmed = text.trim();
+    if (!trimmed) return base;
+    return `${base}?text=${encodeURIComponent(trimmed)}`;
+}
+
+export interface WhatsAppSessionSummary {
+    date: string;
+    start_time?: string | null;
+    end_time?: string | null;
+    location?: string | null;
+    days?: Array<{ date: string }> | null;
+}
+
+function formatDateReadable(iso: string): string {
+    if (!iso) return '';
+    const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function formatSessionSnippet(session?: WhatsAppSessionSummary | null): string[] {
+    if (!session) return [];
+    const lines: string[] = [];
+    if (session.days && session.days.length > 1) {
+        const last = session.days[session.days.length - 1]?.date;
+        lines.push(`Duration: ${session.days.length} days (${formatDateReadable(session.date)} – ${formatDateReadable(last)})`);
+    }
+    if (session.start_time && session.end_time) {
+        lines.push(`Time: ${session.start_time} – ${session.end_time}`);
+    } else if (session.start_time) {
+        lines.push(`Time: from ${session.start_time}`);
+    }
+    if (session.location) {
+        lines.push(`Location: ${session.location}`);
+    }
+    return lines;
+}
+
+/**
+ * Formats a concise, ready-to-send WhatsApp/SMS course invitation message.
+ */
+export function formatWhatsAppInviteMessage(params: {
+    courseName: string;
+    dates: string[];
+    sessions?: WhatsAppSessionSummary[] | null;
+    responseDays?: number | null;
+    confirmLink?: string | null;
+    isFollowUp?: boolean;
+}): string {
+    const { courseName, dates, sessions, responseDays, confirmLink, isFollowUp = false } = params;
+    const cleanDates = dates.filter(Boolean);
+    const lines: string[] = [
+        isFollowUp
+            ? `Hi! Quick reminder about your invitation to the ${courseName} course with Cork City Partnership.`
+            : `Hi! You're invited to the ${courseName} course with Cork City Partnership.`,
+    ];
+
+    if (cleanDates.length === 1) {
+        lines.push(`Date: ${formatDateReadable(cleanDates[0])}`);
+        const sess = sessions?.find(s => s.date.slice(0, 10) === cleanDates[0].slice(0, 10)) ?? sessions?.[0];
+        lines.push(...formatSessionSnippet(sess));
+    } else if (cleanDates.length > 1) {
+        lines.push(`Available dates: ${cleanDates.map(formatDateReadable).join(' or ')}`);
+        const firstSess = sessions?.find(s => s.start_time || s.location);
+        lines.push(...formatSessionSnippet(firstSess));
+    }
+
+    if (confirmLink) {
+        const deadline = responseDays ? ` within ${responseDays} day${responseDays === 1 ? '' : 's'}` : '';
+        lines.push(`Please confirm your place${deadline} using this link:\n${confirmLink}`);
+    } else if (responseDays) {
+        lines.push(`Please let us know within ${responseDays} day${responseDays === 1 ? '' : 's'} if you can attend.`);
+    }
+
+    lines.push('Places are limited, so please confirm as soon as possible. Thank you!');
+    return lines.join('\n');
+}
+
+/**
+ * Formats a concise WhatsApp/SMS attendance reminder for a confirmed course date.
+ */
+export function formatWhatsAppReminderMessage(params: {
+    courseName: string;
+    date?: string | null;
+    session?: WhatsAppSessionSummary | null;
+}): string {
+    const { courseName, date, session } = params;
+    const lines: string[] = [
+        `Hi! Friendly reminder about your upcoming ${courseName} course with Cork City Partnership.`,
+    ];
+    if (date) lines.push(`Date: ${formatDateReadable(date)}`);
+    lines.push(...formatSessionSnippet(session));
+    lines.push('Please let us know as soon as possible if you can no longer attend. See you there!');
+    return lines.join('\n');
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     BookOpen,
     Calendar,
@@ -26,8 +26,9 @@ import {
     type TodoPriority,
     type TodoTemplate,
 } from '../../lib/todos';
-import { todayISO } from '../../lib/dateUtils';
+import { formatShortDate, todayISO } from '../../lib/dateUtils';
 import type { CreateTodoInput } from '../../hooks/useTodos';
+import { useCourseSessions } from '../../hooks/useCourseSessions';
 import { Button } from '../ui/Button';
 import { DateInput } from '../ui/DatePicker';
 import { CATEGORY_META, PRIORITY_META } from './todoMeta';
@@ -36,6 +37,7 @@ import TodoStudentPicker from './TodoStudentPicker';
 export interface TodoDraftSeed {
     key: number;
     focus?: boolean;
+    title?: string;
     category?: TodoCategory;
     student?: TodoLinkedStudent | null;
     courseId?: string | null;
@@ -72,6 +74,7 @@ export default function TodoQuickAdd({
     const [courseDate, setCourseDate] = useState('');
     const [student, setStudent] = useState<TodoLinkedStudent | null>(null);
     const [checklist, setChecklist] = useState<TodoChecklistItem[]>([]);
+    const [newCheckStep, setNewCheckStep] = useState('');
     const [expanded, setExpanded] = useState(false);
     const [showDetails, setShowDetails] = useState(false);
     const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -79,10 +82,30 @@ export default function TodoQuickAdd({
     const inputRef = useRef<HTMLInputElement>(null);
     const templateWrapRef = useRef<HTMLDivElement>(null);
 
+    const activeCourses = useMemo(
+        () => courses.filter(c => !c.archived_at || c.id === courseId),
+        [courses, courseId],
+    );
+
+    const sessionsMap = useCourseSessions(expanded && Boolean(courseId));
+    const suggestedCourseDates = useMemo(() => {
+        if (!courseId) return [];
+        const today = todayISO();
+        const prefix = `${courseId}|`;
+        const dates: string[] = [];
+        sessionsMap.forEach((session, key) => {
+            if (key.startsWith(prefix) && session.date >= today) {
+                dates.push(session.date);
+            }
+        });
+        return dates.sort().slice(0, 5);
+    }, [courseId, sessionsMap]);
+
     // Apply incoming seed (from StudentDetail "Add To-Do", Dashboard "+ Add", or Command Palette)
     useEffect(() => {
         if (!seed) return;
         setExpanded(true);
+        if (seed.title !== undefined) setTitle(seed.title);
         if (seed.category) setCategory(seed.category);
         if (seed.student !== undefined) setStudent(seed.student);
         if (seed.courseId !== undefined) setCourseId(seed.courseId ?? '');
@@ -137,7 +160,15 @@ export default function TodoQuickAdd({
         setCourseDate('');
         setStudent(null);
         setChecklist([]);
+        setNewCheckStep('');
         setShowDetails(false);
+    };
+
+    const handleAddStep = () => {
+        const trimmed = newCheckStep.trim();
+        if (!trimmed) return;
+        setChecklist(prev => [...prev, createChecklistItem(trimmed)]);
+        setNewCheckStep('');
     };
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -148,6 +179,9 @@ export default function TodoQuickAdd({
             inputRef.current?.focus();
             return;
         }
+        const cleanedChecklist = checklist
+            .map(item => ({ ...item, text: item.text.trim() }))
+            .filter(item => item.text.length > 0);
         await onSubmit({
             title: trimmed,
             description,
@@ -159,13 +193,15 @@ export default function TodoQuickAdd({
             course_id: courseId || null,
             course_date: courseId ? (courseDate || null) : null,
             student_id: student?.id ?? null,
-            checklist,
+            checklist: cleanedChecklist,
         });
         reset();
     };
 
     const today = todayISO();
     const tomorrow = addDaysISO(today, 1);
+    const inThreeDays = addDaysISO(today, 3);
+    const nextWeek = addDaysISO(today, 7);
 
     return (
         <form
@@ -186,6 +222,16 @@ export default function TodoQuickAdd({
                     onChange={e => {
                         setTitle(e.target.value);
                         if (!expanded) setExpanded(true);
+                    }}
+                    onKeyDown={e => {
+                        if (e.key === 'Escape') {
+                            if (templatesOpen) {
+                                setTemplatesOpen(false);
+                            } else if (expanded) {
+                                setExpanded(false);
+                                inputRef.current?.blur();
+                            }
+                        }
                     }}
                     placeholder="Add a task, booking or team note… (Enter to save)"
                     maxLength={300}
@@ -331,7 +377,7 @@ export default function TodoQuickAdd({
                     {/* Row 2: Due date, Assignee, CRM Links */}
                     <div className="flex flex-wrap items-center gap-2">
                         {/* Due date + shortcuts */}
-                        <div className="inline-flex items-center gap-1">
+                        <div className="inline-flex items-center gap-1 flex-wrap">
                             <DateInput
                                 value={dueDate}
                                 onChange={setDueDate}
@@ -353,6 +399,20 @@ export default function TodoQuickAdd({
                                         className="h-8 px-2 rounded-xl bg-surface hover:bg-surface-elevated border border-border-subtle text-xs font-medium text-muted hover:text-primary transition-colors cursor-pointer hidden sm:inline-flex items-center"
                                     >
                                         Tomorrow
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setDueDate(inThreeDays)}
+                                        className="h-8 px-2 rounded-xl bg-surface hover:bg-surface-elevated border border-border-subtle text-xs font-medium text-muted hover:text-primary transition-colors cursor-pointer hidden md:inline-flex items-center"
+                                    >
+                                        +3d
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setDueDate(nextWeek)}
+                                        className="h-8 px-2 rounded-xl bg-surface hover:bg-surface-elevated border border-border-subtle text-xs font-medium text-muted hover:text-primary transition-colors cursor-pointer hidden md:inline-flex items-center"
+                                    >
+                                        Next week
                                     </button>
                                 </>
                             ) : (
@@ -398,7 +458,7 @@ export default function TodoQuickAdd({
                                 className="bg-transparent text-xs font-medium text-primary focus:outline-hidden cursor-pointer max-w-[160px]"
                             >
                                 <option value="">Link course…</option>
-                                {courses.map(c => (
+                                {activeCourses.map(c => (
                                     <option key={c.id} value={c.id}>
                                         {c.name}
                                     </option>
@@ -447,7 +507,28 @@ export default function TodoQuickAdd({
                         </button>
                     </div>
 
-                    {/* Optional Description + Template Checklist Preview */}
+                    {/* Upcoming session date chips for linked course */}
+                    {courseId && suggestedCourseDates.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] text-muted">Upcoming sessions:</span>
+                            {suggestedCourseDates.map(d => (
+                                <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => setCourseDate(d)}
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                        courseDate === d
+                                            ? 'bg-brand-500/15 text-brand-600 dark:text-brand-400 border-brand-500/30'
+                                            : 'bg-surface text-muted border-border-subtle hover:text-primary'
+                                    }`}
+                                >
+                                    {formatShortDate(d)}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+
+                    {/* Optional Description + Editable Checklist Preview */}
                     {showDetails && (
                         <div className="space-y-2 pt-1">
                             <textarea
@@ -459,13 +540,13 @@ export default function TodoQuickAdd({
                                 className="w-full px-3 py-2 rounded-xl bg-surface border border-border-subtle text-xs text-primary placeholder:text-muted/70 focus:outline-hidden focus:border-brand-500 resize-y"
                             />
 
-                            {checklist.length > 0 && (
-                                <div className="rounded-xl bg-surface border border-border-subtle p-2.5 space-y-1.5">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-[11px] font-semibold uppercase tracking-wider text-muted flex items-center gap-1">
-                                            <Calendar size={11} />
-                                            Pre-filled checklist ({checklist.length})
-                                        </span>
+                            <div className="rounded-xl bg-surface border border-border-subtle p-2.5 space-y-2">
+                                <div className="flex items-center justify-between">
+                                    <span className="text-[11px] font-semibold uppercase tracking-wider text-muted flex items-center gap-1">
+                                        <Calendar size={11} />
+                                        Checklist ({checklist.length})
+                                    </span>
+                                    {checklist.length > 0 && (
                                         <button
                                             type="button"
                                             onClick={() => setChecklist([])}
@@ -473,11 +554,20 @@ export default function TodoQuickAdd({
                                         >
                                             Clear
                                         </button>
-                                    </div>
+                                    )}
+                                </div>
+                                {checklist.length > 0 && (
                                     <ul className="space-y-1">
                                         {checklist.map(item => (
-                                            <li key={item.id} className="flex items-center justify-between gap-2 text-xs text-primary">
-                                                <span className="truncate">• {item.text}</span>
+                                            <li key={item.id} className="flex items-center gap-1.5 text-xs text-primary">
+                                                <span className="text-muted select-none">•</span>
+                                                <input
+                                                    type="text"
+                                                    value={item.text}
+                                                    onChange={e => setChecklist(prev => prev.map(c => c.id === item.id ? { ...c, text: e.target.value } : c))}
+                                                    aria-label={`Checklist step ${item.text}`}
+                                                    className="flex-1 min-w-0 bg-transparent text-xs text-primary px-1.5 py-0.5 rounded-md border border-transparent hover:border-border-subtle focus:border-brand-500 focus:outline-hidden"
+                                                />
                                                 <button
                                                     type="button"
                                                     onClick={() => setChecklist(prev => prev.filter(c => c.id !== item.id))}
@@ -489,8 +579,32 @@ export default function TodoQuickAdd({
                                             </li>
                                         ))}
                                     </ul>
+                                )}
+                                <div className="flex items-center gap-1.5">
+                                    <input
+                                        type="text"
+                                        value={newCheckStep}
+                                        onChange={e => setNewCheckStep(e.target.value)}
+                                        onKeyDown={e => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                handleAddStep();
+                                            }
+                                        }}
+                                        placeholder="Add checklist step…"
+                                        maxLength={200}
+                                        className="flex-1 h-7 px-2 rounded-lg bg-surface-elevated border border-border-subtle text-xs text-primary placeholder:text-muted/70 focus:outline-hidden focus:border-brand-500"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={handleAddStep}
+                                        disabled={!newCheckStep.trim()}
+                                        className="h-7 px-2 rounded-lg text-xs font-semibold bg-surface-elevated hover:bg-border-subtle text-primary border border-border-subtle disabled:opacity-40 cursor-pointer"
+                                    >
+                                        + Step
+                                    </button>
                                 </div>
-                            )}
+                            </div>
                         </div>
                     )}
                 </div>

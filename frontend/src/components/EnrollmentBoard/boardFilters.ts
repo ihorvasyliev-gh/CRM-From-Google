@@ -155,12 +155,16 @@ function groupDateKey(e: EnrollmentRow, status: string): string | null {
     if (status === 'confirmed') {
         return e.confirmed_date ? e.confirmed_date.slice(0, 10) : null;
     }
+    if (status === 'completed') {
+        const d = e.completed_date || e.confirmed_date;
+        return d ? d.slice(0, 10) : null;
+    }
     return null;
 }
 
 /**
- * Splits a sorted `invited` or `confirmed` column into visual date groups (plus a leading
- * `Priority` group when starred cards sit above regular ones).
+ * Splits a sorted `invited`, `confirmed`, or (when enabled) `completed` column into visual date groups
+ * (plus a leading `Priority` group when starred cards sit above regular ones).
  * Returns null when grouping adds no value (other statuses, name sort, or a single upcoming group).
  */
 export function computeColumnGroups(
@@ -168,9 +172,10 @@ export function computeColumnGroups(
     status: string,
     sortOrder: SortOrder,
     today: string,
+    groupCompletedByDate = false,
 ): ColumnGroup[] | null {
     if (items.length === 0) return null;
-    if (status !== 'invited' && status !== 'confirmed') return null;
+    if (status !== 'invited' && status !== 'confirmed' && !(status === 'completed' && groupCompletedByDate)) return null;
     if (sortOrder === 'name') return null;
 
     const groups: ColumnGroup[] = [];
@@ -179,7 +184,7 @@ export function computeColumnGroups(
         let kind: ColumnGroup['kind'];
         let date: string | undefined;
 
-        if (item.is_priority) {
+        if (status !== 'completed' && item.is_priority) {
             key = 'priority';
             kind = 'priority';
         } else {
@@ -202,7 +207,7 @@ export function computeColumnGroups(
                 key,
                 kind,
                 date,
-                isPast: date ? date < today : false,
+                isPast: status !== 'completed' && date ? date < today : false,
                 label: kind === 'priority'
                     ? 'Priority'
                     : date
@@ -223,7 +228,7 @@ export function computeColumnGroups(
     }
 
     // Show dividers when there are multiple groups, OR a single past-date group needing attention
-    if (groups.length <= 1 && !groups[0]?.isPast) return null;
+    if (groups.length <= 1 && !groups[0]?.isPast && !(status === 'completed' && groupCompletedByDate)) return null;
     return groups;
 }
 

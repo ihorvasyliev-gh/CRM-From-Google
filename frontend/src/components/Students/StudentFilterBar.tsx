@@ -1,10 +1,17 @@
-import { ArrowDownUp, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownUp, X } from 'lucide-react';
 import { ALL_STATUSES, isEnrollmentStatus, type Course } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
-import { firstDirection, hasFilters, NO_FILTERS, type ListSort, type StudentFilters } from './studentListData';
+import { firstDirection, hasFilters, NO_FILTERS, type ListSort, type MissingFieldFilter, type StudentFilters } from './studentListData';
 
 const selectCls = 'h-9 min-w-0 text-sm bg-surface border border-border-subtle rounded-xl pl-2.5 pr-7 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-400';
 const SORT_KEYS: ListSort['key'][] = ['created_at', 'name', 'phone', 'courses', 'eircode'];
+
+const MISSING_FIELD_CHIPS: { value: MissingFieldFilter; label: string }[] = [
+    { value: 'email', label: 'No email' },
+    { value: 'phone', label: 'No phone' },
+    { value: 'eircode', label: 'No eircode' },
+    { value: 'dob', label: 'No DOB' },
+];
 
 interface Props {
     filters: StudentFilters;
@@ -33,10 +40,11 @@ function FilterChip({ label, value, onRemove }: { label: string; value: string; 
 }
 
 /**
- * Course, status and "not on any course" filters for the Students page, the active ones as
- * removable chips with Reset, and (on phones, where there are no column headers) the sort.
+ * Course, status, "not on any course", and data-hygiene filters for the Students page,
+ * plus active removable chips with Reset and mobile sort selector.
  */
 export default function StudentFilterBar({ filters, onChange, courses, sort, onSort }: Props) {
+    const visibleCourses = courses.filter(c => !c.archived_at || c.id === filters.courseId);
     const courseName = courses.find(c => c.id === filters.courseId)?.name ?? 'Course';
     const sortValue = `${sort.key}:${sort.dir}`;
     return (
@@ -49,7 +57,7 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                     className={`${selectCls} w-full sm:w-56`}
                 >
                     <option value="">All courses</option>
-                    {courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {visibleCourses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
                 <select
                     aria-label="Filter by enrollment status"
@@ -63,7 +71,7 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                 <button
                     type="button"
                     aria-pressed={filters.noCourses}
-                    onClick={() => onChange(filters.noCourses ? NO_FILTERS : { courseId: null, status: null, noCourses: true })}
+                    onClick={() => onChange(filters.noCourses ? { ...filters, noCourses: false } : { ...filters, courseId: null, status: null, noCourses: true })}
                     className={`h-9 px-2.5 sm:px-3 min-w-0 truncate rounded-xl text-[13px] sm:text-sm font-medium border transition-colors whitespace-nowrap ${filters.noCourses
                         ? 'bg-brand-500 border-brand-500 text-white'
                         : 'bg-surface border-border-subtle text-primary hover:border-border-strong'}`}
@@ -100,11 +108,54 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                     </select>
                 </label>
             </div>
+
+            {/* Hygiene filter chips */}
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Profile hygiene filters">
+                {MISSING_FIELD_CHIPS.map(chip => {
+                    const active = filters.missingField === chip.value;
+                    return (
+                        <button
+                            key={chip.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChange({ ...filters, missingField: active ? null : chip.value })}
+                            className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                                active
+                                    ? 'bg-amber-500 border-amber-500 text-white'
+                                    : 'bg-surface-elevated/60 border-border-subtle text-muted hover:text-primary hover:border-border-strong'
+                            }`}
+                        >
+                            {chip.label}
+                        </button>
+                    );
+                })}
+                <button
+                    type="button"
+                    aria-pressed={!!filters.hasFlags}
+                    onClick={() => onChange({ ...filters, hasFlags: !filters.hasFlags })}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                        filters.hasFlags
+                            ? 'bg-orange-600 border-orange-600 text-white'
+                            : 'bg-surface-elevated/60 border-border-subtle text-muted hover:text-primary hover:border-border-strong'
+                    }`}
+                >
+                    <AlertTriangle size={11} /> Has flags
+                </button>
+            </div>
+
             {hasFilters(filters) && (
                 <div className="flex flex-wrap items-center gap-1.5" aria-label="Filters in use">
                     {filters.courseId && <FilterChip label="Course" value={courseName} onRemove={() => onChange({ ...filters, courseId: null })} />}
                     {filters.status && <FilterChip label="Status" value={STATUS_CONFIG[filters.status]?.label ?? filters.status} onRemove={() => onChange({ ...filters, status: null })} />}
-                    {filters.noCourses && <FilterChip label="Courses" value="None" onRemove={() => onChange(NO_FILTERS)} />}
+                    {filters.noCourses && <FilterChip label="Courses" value="None" onRemove={() => onChange({ ...filters, noCourses: false })} />}
+                    {filters.missingField && (
+                        <FilterChip
+                            label="Missing"
+                            value={MISSING_FIELD_CHIPS.find(c => c.value === filters.missingField)?.label ?? filters.missingField}
+                            onRemove={() => onChange({ ...filters, missingField: null })}
+                        />
+                    )}
+                    {filters.hasFlags && <FilterChip label="Flags" value="Has flags" onRemove={() => onChange({ ...filters, hasFlags: false })} />}
                     <button
                         type="button"
                         onClick={() => onChange(NO_FILTERS)}

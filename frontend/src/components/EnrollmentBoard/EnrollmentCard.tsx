@@ -1,11 +1,11 @@
 import { useMemo, memo, useState, useEffect, useRef, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Star, Pencil, Send, CheckCircle, GraduationCap, AlertTriangle, AlertCircle, Mail, MailX, Phone, Award, Info, Clock, MapPin, MessageSquare, ArrowRightLeft, X, MoreHorizontal, Calendar } from 'lucide-react';
+import { Check, Star, Pencil, Send, CheckCircle, GraduationCap, AlertTriangle, AlertCircle, Mail, MailX, Phone, Award, Info, Clock, MapPin, MessageSquare, ArrowRightLeft, X, MoreHorizontal, Calendar, Globe } from 'lucide-react';
 import { useDraggable, type DraggableSyntheticListeners } from '@dnd-kit/core';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import { getCoursePill, type EnrollmentStatus, type StudentFlag } from '../../lib/types';
 import { formatDateChoiceList, formatLocalDate, formatShortDate, formatShortDateList, formatDisplayDate } from '../../lib/dateUtils';
-import { formatPhoneForWhatsApp, formatPhoneForCall, formatPhoneDisplay } from '../../lib/contactUtils';
+import { formatPhoneForWhatsApp, formatPhoneForCall, formatPhoneDisplay, formatWhatsAppUrlWithText, formatWhatsAppInviteMessage, formatWhatsAppReminderMessage } from '../../lib/contactUtils';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
 import { useIsMobile, useIsSmallScreen } from '../../hooks/useScreenSize';
 import { useNowMinute } from '../../hooks/useNow';
@@ -39,6 +39,12 @@ interface EnrollmentCardProps {
     isOverlay?: boolean;
     onShowDetail?: (enrollment: EnrollmentRow) => void;
     onMoveStatus?: (id: string, currentStatus: string, targetStatus: EnrollmentStatus) => void;
+    /** Edit completion date on a completed enrollment */
+    onEditCompletedDate?: (enrollment: EnrollmentRow) => void;
+    /** Change language / course_variant in place without losing queue position */
+    onChangeVariant?: (enrollment: EnrollmentRow) => void;
+    /** Copy a ready-to-send WhatsApp/SMS invite or reminder message for this enrollment */
+    onCopyWhatsAppMessage?: (enrollment: EnrollmentRow) => void;
     /** True when the student's email is in the email_opt_outs table */
     emailOptedOut?: boolean;
     /** Opens the Pending Approvals dialog when clicking a card's completion-requested pill */
@@ -113,6 +119,9 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     isOverlay,
     onShowDetail,
     onMoveStatus,
+    onEditCompletedDate,
+    onChangeVariant,
+    onCopyWhatsAppMessage,
     emailOptedOut = false,
     onOpenApprovals,
     session,
@@ -396,8 +405,11 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     const touchMenuItems: MenuItem[] = [
         ...(onMoveStatus && nextStep ? [{ label: nextStep.label, icon: nextStep.icon, onSelect: () => onMoveStatus(enrollment.id, status, nextStep.target) }] : []),
         ...(onMoveStatus && status === 'confirmed' ? [{ label: 'Change date…', icon: <Calendar size={14} />, onSelect: () => onMoveStatus(enrollment.id, 'confirmed', 'confirmed') }] : []),
+        ...(onEditCompletedDate && status === 'completed' ? [{ label: 'Edit completion date…', icon: <Calendar size={14} />, onSelect: () => onEditCompletedDate(enrollment) }] : []),
         ...(onMoveStatus && inviteDeadline?.isExpired ? [{ label: 'Invite again', icon: <Send size={14} />, onSelect: () => onMoveStatus(enrollment.id, status, 'invited') }] : []),
         ...(onMoveStatus && status === 'invited' && !inviteDeadline?.isExpired ? [{ label: 'Change invite date…', icon: <Calendar size={14} />, onSelect: () => onMoveStatus(enrollment.id, 'invited', 'invited') }] : []),
+        ...(onChangeVariant ? [{ label: 'Change language…', icon: <Globe size={14} />, onSelect: () => onChangeVariant(enrollment) }] : []),
+        ...(onCopyWhatsAppMessage && (status === 'invited' || status === 'confirmed') ? [{ label: 'Copy WhatsApp/SMS', icon: <MessageSquare size={14} />, onSelect: () => onCopyWhatsAppMessage(enrollment) }] : []),
         ...(onMoveStatus ? [{ label: 'Move to…', icon: <ArrowRightLeft size={14} />, onSelect: () => openQuickMove(moreMenuRef.current) }] : []),
         { label: enrollment.notes ? 'Edit note' : 'Add note', icon: <Pencil size={14} />, onSelect: startEditNote },
         { label: 'Student details', icon: <Info size={14} />, onSelect: () => onShowDetail?.(enrollment) },
@@ -641,7 +653,27 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 {/* Row 3: Contacts & date; in a narrow card the date wraps under the phone rather than cutting it off */}
                 <div className="card-contact mt-1.5 flex flex-wrap items-center gap-x-0.5 gap-y-1.5 text-xs min-w-0">
                     {enrollment.students?.phone && (() => {
-                        const waUrl = formatPhoneForWhatsApp(enrollment.students.phone);
+                        const courseLabel = getCoursePill(enrollment);
+                        const waTemplateText = status === 'confirmed'
+                            ? formatWhatsAppReminderMessage({
+                                courseName: courseLabel,
+                                date: enrollment.confirmed_date || enrollment.invited_date,
+                                session,
+                            })
+                            : status === 'invited'
+                                ? formatWhatsAppInviteMessage({
+                                    courseName: courseLabel,
+                                    dates: enrollment.invited_dates?.length
+                                        ? enrollment.invited_dates
+                                        : enrollment.invited_date ? [enrollment.invited_date] : [],
+                                    sessions: session ? [session] : null,
+                                    responseDays: enrollment.response_days,
+                                    isFollowUp: true,
+                                })
+                                : '';
+                        const waUrl = waTemplateText
+                            ? formatWhatsAppUrlWithText(enrollment.students.phone, waTemplateText)
+                            : formatPhoneForWhatsApp(enrollment.students.phone);
                         const telUrl = formatPhoneForCall(enrollment.students.phone);
                         return (
                             <>
@@ -671,7 +703,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                     </span>
                                 )}
                                 {waUrl && (
-                                    <CustomTooltip content="Chat on WhatsApp">
+                                    <CustomTooltip content={waTemplateText ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
                                         <a
                                             href={waUrl}
                                             target="_blank"
@@ -992,6 +1024,20 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                             <span>{status === 'confirmed' ? 'Change date…' : 'Re-invite / date…'}</span>
                                         </button>
                                     )}
+                                    {status === 'completed' && onEditCompletedDate && (
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setShowQuickMove(false);
+                                                onEditCompletedDate(enrollment);
+                                            }}
+                                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-brand-600 dark:text-brand-400 hover:bg-brand-500/10 transition-colors text-left cursor-pointer border-b border-border-subtle/70 mb-1 pb-2"
+                                        >
+                                            <Calendar size={13} className="shrink-0" />
+                                            <span>Edit completion date…</span>
+                                        </button>
+                                    )}
                                     {MOVE_TARGETS.map(st => {
                                         if (st === status) return null;
                                         const stCfg = STATUS_CONFIG[st];
@@ -1012,6 +1058,38 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                             </button>
                                         );
                                     })}
+                                    {(onChangeVariant || (onCopyWhatsAppMessage && (status === 'invited' || status === 'confirmed'))) && (
+                                        <div className="pt-1 mt-1 border-t border-border-subtle/70 space-y-0.5">
+                                            {onChangeVariant && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setShowQuickMove(false);
+                                                        onChangeVariant(enrollment);
+                                                    }}
+                                                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary hover:bg-surface-elevated transition-colors text-left cursor-pointer"
+                                                >
+                                                    <Globe size={13} className="shrink-0 text-violet-500" />
+                                                    <span>Change language…</span>
+                                                </button>
+                                            )}
+                                            {onCopyWhatsAppMessage && (status === 'invited' || status === 'confirmed') && (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setShowQuickMove(false);
+                                                        onCopyWhatsAppMessage(enrollment);
+                                                    }}
+                                                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary hover:bg-surface-elevated transition-colors text-left cursor-pointer"
+                                                >
+                                                    <MessageSquare size={13} className="shrink-0 text-status-confirmed" />
+                                                    <span>Copy WhatsApp/SMS</span>
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         </>,
@@ -1042,6 +1120,9 @@ const sameCardData = (prev: EnrollmentCardProps, next: EnrollmentCardProps) =>
     prev.queueDetail === next.queueDetail &&
     prev.isOverlay === next.isOverlay &&
     prev.onUpdateNote === next.onUpdateNote &&
+    prev.onEditCompletedDate === next.onEditCompletedDate &&
+    prev.onChangeVariant === next.onChangeVariant &&
+    prev.onCopyWhatsAppMessage === next.onCopyWhatsAppMessage &&
     prev.emailOptedOut === next.emailOptedOut &&
     prev.onOpenApprovals === next.onOpenApprovals &&
     prev.session === next.session &&

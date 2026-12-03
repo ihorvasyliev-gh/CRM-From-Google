@@ -1,6 +1,6 @@
 import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, Copy, Loader2, ListChecks, ChevronLeft, ChevronRight, Calendar, Star, Timer, AlertTriangle } from 'lucide-react';
+import { Check, Copy, Loader2, ListChecks, ChevronLeft, ChevronRight, Calendar, Star, Timer, AlertTriangle, Pencil, MoreHorizontal, BellRing, MailCheck, GraduationCap, Link2, ListTodo } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import type { EnrollmentStatus, StudentFlag } from '../../lib/types';
@@ -8,6 +8,7 @@ import { STATUS_CONFIG } from '../../lib/statusConfig';
 import EnrollmentCard from './EnrollmentCard';
 import { sessionForEnrollment, type CourseSession } from '../../lib/courseSessions';
 import { CustomTooltip } from '../ui/Tooltip';
+import Menu, { type MenuItem } from '../ui/Menu';
 import { useCardsAnimation } from '../../hooks/useListAnimation';
 import { todayISO } from '../../lib/dateUtils';
 import { normalizeEmail } from '../../lib/emailOptOut';
@@ -53,6 +54,9 @@ interface StatusColumnProps {
     totalCount?: number;
     onShowDetail?: (enrollment: EnrollmentRow) => void;
     onMoveStatus?: (id: string, currentStatus: string, targetStatus: EnrollmentStatus) => void;
+    onEditCompletedDate?: (enrollment: EnrollmentRow) => void;
+    onChangeVariant?: (enrollment: EnrollmentRow) => void;
+    onCopyWhatsAppMessage?: (enrollment: EnrollmentRow) => void;
     /** Normalized emails present in email_opt_outs */
     optedOutEmails?: ReadonlySet<string>;
     /** Opens the Pending Approvals dialog from a card's completion-requested banner */
@@ -73,6 +77,9 @@ interface StatusColumnProps {
     /** Clickable Priority filter toggle in Requested header */
     priorityOnly?: boolean;
     onTogglePriorityFilter?: () => void;
+    /** Optional date grouping toggle on Completed column */
+    groupCompletedByDate?: boolean;
+    onToggleGroupCompleted?: () => void;
     /** Cohort seat fill when filtered to a single capped course date (shown in Confirmed header) */
     cohortCapacity?: { confirmed: number; max: number } | null;
     /** Suggested Top-N preset (e.g. course max_capacity) */
@@ -86,6 +93,13 @@ interface StatusColumnProps {
     /** Upcoming course dates (`courseId|YYYY-MM-DD`) whose 7-day / day-before attendance reminder was sent */
     remindedWeekKeys?: ReadonlySet<string>;
     remindedDayBeforeKeys?: ReadonlySet<string>;
+    /** Date-group quick actions (when a date group belongs to a single course) */
+    onEditSession?: (courseId: string, courseName: string, date: string, maxCapacity?: number | null) => void;
+    onCohortRemind?: (items: EnrollmentRow[]) => void;
+    onCohortFollowUp?: (items: EnrollmentRow[]) => void;
+    onCohortComplete?: (items: EnrollmentRow[]) => void;
+    onCohortCopyLink?: (courseId: string, date: string) => void;
+    onCohortAddTodo?: (courseId: string, courseName: string, date: string) => void;
 }
 
 const StatusColumn = function StatusColumn({
@@ -110,6 +124,9 @@ const StatusColumn = function StatusColumn({
     totalCount: _totalCount = 0,
     onShowDetail,
     onMoveStatus,
+    onEditCompletedDate,
+    onChangeVariant,
+    onCopyWhatsAppMessage,
     optedOutEmails = EMPTY_OPTED_OUT,
     onOpenApprovals,
     sessions,
@@ -122,6 +139,8 @@ const StatusColumn = function StatusColumn({
     onToggleInviteFilter,
     priorityOnly = false,
     onTogglePriorityFilter,
+    groupCompletedByDate = false,
+    onToggleGroupCompleted,
     cohortCapacity = null,
     suggestedTopN = null,
     collapsed = false,
@@ -130,6 +149,12 @@ const StatusColumn = function StatusColumn({
     hasSelection = false,
     remindedWeekKeys,
     remindedDayBeforeKeys,
+    onEditSession,
+    onCohortRemind,
+    onCohortFollowUp,
+    onCohortComplete,
+    onCohortCopyLink,
+    onCohortAddTodo,
 }: StatusColumnProps) {
     const cfg = STATUS_CONFIG[status];
 
@@ -268,8 +293,8 @@ const StatusColumn = function StatusColumn({
 
     const today = todayISO();
     const groups = useMemo(
-        () => computeColumnGroups(items, status, sortOrder, today),
-        [items, status, sortOrder, today],
+        () => computeColumnGroups(items, status, sortOrder, today, groupCompletedByDate),
+        [items, status, sortOrder, today, groupCompletedByDate],
     );
 
     const virtualRows = useMemo<VirtualRow[]>(() => {
@@ -360,6 +385,9 @@ const StatusColumn = function StatusColumn({
                 onFlagClick={onFlagClick}
                 onShowDetail={onShowDetail}
                 onMoveStatus={onMoveStatus}
+                onEditCompletedDate={onEditCompletedDate}
+                onChangeVariant={onChangeVariant}
+                onCopyWhatsAppMessage={onCopyWhatsAppMessage}
                 emailOptedOut={!!emailNorm && optedOutEmails.has(emailNorm)}
                 onOpenApprovals={onOpenApprovals}
                 session={sessionForEnrollment(enrollment, sessions)}
@@ -375,17 +403,39 @@ const StatusColumn = function StatusColumn({
             ? `${group.items.length}/${group.maxCapacity}`
             : `${group.items.length}`;
         const isOverCap = status === 'confirmed' && group.maxCapacity != null && group.items.length > group.maxCapacity;
+        const firstCourseId = group.items[0]?.course_id;
+        const firstCourseName = group.items[0]?.courses?.name || 'Course';
+        const singleCourse = Boolean(firstCourseId && group.items.every(e => e.course_id === firstCourseId));
+
         let remindedBadge: string | null = null;
-        if (status === 'confirmed' && group.kind === 'date' && group.date && group.items.length > 0) {
-            const firstCourseId = group.items[0].course_id;
-            const singleCourse = firstCourseId && group.items.every(e => e.course_id === firstCourseId);
-            if (singleCourse) {
-                const key = `${firstCourseId}|${group.date}`;
-                const sent1d = remindedDayBeforeKeys?.has(key);
-                const sent7d = remindedWeekKeys?.has(key);
-                if (sent1d && sent7d) remindedBadge = 'Reminded (7d & 1d)';
-                else if (sent1d) remindedBadge = 'Reminded (1d)';
-                else if (sent7d) remindedBadge = 'Reminded (7d)';
+        if (status === 'confirmed' && group.kind === 'date' && group.date && singleCourse && firstCourseId) {
+            const key = `${firstCourseId}|${group.date}`;
+            const sent1d = remindedDayBeforeKeys?.has(key);
+            const sent7d = remindedWeekKeys?.has(key);
+            if (sent1d && sent7d) remindedBadge = 'Reminded (7d & 1d)';
+            else if (sent1d) remindedBadge = 'Reminded (1d)';
+            else if (sent7d) remindedBadge = 'Reminded (7d)';
+        }
+
+        const cohortMenuItems: MenuItem[] = [];
+        if (group.kind === 'date' && group.date && singleCourse && firstCourseId) {
+            if (status === 'confirmed' && onCohortRemind) {
+                cohortMenuItems.push({ label: 'Send reminder', icon: <BellRing size={13} />, onSelect: () => onCohortRemind(group.items) });
+            }
+            if (status === 'invited' && onCohortFollowUp) {
+                cohortMenuItems.push({ label: 'Send follow-up', icon: <MailCheck size={13} />, onSelect: () => onCohortFollowUp(group.items) });
+            }
+            if (status === 'confirmed' && onCohortComplete) {
+                cohortMenuItems.push({ label: 'Complete cohort', icon: <GraduationCap size={13} />, onSelect: () => onCohortComplete(group.items) });
+            }
+            if ((status === 'invited' || status === 'confirmed') && onCohortCopyLink) {
+                cohortMenuItems.push({ label: 'Copy /c/:token link', icon: <Link2 size={13} />, onSelect: () => onCohortCopyLink(firstCourseId, group.date!) });
+            }
+            if (onEditSession) {
+                cohortMenuItems.push({ label: 'Edit session schedule…', icon: <Pencil size={13} />, onSelect: () => onEditSession(firstCourseId, firstCourseName, group.date!, group.maxCapacity) });
+            }
+            if (onCohortAddTodo) {
+                cohortMenuItems.push({ label: 'Add To-Do for cohort', icon: <ListTodo size={13} />, onSelect: () => onCohortAddTodo(firstCourseId, firstCourseName, group.date!) });
             }
         }
 
@@ -426,22 +476,44 @@ const StatusColumn = function StatusColumn({
                         </span>
                     )}
                 </div>
-                <button
-                    type="button"
-                    onClick={() => selectAllInList(group.items)}
-                    aria-label={`${groupAllSelected ? 'Deselect' : 'Select'} all ${group.items.length} in ${group.label}`}
-                    title={`${groupAllSelected ? 'Deselect' : 'Select'} all ${group.items.length} in ${group.label}`}
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
-                        groupAllSelected
-                            ? 'bg-brand-500 text-white'
-                            : groupSomeSelected
-                                ? 'bg-brand-500/20 text-brand-600 dark:text-brand-400'
-                                : 'hover:bg-surface text-muted hover:text-primary'
-                    }`}
-                >
-                    {groupAllSelected ? <Check size={10} strokeWidth={3} /> : null}
-                    <span>{groupAllSelected ? 'Selected' : 'Select'}</span>
-                </button>
+                <div className="flex items-center gap-0.5 shrink-0">
+                    {group.kind === 'date' && group.date && singleCourse && firstCourseId && onEditSession && (
+                        <button
+                            type="button"
+                            onClick={() => onEditSession(firstCourseId, firstCourseName, group.date!, group.maxCapacity)}
+                            aria-label={`Edit schedule for ${group.label}`}
+                            title="Edit time, venue & multi-day schedule"
+                            className="p-0.5 rounded-md text-muted hover:text-primary hover:bg-surface transition-colors cursor-pointer"
+                        >
+                            <Pencil size={10} />
+                        </button>
+                    )}
+                    {cohortMenuItems.length > 0 && (
+                        <Menu
+                            label={`Cohort actions for ${group.label}`}
+                            items={cohortMenuItems}
+                            triggerClassName="p-0.5 rounded-md text-muted hover:text-primary hover:bg-surface transition-colors cursor-pointer"
+                        >
+                            <MoreHorizontal size={11} />
+                        </Menu>
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => selectAllInList(group.items)}
+                        aria-label={`${groupAllSelected ? 'Deselect' : 'Select'} all ${group.items.length} in ${group.label}`}
+                        title={`${groupAllSelected ? 'Deselect' : 'Select'} all ${group.items.length} in ${group.label}`}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                            groupAllSelected
+                                ? 'bg-brand-500 text-white'
+                                : groupSomeSelected
+                                    ? 'bg-brand-500/20 text-brand-600 dark:text-brand-400'
+                                    : 'hover:bg-surface text-muted hover:text-primary'
+                        }`}
+                    >
+                        {groupAllSelected ? <Check size={10} strokeWidth={3} /> : null}
+                        <span>{groupAllSelected ? 'Selected' : 'Select'}</span>
+                    </button>
+                </div>
             </div>
         );
     };
@@ -681,6 +753,23 @@ const StatusColumn = function StatusColumn({
                                     )}
                                 </div>
                             )}
+                            {status === 'completed' && onToggleGroupCompleted && items.length > 0 && (
+                                <CustomTooltip content={groupCompletedByDate ? 'Ungroup by date' : 'Group by completion date'}>
+                                    <button
+                                        type="button"
+                                        onClick={onToggleGroupCompleted}
+                                        aria-pressed={groupCompletedByDate}
+                                        aria-label={groupCompletedByDate ? 'Ungroup completed by date' : 'Group completed by date'}
+                                        className={`hit-area p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                            groupCompletedByDate
+                                                ? 'bg-brand-500/15 text-brand-600 dark:text-brand-400'
+                                                : 'text-muted hover:text-primary hover:bg-surface'
+                                        }`}
+                                    >
+                                        <Calendar size={14} />
+                                    </button>
+                                </CustomTooltip>
+                            )}
                             {items.length > 0 && (
                                 <CustomTooltip content={`Copy all ${items.length} ${cfg.label} emails`}>
                                     <button
@@ -801,6 +890,16 @@ export default memo(StatusColumn, (prev, next) => {
     if (prev.hasSelection !== next.hasSelection) return false;
     if (prev.remindedWeekKeys !== next.remindedWeekKeys) return false;
     if (prev.remindedDayBeforeKeys !== next.remindedDayBeforeKeys) return false;
+    if (prev.groupCompletedByDate !== next.groupCompletedByDate) return false;
+    if (prev.onEditCompletedDate !== next.onEditCompletedDate) return false;
+    if (prev.onChangeVariant !== next.onChangeVariant) return false;
+    if (prev.onCopyWhatsAppMessage !== next.onCopyWhatsAppMessage) return false;
+    if (prev.onEditSession !== next.onEditSession) return false;
+    if (prev.onCohortRemind !== next.onCohortRemind) return false;
+    if (prev.onCohortFollowUp !== next.onCohortFollowUp) return false;
+    if (prev.onCohortComplete !== next.onCohortComplete) return false;
+    if (prev.onCohortCopyLink !== next.onCohortCopyLink) return false;
+    if (prev.onCohortAddTodo !== next.onCohortAddTodo) return false;
 
     if (prev.items === next.items &&
         prev.selectedIds === next.selectedIds &&

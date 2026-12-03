@@ -17,10 +17,26 @@ interface ConfirmDateModalProps {
     onClose: () => void;
     savedDates: string[];
     getDateStats: InviteFlow["getDateStats"];
+    /** Reschedule mode: whether source date has a saved schedule that can be carried over */
+    canCarrySchedule?: boolean;
+    carrySchedule?: boolean;
+    onCarryScheduleChange?: (carry: boolean) => void;
 }
 
 /** Confirm / Reschedule dialog: the course date for one or several enrollments, with saved dates and capacity fill. */
-export default function ConfirmDateModal({ target, date, onDateChange, busy, onConfirm, onClose, savedDates, getDateStats }: ConfirmDateModalProps) {
+export default function ConfirmDateModal({
+    target,
+    date,
+    onDateChange,
+    busy,
+    onConfirm,
+    onClose,
+    savedDates,
+    getDateStats,
+    canCarrySchedule = false,
+    carrySchedule = true,
+    onCarryScheduleChange,
+}: ConfirmDateModalProps) {
     const shown = useLastPresent(target);
     if (!shown) return null;
     const people = shown.people ?? [];
@@ -160,6 +176,24 @@ export default function ConfirmDateModal({ target, date, onDateChange, busy, onC
                         <AlertTriangle size={14} className="shrink-0 mt-px" />
                         <span>This date will be over its limit: {after} confirmed for {maxCapacity} places.</span>
                     </p>
+                )}
+
+                {isReschedule && canCarrySchedule && onCarryScheduleChange && (
+                    <div className="flex items-start gap-2.5 mt-3 p-3 rounded-xl bg-surface-elevated/60 border border-border-subtle text-xs text-primary">
+                        <input
+                            id="confirm-date-carry-schedule"
+                            type="checkbox"
+                            checked={carrySchedule}
+                            onChange={e => onCarryScheduleChange(e.target.checked)}
+                            className="mt-0.5 rounded-sm accent-emerald-600 cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                            <label htmlFor="confirm-date-carry-schedule" className="font-semibold block cursor-pointer select-none">
+                                Carry over session schedule to new date
+                            </label>
+                            <p className="text-muted">Copies time, venue, and multi-day length if the new date has no schedule yet.</p>
+                        </div>
+                    </div>
                 )}
             </div>
 

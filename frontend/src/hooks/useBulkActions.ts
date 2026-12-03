@@ -10,6 +10,9 @@ import { cancelListReload, restoreCachedRows } from '../lib/enrollmentCache';
 import { todayISO } from '../lib/dateUtils';
 import { fetchOptedOutEmails, partitionByOptOut, skippedNote } from '../lib/emailOptOut';
 import { formatPhoneDisplay } from '../lib/contactUtils';
+import type { CourseSession } from '../lib/courseSessions';
+import { downloadXlsx, type Row as XlsxRow } from '../lib/excelExport';
+import { cleanVariant, fullName } from '../lib/types';
 
 
 function collectEmails(enrollments: EnrollmentRow[]): string {
@@ -40,6 +43,7 @@ interface UseBulkActionsProps {
     showToast: ShowToast;
     openInviteModal: (ids: string[], bulk: boolean) => void;
     openConfirmModal: (ids: string[], defaultDate: string, courseId: string) => void;
+    sessions?: ReadonlyMap<string, CourseSession>;
 }
 
 export function useBulkActions({
@@ -47,7 +51,8 @@ export function useBulkActions({
     setEnrollments,
     showToast,
     openInviteModal,
-    openConfirmModal
+    openConfirmModal,
+    sessions,
 }: UseBulkActionsProps) {
     const queryClient = useQueryClient();
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -116,7 +121,7 @@ export function useBulkActions({
         mutationFn: ({ newStatus, confirmedDate, explicitIds }: { newStatus: EnrollmentStatus, confirmedDate?: string, explicitIds?: string[] }) => {
             const idSet = explicitIds ? new Set(explicitIds) : selectedIds;
             const chosen = enrollments.filter(e => idSet.has(e.id));
-            return changeEnrollmentStatus(enrollments, chosen, newStatus, { confirmedDate });
+            return changeEnrollmentStatus(enrollments, chosen, newStatus, { confirmedDate, sessions });
         },
         onSuccess: ({ updated, removed, removeFailed, undo: undoData }, { newStatus, explicitIds }) => {
             const saved = new Map(updated.map(snap => [snap.id, snap]));
@@ -181,6 +186,40 @@ export function useBulkActions({
         },
     });
 
+    const { mutateAsync: mutateBulkNote, isPending: notePending } = useMutation({
+        mutationFn: async ({ ids, noteText, mode }: { ids: string[]; noteText: string; mode: 'append' | 'replace' }) => {
+            const clean = noteText.trim();
+            if (mode === 'replace') {
+                const { error } = await supabase.from('enrollments').update({ notes: clean || null }).in('id', ids);
+                if (error) throw error;
+                return { updates: ids.map(id => ({ id, notes: clean })) };
+            }
+            // Append mode: preserve existing notes per row
+            const rows = enrollments.filter(e => ids.includes(e.id));
+            const updates = rows.map(r => {
+                const existing = r.notes?.trim() || '';
+                const next = existing && clean ? `${existing} · ${clean}` : (clean || existing);
+                return { id: r.id, notes: next };
+            });
+            const results = await Promise.all(
+                updates.map(u => supabase.from('enrollments').update({ notes: u.notes || null }).eq('id', u.id)),
+            );
+            const failed = results.find(r => r.error);
+            if (failed?.error) throw failed.error;
+            return { updates };
+        },
+        onSuccess: ({ updates }) => {
+            const byId = new Map(updates.map(u => [u.id, u.notes]));
+            setEnrollments(prev => prev.map(e => byId.has(e.id) ? { ...e, notes: byId.get(e.id)! } : e));
+            setSelectedIds(new Set());
+            showToast(`Note updated on ${updates.length} enrollment(s)`, 'success');
+        },
+        onError: () => {
+            queryClient.invalidateQueries({ queryKey: ['enrollments'] });
+            showToast('Failed to update notes', 'error');
+        },
+    });
+
     const busyRef = useRef(false);
 
     const bulkUpdateStatus = useCallback(async (newStatus: EnrollmentStatus, confirmedDate?: string) => {
@@ -218,10 +257,26 @@ export function useBulkActions({
         mutateBulkStatus({ newStatus: 'requested', explicitIds: ids });
     }, [mutateBulkStatus]);
 
+    /** Marks an explicit list of enrollments (e.g. a date cohort group) as Completed, with Undo. */
+    const bulkCompleteIds = useCallback((ids: string[]) => {
+        if (ids.length === 0 || busyRef.current) return;
+        mutateBulkStatus({ newStatus: 'completed', explicitIds: ids });
+    }, [mutateBulkStatus]);
+
     const bulkSetPriority = useCallback((priority: boolean) => {
         if (selectedIds.size === 0 || busyRef.current) return;
         mutateBulkPriority({ ids: Array.from(selectedIds), priority });
     }, [selectedIds, mutateBulkPriority]);
+
+    const bulkAddNote = useCallback(async (noteText: string, mode: 'append' | 'replace' = 'append'): Promise<boolean> => {
+        if (selectedIds.size === 0 || busyRef.current) return false;
+        try {
+            await mutateBulkNote({ ids: Array.from(selectedIds), noteText, mode });
+            return true;
+        } catch {
+            return false;
+        }
+    }, [selectedIds, mutateBulkNote]);
 
     const { mutate: mutateBulkDelete, isPending: deletePending } = useMutation({
         mutationFn: async (explicitIds?: string[]) => {
@@ -252,7 +307,7 @@ export function useBulkActions({
         }
     });
 
-    const busy = statusPending || deletePending || priorityPending;
+    const busy = statusPending || deletePending || priorityPending || notePending;
     useEffect(() => { busyRef.current = busy; }, [busy]);
 
     const handleBulkDelete = useCallback(async () => {
@@ -310,6 +365,52 @@ export function useBulkActions({
         }
     }, [selectedIds, showToast]);
 
+    const handleExportRosterXlsx = useCallback(async (selected: EnrollmentRow[]) => {
+        if (selected.length === 0) return;
+        try {
+            const header: XlsxRow = [
+                'Full Name', 'Email', 'Phone', 'Address', 'Eircode', 'DOB',
+                'Course', 'Language', 'Status', 'Course Date', 'Completed Date', 'Notes',
+            ].map(v => ({ value: v, fontWeight: 'bold' as const, backgroundColor: '#EEF2FF' }));
+            const rows: XlsxRow[] = [
+                header,
+                ...selected.map(e => {
+                    const courseName = e.courses?.name || '';
+                    const lang = cleanVariant(courseName, e.course_variant);
+                    const courseDate = e.confirmed_date || e.invited_date || '';
+                    return [
+                        { value: fullName(e.students) || '' },
+                        { value: e.students?.email || '' },
+                        { value: e.students?.phone ? formatPhoneDisplay(e.students.phone) : '' },
+                        { value: e.students?.address || '' },
+                        { value: e.students?.eircode || '' },
+                        { value: e.students?.dob || '' },
+                        { value: courseName },
+                        { value: lang },
+                        { value: e.status },
+                        { value: courseDate ? courseDate.slice(0, 10) : '' },
+                        { value: e.completed_date ? e.completed_date.slice(0, 10) : '' },
+                        { value: e.notes || '' },
+                    ];
+                }),
+            ];
+            const firstCourse = selected[0]?.courses?.name?.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Roster';
+            const sameCourse = selected.every(e => e.course_id === selected[0]?.course_id);
+            const fileName = `${sameCourse ? firstCourse : 'Selected_Enrollments'}_${todayISO()}.xlsx`;
+            await downloadXlsx([{
+                name: 'Roster',
+                rows,
+                widths: [24, 28, 18, 30, 12, 12, 24, 14, 12, 14, 14, 30],
+                stickyRows: 1,
+                filterRow: 0,
+            }], fileName);
+            showToast(`Exported ${selected.length} enrollment(s) to Excel`, 'success');
+        } catch (err) {
+            console.error('Failed to export roster:', err);
+            showToast('Failed to export Excel roster', 'error');
+        }
+    }, [showToast]);
+
     return {
         selectedIds,
         /** A bulk status change, priority change or delete is being saved */
@@ -323,11 +424,14 @@ export function useBulkActions({
         clearSelection,
         bulkUpdateStatus,
         bulkSetPriority,
+        bulkAddNote,
         bulkRestoreIds,
+        bulkCompleteIds,
         bulkDeleteIds,
         handleBulkDelete,
         handleCopyEmails,
         handleCopySelectedEmails,
         handleCopySelectedPhones,
+        handleExportRosterXlsx,
     };
 }

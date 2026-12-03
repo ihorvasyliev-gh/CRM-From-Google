@@ -4,6 +4,8 @@ import {
     BookOpen,
     Check,
     CheckSquare,
+    Copy,
+    Edit2,
     Link2,
     ListChecks,
     MessageSquare,
@@ -26,13 +28,20 @@ import {
     TODO_STATUSES,
     type AdminProfile,
     type AdminTodo,
+    type AdminTodoComment,
     type TodoCategory,
     type TodoChecklistItem,
     type TodoLinkedStudent,
     type TodoPriority,
     type TodoStatus,
 } from '../../lib/todos';
-import { useAddTodoComment, useDeleteTodoComment, useTodoComments, type UpdateTodoInput } from '../../hooks/useTodos';
+import {
+    useAddTodoComment,
+    useDeleteTodoComment,
+    useTodoComments,
+    useUpdateTodoComment,
+    type UpdateTodoInput,
+} from '../../hooks/useTodos';
 import { useCourseSessions } from '../../hooks/useCourseSessions';
 import { toast } from '../../lib/toast';
 import { errorMessage } from '../../lib/errors';
@@ -56,6 +65,7 @@ export interface TodoDetailModalProps {
     saving?: boolean;
     onClose: () => void;
     onSave: (input: UpdateTodoInput, options?: { silent?: boolean }) => Promise<void> | void;
+    onDuplicate?: (todo: AdminTodo) => Promise<void> | void;
     onRequestDelete: (todo: AdminTodo) => void;
     onOpenCourse?: (courseId: string, courseDate?: string | null) => void;
     onOpenStudent?: (studentId: string) => void;
@@ -71,6 +81,7 @@ export default function TodoDetailModal({
     saving = false,
     onClose,
     onSave,
+    onDuplicate,
     onRequestDelete,
     onOpenCourse,
     onOpenStudent,
@@ -89,6 +100,9 @@ export default function TodoDetailModal({
     const [checklist, setChecklist] = useState<TodoChecklistItem[]>([]);
     const [newCheckText, setNewCheckText] = useState('');
     const [commentText, setCommentText] = useState('');
+    const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+    const [editingCommentBody, setEditingCommentBody] = useState('');
+    const [commentToDelete, setCommentToDelete] = useState<AdminTodoComment | null>(null);
     const [linkCopied, setLinkCopied] = useState(false);
     const [remoteUpdated, setRemoteUpdated] = useState(false);
     const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
@@ -120,6 +134,9 @@ export default function TodoDetailModal({
         hydrateFromTodo(todo);
         setNewCheckText('');
         setCommentText('');
+        setEditingCommentId(null);
+        setEditingCommentBody('');
+        setCommentToDelete(null);
         setLinkCopied(false);
         setPendingLeaveAction(null);
         syncedSignatureRef.current = `${todo.id}:${todo.updated_at}`;
@@ -146,6 +163,11 @@ export default function TodoDetailModal({
         };
     }, []);
 
+    const activeCourses = useMemo(
+        () => courses.filter(c => !c.archived_at || c.id === courseId),
+        [courses, courseId],
+    );
+
     const sessionsMap = useCourseSessions(open && Boolean(courseId));
     const suggestedCourseDates = useMemo(() => {
         if (!courseId) return [];
@@ -162,6 +184,7 @@ export default function TodoDetailModal({
 
     const { data: comments = [], isLoading: commentsLoading } = useTodoComments(open ? todoId : null);
     const addComment = useAddTodoComment();
+    const updateComment = useUpdateTodoComment();
     const deleteComment = useDeleteTodoComment();
 
     const isDirty = Boolean(
@@ -264,9 +287,25 @@ export default function TodoDetailModal({
         }
     };
 
-    const handleDeleteComment = async (commentId: string) => {
+    const handleSaveCommentEdit = async (commentId: string) => {
+        const trimmed = editingCommentBody.trim();
+        if (!trimmed || updateComment.isPending) return;
         try {
-            await deleteComment.mutateAsync({ id: commentId, todoId: todo.id });
+            await updateComment.mutateAsync({ id: commentId, todoId: todo.id, body: trimmed });
+            setEditingCommentId(null);
+            setEditingCommentBody('');
+            toast.success('Comment updated');
+        } catch (err) {
+            toast.error(errorMessage(err, 'Could not update comment'));
+        }
+    };
+
+    const handleConfirmDeleteComment = async () => {
+        if (!commentToDelete) return;
+        const target = commentToDelete;
+        setCommentToDelete(null);
+        try {
+            await deleteComment.mutateAsync({ id: target.id, todoId: todo.id });
         } catch (err) {
             toast.error(errorMessage(err, 'Could not delete comment'));
         }
@@ -312,6 +351,15 @@ export default function TodoDetailModal({
             }`}
             headerAction={
                 <div className="flex items-center gap-1">
+                    {onDuplicate && (
+                        <IconButton
+                            size="sm"
+                            label="Duplicate task"
+                            onClick={() => void onDuplicate(todo)}
+                        >
+                            <Copy size={15} />
+                        </IconButton>
+                    )}
                     <IconButton
                         size="sm"
                         label="Copy link"
@@ -455,7 +503,7 @@ export default function TodoDetailModal({
                                 placeholder="No due date"
                                 className={`${fieldCls} flex-1 min-w-0`}
                             />
-                            {dueDate ? (
+                            {dueDate && (
                                 <button
                                     type="button"
                                     onClick={() => setDueDate('')}
@@ -464,15 +512,28 @@ export default function TodoDetailModal({
                                 >
                                     <X size={14} />
                                 </button>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={() => setDueDate(addDaysISO(today, 0))}
-                                    className="h-9 px-2.5 rounded-xl bg-surface hover:bg-surface-elevated border border-border-subtle text-xs font-medium text-muted hover:text-primary cursor-pointer shrink-0"
-                                >
-                                    Today
-                                </button>
                             )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                            {[
+                                { label: 'Today', iso: today },
+                                { label: 'Tomorrow', iso: addDaysISO(today, 1) },
+                                { label: '+3d', iso: addDaysISO(today, 3) },
+                                { label: 'Next week', iso: addDaysISO(today, 7) },
+                            ].map(p => (
+                                <button
+                                    key={p.label}
+                                    type="button"
+                                    onClick={() => setDueDate(p.iso)}
+                                    className={`px-1.5 py-0.5 rounded-md text-[11px] font-medium border transition-colors cursor-pointer ${
+                                        dueDate === p.iso
+                                            ? 'bg-brand-500/15 text-brand-600 dark:text-brand-400 border-brand-500/30'
+                                            : 'bg-surface text-muted border-border-subtle hover:text-primary'
+                                    }`}
+                                >
+                                    {p.label}
+                                </button>
+                            ))}
                         </div>
                     </div>
 
@@ -541,9 +602,9 @@ export default function TodoDetailModal({
                                 className={fieldCls}
                             >
                                 <option value="">None</option>
-                                {courses.map(c => (
+                                {activeCourses.map(c => (
                                     <option key={c.id} value={c.id}>
-                                        {c.name}
+                                        {c.name}{c.archived_at ? ' (Archived)' : ''}
                                     </option>
                                 ))}
                             </select>
@@ -718,6 +779,8 @@ export default function TodoDetailModal({
                         <ul className="space-y-2">
                             {comments.map(c => {
                                 const commentAuthor = c.created_by ? profilesById.get(c.created_by) : null;
+                                const isOwn = Boolean(currentUserId && c.created_by === currentUserId);
+                                const isEditing = editingCommentId === c.id;
                                 return (
                                     <li
                                         key={c.id}
@@ -734,18 +797,68 @@ export default function TodoDetailModal({
                                                         {formatRelativeTimestamp(c.created_at)}
                                                     </span>
                                                 </div>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => void handleDeleteComment(c.id)}
-                                                    aria-label="Delete comment"
-                                                    className="p-1 text-muted hover:text-status-rejected opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer shrink-0"
-                                                >
-                                                    <Trash2 size={12} />
-                                                </button>
+                                                <div className="flex items-center gap-0.5 shrink-0">
+                                                    {isOwn && !isEditing && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setEditingCommentId(c.id);
+                                                                setEditingCommentBody(c.body);
+                                                            }}
+                                                            aria-label="Edit comment"
+                                                            className="p-1 text-muted hover:text-brand-500 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                                                        >
+                                                            <Edit2 size={12} />
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setCommentToDelete(c)}
+                                                        aria-label="Delete comment"
+                                                        className="p-1 text-muted hover:text-status-rejected opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                                                    >
+                                                        <Trash2 size={12} />
+                                                    </button>
+                                                </div>
                                             </div>
-                                            <p className="text-xs text-primary whitespace-pre-wrap wrap-break-word mt-1 leading-relaxed">
-                                                {c.body}
-                                            </p>
+                                            {isEditing ? (
+                                                <div className="mt-1.5 space-y-1.5">
+                                                    <textarea
+                                                        data-todo-comment-input="true"
+                                                        value={editingCommentBody}
+                                                        onChange={e => setEditingCommentBody(e.target.value)}
+                                                        onKeyDown={e => {
+                                                            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                                                                e.preventDefault();
+                                                                void handleSaveCommentEdit(c.id);
+                                                            } else if (e.key === 'Escape') {
+                                                                setEditingCommentId(null);
+                                                            }
+                                                        }}
+                                                        rows={2}
+                                                        maxLength={2000}
+                                                        className={`${inputCls} py-1.5 text-xs resize-none`}
+                                                    />
+                                                    <div className="flex items-center justify-end gap-1.5">
+                                                        <Button size="sm" variant="secondary" onClick={() => setEditingCommentId(null)}>
+                                                            Cancel
+                                                        </Button>
+                                                        <Button
+                                                            size="sm"
+                                                            variant="primary"
+                                                            disabled={!editingCommentBody.trim()}
+                                                            loading={updateComment.isPending}
+                                                            onClick={() => void handleSaveCommentEdit(c.id)}
+                                                        >
+                                                            Save
+                                                        </Button>
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <p className="text-xs text-primary whitespace-pre-wrap wrap-break-word mt-1 leading-relaxed">
+                                                    {c.body}
+                                                </p>
+                                            )}
                                         </div>
                                     </li>
                                 );
@@ -794,6 +907,15 @@ export default function TodoDetailModal({
                 action?.();
             }}
             onCancel={() => setPendingLeaveAction(null)}
+        />
+        <ConfirmDialog
+            open={Boolean(commentToDelete)}
+            title="Delete comment?"
+            message="Remove this comment permanently from the task history?"
+            confirmLabel="Delete comment"
+            variant="danger"
+            onConfirm={() => void handleConfirmDeleteComment()}
+            onCancel={() => setCommentToDelete(null)}
         />
         </>
     );

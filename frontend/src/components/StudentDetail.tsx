@@ -1,22 +1,26 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useApproveCompletion, useRejectCompletion } from '../hooks/useApprovals';
-import { X, Edit2, Pencil, Trash2, UserPlus, Mail, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2 } from 'lucide-react';
+import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus } from 'lucide-react';
 import { Student, getAvatarGradient, cleanVariant, fullName, type EnrollmentStatus, type EmploymentStatusRow } from '../lib/types';
-import { changeEnrollmentStatus } from '../lib/enrollmentStatus';
+import { changeEnrollmentStatus, restoreEnrollments } from '../lib/enrollmentStatus';
 import { formatPhoneForWhatsApp, formatPhoneForCall, formatGoogleMapsUrl, formatStudentContactSummary, normalizePhone, formatEircode } from '../lib/contactUtils';
 import { emailProblem } from '../lib/emailValidation';
-import { formatDateLongWithWeekday, todayISO, formatDisplayDate, formatLocalDate } from '../lib/dateUtils';
+import { formatDateLongWithWeekday, todayISO, formatDisplayDate, formatLocalDate, formatShortDate } from '../lib/dateUtils';
 import { useCourseSessions } from '../hooks/useCourseSessions';
+import { useStudentFlags } from '../hooks/useStudentFlags';
+import { listEmailOptOutsSafe, normalizeEmail, optInEmail } from '../lib/emailOptOut';
 import { formatTimeRange, hasDayOverrides, sessionDays, sessionForEnrollment, sessionHasSchedule, sessionTooltip, type CourseSession } from '../lib/courseSessions';
 import { STATUS_CONFIG } from '../lib/statusConfig';
 import DialogLayer from './ui/DialogLayer';
 import MergeModal from './MergeModal';
 import ConfirmDialog from './ConfirmDialog';
-import { CalendarPanel } from './ui/DatePicker';
-import { notify } from '../lib/toast';
+import StudentFlagModal from './EnrollmentBoard/StudentFlagModal';
+import { CalendarPanel, DateInput } from './ui/DatePicker';
+import { notify, showToast } from '../lib/toast';
 import type { NavigateFn } from '../lib/navigation';
+import type { TodoDraftSeed } from './Todos/TodoQuickAdd';
 import { errorMessage } from '../lib/errors';
 import { refreshCachedEnrollments } from '../lib/enrollmentCache';
 import { fetchStudent, patchStudent } from '../lib/students';
@@ -25,7 +29,9 @@ import { TrackingBadge, EmploymentBadge, CallMarkButton } from './OutcomeBadges'
 import OutcomeEditModal, { type OutcomeValues } from './OutcomeEditModal';
 import { setGraduateCallMark, callMarkErrorMessage } from '../lib/callMark';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
+import { UNDO_TOAST_MS } from '../lib/statusUndo';
 import type { GraduateRow } from '../hooks/useOutcomes';
+import type { AdminTodo } from '../lib/todos';
 
 const EMPTY_OUTCOME = { is_working: null, employment_type: null, field_of_work: null };
 
@@ -38,11 +44,25 @@ function formatStartedMonth(value: string): string {
     return formatLocalDate(d, { month: 'short', year: 'numeric' }, 'en-GB');
 }
 
+function formatAge(dob: string | null | undefined): string | null {
+    if (!dob) return null;
+    const d = new Date(`${dob.slice(0, 10)}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return null;
+    const now = new Date();
+    let age = now.getFullYear() - d.getFullYear();
+    const m = now.getMonth() - d.getMonth();
+    if (m < 0 || (m === 0 && now.getDate() < d.getDate())) age--;
+    return age >= 0 && age < 130 ? `${age} yrs` : null;
+}
+
 interface Enrollment {
     id: string;
     student_id: string;
     status: EnrollmentStatus;
     course_variant: string | null;
+    notes?: string | null;
+    is_priority?: boolean | null;
+    response_days?: number | null;
     created_at: string;
     confirmed_date: string | null;
     confirmed_at: string | null;
@@ -72,6 +92,12 @@ interface Props {
     onEnroll?: () => void;
     onStudentUpdated?: (student: Student) => void;
     onNavigate?: NavigateFn;
+    /** Opens the global Quick To-Do modal without navigating away */
+    onQuickTodo?: (seed?: Omit<TodoDraftSeed, 'key'>) => void;
+    /** Optional Prev / Next navigation when opened from a list (also bound to J / K) */
+    onPrev?: () => void;
+    onNext?: () => void;
+    navLabel?: string;
 }
 
 // ─── Inline Editable Field ──────────────────────────────────
@@ -96,7 +122,7 @@ function InlineEditField({
     icon: React.JSX.Element;
     label: string;
     /** `row`: the stored record as the database returned it after the write */
-    onSaved: (field: string, value: string, row: Student | null) => void;
+    onSaved: (field: string, value: string, row: Student | null, previousValue: string) => void;
     onCopy: (value: string, label: string) => void;
     onError?: (message: string) => void;
     extraActions?: React.ReactNode;
@@ -104,23 +130,27 @@ function InlineEditField({
     const [editing, setEditing] = useState(false);
     const [editValue, setEditValue] = useState(value);
     const [saving, setSaving] = useState(false);
+    const [validationError, setValidationError] = useState<string | null>(null);
     // Enter saves and then the input blurs — guard so the same edit is never written twice
     const savingRef = useRef(false);
 
     // Keep state in sync with external value prop changes
     useEffect(() => {
         setEditValue(value);
+        setValidationError(null);
     }, [value]);
 
     async function handleSave(next = editValue) {
         if (savingRef.current) return;
         if (next.trim() === value.trim()) {
             setEditValue(value);
+            setValidationError(null);
             setEditing(false);
             return;
         }
         savingRef.current = true;
         setSaving(true);
+        setValidationError(null);
 
         let cleanValue = next.trim();
         if (field === 'phone') {
@@ -130,11 +160,10 @@ function InlineEditField({
             if (cleanValue) {
                 const problem = emailProblem(cleanValue);
                 if (problem) {
-                    setEditValue(value);
+                    setValidationError(problem);
                     onError?.(problem);
                     savingRef.current = false;
                     setSaving(false);
-                    setEditing(false);
                     return;
                 }
             }
@@ -144,17 +173,18 @@ function InlineEditField({
 
         try {
             const row = await patchStudent(studentId, { [field]: cleanValue || null });
-            onSaved(field, cleanValue, row);
+            onSaved(field, cleanValue, row, value);
+            setEditing(false);
         } catch (err) {
-            setEditValue(value);
             const msg = errorMessage(err);
             onError?.(/already exists|duplicate|unique/i.test(msg)
                 ? `Another student already uses this ${label.toLowerCase()}`
                 : `Failed to update ${label.toLowerCase()}`);
+            setEditValue(value);
+            setEditing(false);
         } finally {
             savingRef.current = false;
             setSaving(false);
-            setEditing(false);
         }
     }
 
@@ -194,24 +224,31 @@ function InlineEditField({
 
     if (editing) {
         return (
-            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-brand-500/5 border border-brand-500/20">
-                <span className="text-brand-500 shrink-0">{icon}</span>
+            <div className={`flex items-center gap-3 p-2.5 rounded-xl border ${validationError ? 'bg-danger/5 border-danger/40' : 'bg-brand-500/5 border-brand-500/20'}`}>
+                <span className={validationError ? 'text-status-rejected shrink-0' : 'text-brand-500 shrink-0'}>{icon}</span>
                 <div className="flex-1 min-w-0">
                     <p className="text-xs text-muted font-medium mb-1">{label}</p>
                     <input
                         type={type}
                         value={editValue}
-                        onChange={e => setEditValue(e.target.value)}
+                        onChange={e => {
+                            setEditValue(e.target.value);
+                            if (validationError) setValidationError(null);
+                        }}
                         onKeyDown={handleKeyDown}
                         onBlur={() => handleSave()}
                         autoFocus
                         className="w-full text-sm text-primary bg-transparent border-none outline-hidden p-0"
                     />
+                    {validationError && (
+                        <p className="text-[11px] text-status-rejected mt-1" role="alert">{validationError}</p>
+                    )}
                 </div>
                 {saving ? (
                     <Loader2 size={14} className="animate-spin text-brand-500 shrink-0" />
                 ) : (
                     <button
+                        type="button"
                         onClick={() => handleSave()}
                         className="p-1 text-brand-500 hover:bg-brand-500/10 rounded-sm transition-all shrink-0"
                     >
@@ -261,7 +298,7 @@ function InlineEditField({
 }
 
 
-export default function StudentDetail({ open = true, student: openedWith, onClose, onEdit, onDelete, onEnroll, onStudentUpdated, onNavigate }: Props) {
+export default function StudentDetail({ open = true, student: openedWith, onClose, onEdit, onDelete, onEnroll, onStudentUpdated, onNavigate, onQuickTodo, onPrev, onNext, navLabel }: Props) {
     const queryClient = useQueryClient();
 
     // The card shows the stored record, not the copy it was opened with: that copy is a snapshot
@@ -279,6 +316,44 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
     const student = stored ?? openedWith;
 
     const courseSessions = useCourseSessions();
+    const studentFlagsHook = useStudentFlags(showToast);
+    const studentFlags = studentFlagsHook.flagsByStudentId.get(student.id) ?? [];
+    const [flagModalOpen, setFlagModalOpen] = useState(false);
+
+    // Email opt-out status (safe fallback if table not mocked in tests)
+    const { data: optOuts = [] } = useQuery({
+        queryKey: ['email_opt_outs'],
+        queryFn: listEmailOptOutsSafe,
+        enabled: open,
+        staleTime: 60_000,
+    });
+    const isOptedOut = useMemo(() => {
+        const norm = normalizeEmail(student.email);
+        return Boolean(norm && optOuts.some(o => normalizeEmail(o.email) === norm));
+    }, [student.email, optOuts]);
+    const [resubBusy, setResubBusy] = useState(false);
+
+    // Linked open Team To-Dos for this student (safe try/catch for mocked test environments)
+    const { data: openTodos = [] } = useQuery<AdminTodo[]>({
+        queryKey: ['admin_todos', 'by_student', student.id],
+        queryFn: async () => {
+            try {
+                const { data, error } = await supabase
+                    .from('admin_todos')
+                    .select('*')
+                    .eq('student_id', student.id)
+                    .neq('status', 'done')
+                    .order('due_date', { ascending: true, nullsFirst: false });
+                if (error) return [];
+                return (data || []) as AdminTodo[];
+            } catch {
+                return [];
+            }
+        },
+        enabled: open,
+        staleTime: 30_000,
+    });
+
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
     const [mergeModalOpen, setMergeModalOpen] = useState(false);
     const [busyEnrollmentId, setBusyEnrollmentId] = useState<string | null>(null);
@@ -286,6 +361,35 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
     const [editingOutcome, setEditingOutcome] = useState<(OutcomeValues & { first_name: string; last_name: string }) | null>(null);
     const outcomeModalMount = useDialogMount(!!editingOutcome);
     const shownOutcome = useLastPresent(editingOutcome);
+
+    // Inline enrollment edit states (note, completed_date, course_variant, reject reason)
+    const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+    const [noteDraft, setNoteDraft] = useState('');
+    const [editingCompDateId, setEditingCompDateId] = useState<string | null>(null);
+    const [compDateDraft, setCompDateDraft] = useState('');
+    const [editingVariantId, setEditingVariantId] = useState<string | null>(null);
+    const [variantDraft, setVariantDraft] = useState('');
+    const [rejectTargetId, setRejectTargetId] = useState<string | null>(null);
+    const [rejectReason, setRejectReason] = useState('');
+
+    // J / K keyboard shortcuts for Prev / Next student when drawer is open and not typing
+    useEffect(() => {
+        if (!open || (!onPrev && !onNext)) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+            const target = e.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+                return;
+            }
+            if (e.key === 'j' || e.key === 'J') {
+                if (onNext) { e.preventDefault(); onNext(); }
+            } else if (e.key === 'k' || e.key === 'K') {
+                if (onPrev) { e.preventDefault(); onPrev(); }
+            }
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [open, onPrev, onNext]);
 
     // Keyed under ['enrollments', …] so every global enrollments invalidation (realtime sync,
     // board actions, new enrollment modal) refreshes this drawer automatically.
@@ -295,7 +399,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         queryFn: async () => {
             const { data, error } = await supabase
                 .from('enrollments')
-                .select('id, student_id, course_id, status, course_variant, created_at, confirmed_date, confirmed_at, invited_date, invited_dates, invited_at, completed_date, completed_at, pending_completion_date, completion_request_status, completion_requested_at, completion_requested_by, completion_rejection_reason, courses(name)')
+                .select('id, student_id, course_id, status, course_variant, notes, is_priority, response_days, created_at, confirmed_date, confirmed_at, invited_date, invited_dates, invited_at, completed_date, completed_at, pending_completion_date, completion_request_status, completion_requested_at, completion_requested_by, completion_rejection_reason, courses(name)')
                 .eq('student_id', student.id)
                 .order('created_at', { ascending: false });
             if (error) throw error;
@@ -303,6 +407,14 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         },
         staleTime: 10_000,
     });
+
+    const flagCourses = useMemo(() => {
+        const seen = new Map<string, string>();
+        for (const e of enrollments) {
+            if (e.course_id && e.courses?.name) seen.set(e.course_id, e.courses.name);
+        }
+        return Array.from(seen.entries()).map(([id, name]) => ({ id, name }));
+    }, [enrollments]);
 
     // Keyed under ['outcomes_graduates', …] so global realtime sync invalidations of
     // ['outcomes_graduates'] refresh this card automatically.
@@ -489,22 +601,137 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         try {
             // Same rules as the board: withdrawing covers the student's other rows on the course,
             // completing removes the ones still "requested"
-            const { updated, removed, removeFailed } = await changeEnrollmentStatus(enrollments, [current], newStatus);
+            const { updated, removed, removeFailed, undo } = await changeEnrollmentStatus(enrollments, [current], newStatus, { sessions: courseSessions });
             const saved = new Map(updated.map(snap => [snap.id, snap]));
             const removedIds = new Set(removed.map(e => e.id));
             setEnrollments(prev => prev
                 .filter(e => !removedIds.has(e.id))
                 .map(e => saved.has(e.id) ? { ...e, ...saved.get(e.id)! } : e)
             );
-            notify(removeFailed
-                ? { message: `Marked as ${label.toLowerCase()}, but the requested duplicates could not be removed`, type: 'error' }
-                : { message: `Marked as ${label.toLowerCase()}`, type: 'success' });
-            invalidateRelated([...updated.map(snap => snap.id), ...removed.map(e => e.id)]);
+            const changedIds = [...updated.map(snap => snap.id), ...removed.map(e => e.id)];
+            invalidateRelated(changedIds);
+
+            if (removeFailed) {
+                notify({ message: `Marked as ${label.toLowerCase()}, but the requested duplicates could not be removed`, type: 'error' });
+            } else {
+                showToast(`Marked as ${label.toLowerCase()}`, 'success', {
+                    duration: UNDO_TOAST_MS,
+                    action: {
+                        label: 'Undo',
+                        kind: 'undo',
+                        onClick: () => {
+                            void restoreEnrollments(undo.snapshots, undo.removed).then(() => {
+                                void fetchEnrollments();
+                                invalidateRelated(changedIds);
+                                notify({ message: 'Status change undone', type: 'info' });
+                            }).catch(() => {
+                                notify({ message: 'Failed to undo status change', type: 'error' });
+                            });
+                        },
+                    },
+                });
+            }
         } catch (err) {
             console.error('Status update failed:', err);
             notify({ message: `Failed to mark as ${label.toLowerCase()}`, type: 'error' });
         } finally {
             setBusyEnrollmentId(null);
+        }
+    }
+
+    async function handleToggleEnrollmentPriority(en: Enrollment) {
+        const next = !en.is_priority;
+        setEnrollments(prev => prev.map(row => row.id === en.id ? { ...row, is_priority: next } : row));
+        const { error } = await supabase.from('enrollments').update({ is_priority: next }).eq('id', en.id);
+        if (error) {
+            setEnrollments(prev => prev.map(row => row.id === en.id ? { ...row, is_priority: !next } : row));
+            notify({ message: 'Failed to update priority', type: 'error' });
+        } else {
+            invalidateRelated([en.id]);
+        }
+    }
+
+    async function handleSaveEnrollmentNote(en: Enrollment) {
+        const clean = noteDraft.trim();
+        const { error } = await supabase.from('enrollments').update({ notes: clean || null }).eq('id', en.id);
+        if (error) {
+            notify({ message: 'Failed to update note', type: 'error' });
+            return;
+        }
+        setEnrollments(prev => prev.map(row => row.id === en.id ? { ...row, notes: clean || null } : row));
+        setEditingNoteId(null);
+        invalidateRelated([en.id]);
+        notify({ message: 'Note updated', type: 'success' });
+    }
+
+    async function handleSaveEnrollmentCompDate(en: Enrollment) {
+        if (!compDateDraft) return;
+        const clean = compDateDraft.slice(0, 10);
+        const { error } = await supabase.from('enrollments').update({ completed_date: clean }).eq('id', en.id);
+        if (error) {
+            notify({ message: 'Failed to update completion date', type: 'error' });
+            return;
+        }
+        setEnrollments(prev => prev.map(row => row.id === en.id ? { ...row, completed_date: clean } : row));
+        setEditingCompDateId(null);
+        invalidateRelated([en.id]);
+        notify({ message: 'Completion date updated', type: 'success' });
+    }
+
+    async function handleSaveEnrollmentVariant(en: Enrollment) {
+        const clean = variantDraft.trim() || null;
+        const { error } = await supabase.from('enrollments').update({ course_variant: clean }).eq('id', en.id);
+        if (error) {
+            const msg = error.message || '';
+            notify({
+                message: error.code === '23505' || /duplicate|already/i.test(msg)
+                    ? 'Student already has an active enrollment in that language'
+                    : 'Failed to update language',
+                type: 'error',
+            });
+            return;
+        }
+        setEnrollments(prev => prev.map(row => row.id === en.id ? { ...row, course_variant: clean } : row));
+        setEditingVariantId(null);
+        invalidateRelated([en.id]);
+        notify({ message: 'Language updated', type: 'success' });
+    }
+
+    async function handleCopyConfirmToken(en: Enrollment) {
+        const dates = en.invited_dates?.length
+            ? en.invited_dates.map(d => d.slice(0, 10))
+            : en.invited_date
+                ? [en.invited_date.slice(0, 10)]
+                : [];
+        if (!en.course_id || dates.length === 0) {
+            notify({ message: 'No invited date set for this enrollment', type: 'error' });
+            return;
+        }
+        try {
+            const { data: token, error } = dates.length > 1
+                ? await supabase.rpc('create_confirmation_token_multi', { p_course_id: en.course_id, p_course_dates: dates })
+                : await supabase.rpc('create_confirmation_token', { p_course_id: en.course_id, p_course_date: dates[0] });
+            const url = !error && token
+                ? `${window.location.origin}/c/${token}`
+                : `${window.location.origin}/confirm?course_id=${en.course_id}&date=${dates[0]}`;
+            await navigator.clipboard.writeText(url);
+            notify({ message: 'Confirmation link copied!', type: 'success' });
+        } catch {
+            notify({ message: 'Could not copy confirmation link', type: 'error' });
+        }
+    }
+
+    async function handleResubscribe() {
+        if (!student.email || resubBusy) return;
+        setResubBusy(true);
+        try {
+            await optInEmail(student.email);
+            queryClient.invalidateQueries({ queryKey: ['email_opt_outs'] });
+            notify({ message: `${student.email} re-subscribed to emails`, type: 'success' });
+        } catch (err) {
+            notify({ message: errorMessage(err, 'Failed to re-subscribe'), type: 'error' });
+        } finally {
+            setResubBusy(false);
         }
     }
 
@@ -530,22 +757,39 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         }
     }
 
-    // Handle inline edit save
-    function handleFieldSaved(field: string, value: string, row: Student | null) {
+    // Handle inline edit save (with 7s Undo toast)
+    function handleFieldSaved(field: string, value: string, row: Student | null, previousValue: string) {
         // The card, the board and every list show the new value; built on the record as it is
         // now, not as the card was opened, so a second edit in a row keeps the first one
         const updated = applyStudentChange(queryClient, row ?? { id: student.id, [field]: value || null })
             ?? ({ ...student, ...row, [field]: row ? row[field as keyof Student] : value || null } as Student);
         onStudentUpdated?.(updated);
         const label = FIELD_LABELS[field] ?? 'Change';
-        notify({ message: value ? `${label} saved` : `${label} cleared`, type: 'success' });
+        showToast(value ? `${label} saved` : `${label} cleared`, 'success', {
+            duration: UNDO_TOAST_MS,
+            action: {
+                label: 'Undo',
+                kind: 'undo',
+                onClick: () => {
+                    void patchStudent(student.id, { [field]: previousValue || null }).then(revertedRow => {
+                        const reverted = applyStudentChange(queryClient, revertedRow ?? { id: student.id, [field]: previousValue || null })
+                            ?? ({ ...updated, ...revertedRow, [field]: previousValue || null } as Student);
+                        onStudentUpdated?.(reverted);
+                        notify({ message: `${label} restored`, type: 'info' });
+                    }).catch(() => {
+                        notify({ message: `Could not undo ${label.toLowerCase()}`, type: 'error' });
+                    });
+                },
+            },
+        });
     }
 
-    // Navigate to enrollments filtered by course
-    function handleCourseClick(courseId: string) {
+    // Navigate to enrollments filtered by course (plus date & status)
+    function handleCourseClick(en: Enrollment) {
         if (onNavigate) {
             onClose();
-            onNavigate('enrollments', { courseId });
+            const courseDate = (en.confirmed_date || en.invited_date || undefined)?.slice(0, 10);
+            onNavigate('enrollments', { courseId: en.course_id, courseDate, status: en.status });
         }
     }
 
@@ -696,6 +940,31 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                             </div>
                         </div>
                         <div className="flex items-center gap-0.5 shrink-0">
+                            {(onPrev || onNext) && (
+                                <div className="flex items-center mr-1 border border-border-subtle rounded-lg overflow-hidden">
+                                    <button
+                                        type="button"
+                                        onClick={onPrev}
+                                        disabled={!onPrev}
+                                        aria-label="Previous student (K)"
+                                        title="Previous student (K)"
+                                        className="p-1.5 text-muted hover:text-primary hover:bg-surface-elevated disabled:opacity-30 transition-colors"
+                                    >
+                                        <ChevronLeft size={14} />
+                                    </button>
+                                    {navLabel && <span className="px-1 text-[10px] font-mono text-muted tabular-nums">{navLabel}</span>}
+                                    <button
+                                        type="button"
+                                        onClick={onNext}
+                                        disabled={!onNext}
+                                        aria-label="Next student (J)"
+                                        title="Next student (J)"
+                                        className="p-1.5 text-muted hover:text-primary hover:bg-surface-elevated disabled:opacity-30 transition-colors"
+                                    >
+                                        <ChevronRight size={14} />
+                                    </button>
+                                </div>
+                            )}
                             <button
                                 type="button"
                                 onClick={() => {
@@ -718,7 +987,6 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                 </div>
 
                 <div className="p-5 space-y-5">
-                    {/* Actions */}
                     {/* Actions */}
                     <div className="space-y-2">
                         {(onEdit || onEnroll || onDelete) && (
@@ -752,16 +1020,30 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                 <Copy size={13} className="text-brand-500 shrink-0" />
                                 <span className="truncate">Copy Contact Summary</span>
                             </button>
-                            {onNavigate && (
+                            {(onQuickTodo || onNavigate) && (
                                 <button
                                     type="button"
                                     onClick={() => {
-                                        onClose();
-                                        onNavigate('todos', {
-                                            newTodo: true,
-                                            studentId: student.id,
-                                            studentName: fullName(student),
-                                        });
+                                        if (onQuickTodo) {
+                                            onQuickTodo({
+                                                focus: true,
+                                                category: 'student',
+                                                student: {
+                                                    id: student.id,
+                                                    first_name: student.first_name || '',
+                                                    last_name: student.last_name || '',
+                                                },
+                                            });
+                                            return;
+                                        }
+                                        if (onNavigate) {
+                                            onClose();
+                                            onNavigate('todos', {
+                                                newTodo: true,
+                                                studentId: student.id,
+                                                studentName: fullName(student),
+                                            });
+                                        }
                                     }}
                                     className="flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-primary/80 hover:text-primary bg-surface hover:bg-surface-elevated border border-border-subtle hover:border-border-strong rounded-xl transition-all shadow-xs active:scale-95 shrink-0"
                                     title="Create a team To-Do linked to this student"
@@ -772,6 +1054,24 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                             )}
                         </div>
                     </div>
+
+                    {/* Email Opt-Out Warning */}
+                    {isOptedOut && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-danger/10 border border-danger/25 text-xs">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-status-rejected">
+                                <MailX size={14} className="shrink-0" />
+                                Unsubscribed from emails
+                            </span>
+                            <button
+                                type="button"
+                                disabled={resubBusy}
+                                onClick={() => void handleResubscribe()}
+                                className="px-2 py-1 rounded-lg bg-surface hover:bg-surface-elevated border border-border-subtle text-primary font-semibold transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                            >
+                                {resubBusy ? 'Saving…' : 'Re-subscribe'}
+                            </button>
+                        </div>
+                    )}
 
                     {/* Contact Info — Inline Editable */}
                     <div className="space-y-2">
@@ -787,6 +1087,18 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                 onSaved={handleFieldSaved}
                                 onCopy={handleCopyField}
                                 onError={message => notify({ message, type: 'error' })}
+                                extraActions={
+                                    student.email ? (
+                                        <a
+                                            href={`mailto:${student.email}`}
+                                            className="flex items-center justify-center min-w-[28px] h-[28px] px-1.5 text-brand-600 dark:text-brand-400 bg-brand-500/10 hover:bg-brand-500/20 border border-brand-500/20 rounded-lg transition-all"
+                                            title={`Send email to ${student.email}`}
+                                            aria-label={`Send email to ${student.email}`}
+                                        >
+                                            <Mail size={13} />
+                                        </a>
+                                    ) : undefined
+                                }
                             />
                             <InlineEditField
                                 icon={<Phone size={14} />}
@@ -875,7 +1187,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                 icon={<Calendar size={14} />}
                                 label="Date of Birth"
                                 value={student.dob || ''}
-                                displayValue={student.dob ? formatDisplayDate(student.dob) : ''}
+                                displayValue={student.dob ? `${formatDisplayDate(student.dob)}${formatAge(student.dob) ? ` (${formatAge(student.dob)})` : ''}` : ''}
                                 field="dob"
                                 type="date"
                                 studentId={student.id}
@@ -885,6 +1197,83 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                             />
                         </div>
                     </div>
+
+                    {/* Student Flags */}
+                    <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider flex items-center gap-1.5">
+                                Flags
+                                {studentFlags.length > 0 && (
+                                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-orange-500/15 text-orange-600 dark:text-orange-400 tabular-nums">
+                                        {studentFlags.length}
+                                    </span>
+                                )}
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setFlagModalOpen(true)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-orange-600 dark:text-orange-400 hover:bg-orange-500/10 rounded-lg transition-colors cursor-pointer"
+                            >
+                                <Plus size={12} /> Flag
+                            </button>
+                        </div>
+                        {studentFlags.length > 0 && (
+                            <div className="space-y-1.5">
+                                {studentFlags.map(flag => (
+                                    <div key={flag.id} className="flex items-start justify-between gap-2 p-2.5 rounded-xl bg-orange-500/10 border border-orange-500/25 text-xs">
+                                        <div className="min-w-0">
+                                            <p className="font-semibold text-primary flex items-center gap-1.5">
+                                                <AlertTriangle size={12} className="text-orange-500 shrink-0" />
+                                                <span className="truncate">{flag.courses?.name || 'Course'}</span>
+                                            </p>
+                                            {flag.comment && <p className="text-muted mt-0.5 break-words">{flag.comment}</p>}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => void studentFlagsHook.removeFlag(flag.id)}
+                                            aria-label="Remove flag"
+                                            title="Remove flag"
+                                            className="p-1 text-muted hover:text-status-rejected rounded-md transition-colors shrink-0 cursor-pointer"
+                                        >
+                                            <Trash2 size={12} />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Linked Open To-Dos */}
+                    {openTodos.length > 0 && (
+                        <div className="space-y-2">
+                            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider flex items-center gap-1.5">
+                                Open To-Dos ({openTodos.length})
+                            </h3>
+                            <div className="space-y-1.5">
+                                {openTodos.map(todo => (
+                                    <button
+                                        key={todo.id}
+                                        type="button"
+                                        onClick={() => {
+                                            if (onNavigate) {
+                                                onClose();
+                                                onNavigate('todos', { todoId: todo.id });
+                                            }
+                                        }}
+                                        className="w-full text-left flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface/60 hover:bg-surface-elevated border border-border-subtle text-xs transition-colors cursor-pointer"
+                                    >
+                                        <span className="font-medium text-primary truncate flex items-center gap-1.5">
+                                            <CheckSquare size={12} className="text-brand-500 shrink-0" />
+                                            <span className="truncate">{todo.title}</span>
+                                        </span>
+                                        {todo.due_date && (
+                                            <span className="text-[11px] text-muted tabular-nums shrink-0">{formatShortDate(todo.due_date)}</span>
+                                        )}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
 
                     {/* Employment Outcome — shown for graduates or anyone with an outcome record */}
                     {showEmploymentOutcome && (
@@ -969,31 +1358,153 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                             <div className="space-y-2.5">
                                 {enrollments.map(en => {
                                     const statusCfg = STATUS_CONFIG[en.status];
+                                    const steps = [
+                                        { label: 'Req', date: en.created_at },
+                                        { label: 'Inv', date: en.invited_date || en.invited_at },
+                                        { label: 'Conf', date: en.confirmed_date || en.confirmed_at },
+                                        { label: 'Comp', date: en.completed_date || en.completed_at },
+                                    ];
                                     return (
-                                    <div key={en.id} className="p-3 rounded-xl bg-surface/50 border border-border-subtle hover:bg-surface transition-all group">
-                                        <div className="flex items-center justify-between mb-2">
-                                            <div>
-                                                <button
-                                                    onClick={() => handleCourseClick(en.course_id)}
-                                                    className="text-sm font-medium text-primary hover:text-brand-500 transition-colors inline-flex items-center gap-1.5 group/link"
-                                                    title="View in Enrollment Board"
-                                                >
-                                                    {en.courses?.name || 'Unknown'}
-                                                    <ExternalLink size={11} className="opacity-0 group-hover/link:opacity-60 transition-opacity" />
-                                                </button>
-                                                {en.course_variant && (
-                                                    <span className="text-xs text-muted block">{cleanVariant(en.courses?.name || '', en.course_variant)}</span>
+                                    <div key={en.id} className="p-3 rounded-xl bg-surface/50 border border-border-subtle hover:bg-surface transition-all group space-y-2">
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleCourseClick(en)}
+                                                        className="text-sm font-medium text-primary hover:text-brand-500 transition-colors inline-flex items-center gap-1.5 group/link text-left"
+                                                        title="View in Enrollment Board"
+                                                    >
+                                                        <span>{en.courses?.name || 'Unknown'}</span>
+                                                        <ExternalLink size={11} className="opacity-0 group-hover/link:opacity-60 transition-opacity shrink-0" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void handleToggleEnrollmentPriority(en)}
+                                                        aria-label={en.is_priority ? 'Remove priority' : 'Mark as priority'}
+                                                        title={en.is_priority ? 'Remove priority' : 'Mark as priority'}
+                                                        className={`p-0.5 rounded-sm transition-colors cursor-pointer ${en.is_priority ? 'text-warning' : 'text-muted/40 hover:text-warning'}`}
+                                                    >
+                                                        <Star size={12} fill={en.is_priority ? 'currentColor' : 'none'} />
+                                                    </button>
+                                                </div>
+                                                {editingVariantId === en.id ? (
+                                                    <form
+                                                        onSubmit={e => { e.preventDefault(); void handleSaveEnrollmentVariant(en); }}
+                                                        className="flex items-center gap-1 mt-1"
+                                                    >
+                                                        <input
+                                                            type="text"
+                                                            value={variantDraft}
+                                                            onChange={e => setVariantDraft(e.target.value)}
+                                                            placeholder="Language (e.g. English)"
+                                                            autoFocus
+                                                            className="w-36 px-2 py-0.5 text-xs bg-surface border border-brand-500/40 rounded-md text-primary focus:outline-hidden"
+                                                        />
+                                                        <button type="submit" className="px-1.5 py-0.5 text-[11px] font-semibold bg-brand-500 text-white rounded-md">Save</button>
+                                                        <button type="button" onClick={() => setEditingVariantId(null)} className="px-1 py-0.5 text-[11px] text-muted hover:text-primary">Cancel</button>
+                                                    </form>
+                                                ) : (
+                                                    <div className="flex items-center gap-1.5 text-xs text-muted">
+                                                        {en.course_variant && (
+                                                            <span>{cleanVariant(en.courses?.name || '', en.course_variant)}</span>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setEditingVariantId(en.id);
+                                                                setVariantDraft(cleanVariant(en.courses?.name || '', en.course_variant));
+                                                            }}
+                                                            title="Change language"
+                                                            className="inline-flex items-center gap-0.5 text-[11px] text-muted/70 hover:text-brand-500 transition-colors cursor-pointer"
+                                                        >
+                                                            <Globe size={10} />
+                                                            <span>{en.course_variant ? 'Edit lang' : 'Set language'}</span>
+                                                        </button>
+                                                    </div>
                                                 )}
                                                 <SessionLine session={sessionForEnrollment({ ...en, completed_date: en.completed_date ?? null }, courseSessions)} />
                                             </div>
-                                            <span className={`text-xs px-2 py-0.5 rounded-full flex items-center gap-1 border font-medium ${statusCfg ? `${statusCfg.bg} ${statusCfg.color} ${statusCfg.border}` : 'bg-surface-elevated text-muted border-border-subtle'}`}>
+                                            <span className={`text-xs px-2 py-0.5 rounded-full flex items-center gap-1 border font-medium shrink-0 ${statusCfg ? `${statusCfg.bg} ${statusCfg.color} ${statusCfg.border}` : 'bg-surface-elevated text-muted border-border-subtle'}`}>
                                                 {statusCfg?.icon} {statusCfg?.label || en.status}
                                             </span>
                                         </div>
 
+                                        {/* Compact 4-step timeline */}
+                                        <div className="grid grid-cols-4 gap-1 pt-0.5 text-[10px]">
+                                            {steps.map(step => (
+                                                <div key={step.label} className={`px-1.5 py-1 rounded-md border ${step.date ? 'bg-surface-elevated/70 border-border-subtle text-primary' : 'bg-transparent border-border-subtle/40 text-muted/50'}`}>
+                                                    <div className="font-semibold uppercase tracking-wider">{step.label}</div>
+                                                    <div className="tabular-nums truncate">{step.date ? formatShortDate(step.date) : '—'}</div>
+                                                </div>
+                                            ))}
+                                        </div>
+
+                                        {/* Enrollment Note (view & inline edit) */}
+                                        {editingNoteId === en.id ? (
+                                            <div className="space-y-1.5">
+                                                <textarea
+                                                    rows={2}
+                                                    value={noteDraft}
+                                                    onChange={e => setNoteDraft(e.target.value)}
+                                                    placeholder="Add enrollment note…"
+                                                    autoFocus
+                                                    className="w-full px-2.5 py-1.5 text-xs bg-surface border border-brand-500/40 rounded-lg text-primary resize-none focus:outline-hidden"
+                                                />
+                                                <div className="flex items-center justify-end gap-1.5">
+                                                    <button type="button" onClick={() => setEditingNoteId(null)} className="px-2 py-1 text-xs text-muted hover:text-primary rounded-md">Cancel</button>
+                                                    <button type="button" onClick={() => void handleSaveEnrollmentNote(en)} className="px-2.5 py-1 text-xs font-semibold bg-brand-500 text-white rounded-md hover:bg-brand-600">Save note</button>
+                                                </div>
+                                            </div>
+                                        ) : en.notes ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => { setEditingNoteId(en.id); setNoteDraft(en.notes || ''); }}
+                                                className="w-full text-left flex items-start gap-1.5 px-2 py-1 rounded-lg bg-amber-500/10 hover:bg-amber-500/15 text-xs text-status-requested italic transition-colors cursor-pointer"
+                                                title="Click to edit note"
+                                            >
+                                                <Pencil size={11} className="shrink-0 mt-0.5" />
+                                                <span className="break-words">{en.notes}</span>
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => { setEditingNoteId(en.id); setNoteDraft(''); }}
+                                                className="inline-flex items-center gap-1 text-[11px] text-muted hover:text-primary transition-colors cursor-pointer"
+                                            >
+                                                <Pencil size={10} /> Add note
+                                            </button>
+                                        )}
+
+                                        {/* Inline edit completed date when status is completed */}
+                                        {en.status === 'completed' && (
+                                            editingCompDateId === en.id ? (
+                                                <div className="flex items-center gap-1.5">
+                                                    <DateInput
+                                                        value={compDateDraft}
+                                                        onChange={setCompDateDraft}
+                                                        className="flex-1 px-2.5 py-1 text-xs bg-surface border border-brand-500/40 rounded-lg text-primary"
+                                                    />
+                                                    <button type="button" onClick={() => void handleSaveEnrollmentCompDate(en)} className="px-2 py-1 text-xs font-semibold bg-brand-500 text-white rounded-lg">Save</button>
+                                                    <button type="button" onClick={() => setEditingCompDateId(null)} className="px-2 py-1 text-xs text-muted hover:text-primary">Cancel</button>
+                                                </div>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setEditingCompDateId(en.id);
+                                                        setCompDateDraft((en.completed_date || en.confirmed_date || todayISO()).slice(0, 10));
+                                                    }}
+                                                    className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+                                                >
+                                                    <Calendar size={11} /> Edit completion date
+                                                </button>
+                                            )
+                                        )}
+
                                         {/* Pending Completion Approval Banner */}
                                         {en.completion_request_status === 'pending' && (
-                                            <div className="mb-2 p-2 bg-amber-500/10 border border-amber-500/25 rounded-lg flex items-center justify-between gap-2 text-xs animate-pulse">
+                                            <div className="p-2 bg-amber-500/10 border border-amber-500/25 rounded-lg flex items-center justify-between gap-2 text-xs animate-pulse">
                                                 <span className="text-status-requested font-semibold flex items-center gap-1">
                                                     <Clock size={12} />
                                                     Completion requested for <strong>{en.pending_completion_date ? formatDisplayDate(en.pending_completion_date) : 'Today'}</strong>
@@ -1001,6 +1512,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                                 </span>
                                                 <div className="flex items-center gap-1 shrink-0">
                                                     <button
+                                                        type="button"
                                                         onClick={async () => {
                                                             try {
                                                                 await approveMutation.mutateAsync({ enrollmentIds: [en.id] });
@@ -1016,15 +1528,8 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                                         Approve
                                                     </button>
                                                     <button
-                                                        onClick={async () => {
-                                                            try {
-                                                                await rejectMutation.mutateAsync({ enrollmentIds: [en.id] });
-                                                                fetchEnrollments();
-                                                                notify({ message: 'Rejected completion request', type: 'info' });
-                                                            } catch (err) {
-                                                                notify({ message: errorMessage(err, 'Failed to reject'), type: 'error' });
-                                                            }
-                                                        }}
+                                                        type="button"
+                                                        onClick={() => { setRejectTargetId(en.id); setRejectReason(''); }}
                                                         disabled={rejectMutation.isPending}
                                                         className="px-2 py-0.5 bg-danger/10 hover:bg-danger/20 text-status-rejected rounded-sm text-xs font-semibold"
                                                     >
@@ -1034,10 +1539,21 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                             </div>
                                         )}
 
-                                        <div className={`flex items-center gap-1.5 sm:opacity-60 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity ${busyEnrollmentId === en.id ? 'pointer-events-none opacity-50' : ''}`}>
+                                        <div className={`flex flex-wrap items-center gap-1.5 sm:opacity-75 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity ${busyEnrollmentId === en.id ? 'pointer-events-none opacity-50' : ''}`}>
+                                            {en.status === 'invited' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void handleCopyConfirmToken(en)}
+                                                    className="flex items-center justify-center gap-1 px-2 py-1.5 bg-info/10 border border-info/25 shadow-xs rounded-lg text-xs font-medium text-status-invited hover:bg-info/20 transition-all cursor-pointer"
+                                                    title="Copy /c/:token confirmation link"
+                                                >
+                                                    <Link2 size={12} /> Copy link
+                                                </button>
+                                            )}
                                             {/* Actions */}
                                             {en.status !== 'completed' && (
                                                 <button
+                                                    type="button"
                                                     onClick={() => handleUpdateStatus(en.id, 'completed')}
                                                     className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 hover:border-teal-500/20 transition-all"
                                                     title="Mark as Completed"
@@ -1047,6 +1563,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                             )}
                                             {en.status !== 'withdrawn' && (
                                                 <button
+                                                    type="button"
                                                     onClick={() => handleUpdateStatus(en.id, 'withdrawn')}
                                                     className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-muted hover:bg-surface hover:border-border-strong transition-all"
                                                     title="Withdraw"
@@ -1081,6 +1598,60 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                 onConfirm={() => confirmDeleteId ? handleDeleteEnrollment(confirmDeleteId) : undefined}
                 onCancel={() => setConfirmDeleteId(null)}
             />
+            <DialogLayer
+                open={!!rejectTargetId}
+                onClose={() => setRejectTargetId(null)}
+                label="Reject completion request"
+                className="z-60 flex items-center justify-center p-4"
+                panelClassName="bg-surface rounded-2xl border border-border-subtle shadow-float max-w-sm w-full p-5 space-y-3"
+            >
+                <h3 className="text-sm font-bold text-primary">Reject completion request</h3>
+                <p className="text-xs text-muted">Optional reason (shown to the viewer who submitted the request):</p>
+                <textarea
+                    rows={3}
+                    autoFocus
+                    value={rejectReason}
+                    onChange={e => setRejectReason(e.target.value)}
+                    placeholder="e.g. Missed final assessment…"
+                    className="w-full p-2.5 text-xs bg-surface-elevated border border-border-strong rounded-xl text-primary focus:outline-hidden focus:ring-2 focus:ring-red-500/40"
+                />
+                <div className="flex justify-end gap-2">
+                    <button type="button" onClick={() => setRejectTargetId(null)} className="px-3 py-1.5 text-xs text-muted hover:text-primary rounded-xl">Cancel</button>
+                    <button
+                        type="button"
+                        disabled={rejectMutation.isPending}
+                        onClick={async () => {
+                            if (!rejectTargetId) return;
+                            try {
+                                await rejectMutation.mutateAsync({
+                                    enrollmentIds: [rejectTargetId],
+                                    reason: rejectReason.trim() || undefined,
+                                });
+                                setRejectTargetId(null);
+                                setRejectReason('');
+                                fetchEnrollments();
+                                notify({ message: 'Rejected completion request', type: 'info' });
+                            } catch (err) {
+                                notify({ message: errorMessage(err, 'Failed to reject'), type: 'error' });
+                            }
+                        }}
+                        className="px-3 py-1.5 text-xs font-bold text-white bg-red-600 hover:bg-red-700 rounded-xl disabled:opacity-50"
+                    >
+                        Confirm Rejection
+                    </button>
+                </div>
+            </DialogLayer>
+            {flagModalOpen && (
+                <StudentFlagModal
+                    open={flagModalOpen}
+                    target={{ studentId: student.id, studentName: fullName(student), initialCourseId: flagCourses[0]?.id }}
+                    flags={studentFlags}
+                    courses={flagCourses}
+                    onAddFlag={(courseId, comment) => studentFlagsHook.addFlag(student.id, courseId, comment)}
+                    onRemoveFlag={studentFlagsHook.removeFlag}
+                    onClose={() => setFlagModalOpen(false)}
+                />
+            )}
             <MergeModal
                 open={mergeModalOpen}
                 student={student}

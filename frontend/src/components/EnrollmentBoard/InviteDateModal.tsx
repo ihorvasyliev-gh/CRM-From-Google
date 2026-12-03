@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
-import { Send, Mail, X, Plus, CalendarRange, CalendarClock, AlertCircle, AlertTriangle, Link2, Check, Loader2 } from 'lucide-react';
-import { formatDayDateShort, todayISO, formatDisplayDate } from '../../lib/dateUtils';
+import { useState, useEffect, useMemo } from 'react';
+import { Send, Mail, X, Plus, CalendarRange, CalendarClock, AlertCircle, AlertTriangle, Link2, Check, Loader2, Eye, MessageSquare } from 'lucide-react';
+import { formatDateLongWithWeekday, formatDayDateShort, todayISO, formatDisplayDate } from '../../lib/dateUtils';
 import { DateInput } from '../ui/DatePicker';
 import type { InviteFlow } from '../../hooks/useInviteFlow';
 import SessionScheduleEditor from './SessionScheduleEditor';
@@ -8,7 +8,8 @@ import DialogLayer from '../ui/DialogLayer';
 import { useLastPresent } from '../../hooks/usePresence';
 import { describePeople } from './dialogPeople';
 import { normalizeEmail } from '../../lib/emailOptOut';
-import { fullName } from '../../lib/types';
+import { fullName, getCoursePill } from '../../lib/types';
+import { buildEmailBodyHtml } from '../../lib/emailTemplates';
 
 interface InviteDateModalProps {
     inviteFlow: InviteFlow;
@@ -20,23 +21,57 @@ const EMPTY_OPTED_OUT: ReadonlySet<string> = new Set();
 
 /**
  * Invite dialog: one date or several (the student picks), the time, place and days of each
- * date, response days, recipient & capacity pre-checks, copy link for WhatsApp, and invite with or without email.
+ * date, response days, recipient & capacity pre-checks, live email preview, copy link/message for WhatsApp, and invite with or without email.
  */
 export default function InviteDateModal({ inviteFlow, optedOutEmails = EMPTY_OPTED_OUT }: InviteDateModalProps) {
     // While it animates out, the dialog keeps showing the invitation it was for
     const target = useLastPresent(inviteFlow.inviteDateTarget);
     const [daysText, setDaysText] = useState(String(inviteFlow.responseDays));
     const [linkCopied, setLinkCopied] = useState(false);
+    const [waCopied, setWaCopied] = useState(false);
+    const [previewOpen, setPreviewOpen] = useState(false);
 
     useEffect(() => {
         setDaysText(String(inviteFlow.responseDays));
     }, [inviteFlow.responseDays]);
 
     useEffect(() => {
+        if (!inviteFlow.inviteDateTarget) setPreviewOpen(false);
+    }, [inviteFlow.inviteDateTarget]);
+
+    useEffect(() => {
         if (!linkCopied) return;
         const timer = setTimeout(() => setLinkCopied(false), 2000);
         return () => clearTimeout(timer);
     }, [linkCopied]);
+
+    useEffect(() => {
+        if (!waCopied) return;
+        const timer = setTimeout(() => setWaCopied(false), 2000);
+        return () => clearTimeout(timer);
+    }, [waCopied]);
+
+    const firstPerson = target?.people[0];
+    const selectedDates = inviteFlow.selectedDates;
+    const selectedSessions = inviteFlow.selectedSessions;
+    const responseDays = inviteFlow.responseDays;
+    const targetCourseInfo = inviteFlow.targetCourseInfo;
+    const previewHtml = useMemo(() => {
+        if (!previewOpen || !firstPerson || selectedDates.length === 0) return '';
+        const courseName = getCoursePill(firstPerson);
+        const requiresEnglish = Boolean(firstPerson.courses?.requires_english);
+        return buildEmailBodyHtml(
+            courseName,
+            selectedDates.map(formatDateLongWithWeekday),
+            `${typeof window !== 'undefined' ? window.location.origin : ''}/c/preview`,
+            undefined,
+            responseDays,
+            requiresEnglish,
+            'invite',
+            targetCourseInfo,
+            selectedSessions.length > 0 ? selectedSessions : null,
+        );
+    }, [previewOpen, firstPerson, selectedDates, selectedSessions, responseDays, targetCourseInfo]);
 
     if (!target) return null;
 
@@ -375,10 +410,36 @@ export default function InviteDateModal({ inviteFlow, optedOutEmails = EMPTY_OPT
                         <AlertCircle size={14} className="shrink-0" /> {inviteFlow.scheduleError}
                     </p>
                 )}
+
+                {inviteFlow.canInvite && (
+                    <div className="mt-4 pt-3 border-t border-border-subtle/70">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const next = !previewOpen;
+                                setPreviewOpen(next);
+                                if (next) void inviteFlow.loadPreviewCourseInfo();
+                            }}
+                            aria-expanded={previewOpen}
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
+                        >
+                            <Eye size={13} />
+                            {previewOpen ? 'Hide email preview' : 'Preview invitation email'}
+                        </button>
+                        {previewOpen && previewHtml && (
+                            <iframe
+                                srcDoc={previewHtml}
+                                title="Invitation email preview"
+                                sandbox=""
+                                className="mt-2.5 w-full h-[300px] border border-border-subtle rounded-xl bg-white"
+                            />
+                        )}
+                    </div>
+                )}
             </div>
 
             <div className="px-6 py-4 border-t border-border-subtle space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <button
                         type="button"
                         onClick={onCopyLink}
@@ -395,7 +456,26 @@ export default function InviteDateModal({ inviteFlow, optedOutEmails = EMPTY_OPT
                         )}
                         {linkCopied ? 'Link copied!' : 'Copy confirm link'}
                     </button>
-                    <span className="text-[11px] text-muted hidden sm:inline">For WhatsApp or SMS</span>
+                    <button
+                        type="button"
+                        onClick={async () => {
+                            if (await inviteFlow.handleCopyWhatsAppMessage()) {
+                                setWaCopied(true);
+                            }
+                        }}
+                        disabled={!inviteFlow.canInvite || inviteFlow.copyingWhatsApp || busy}
+                        className="disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-status-confirmed bg-success/10 hover:bg-success/15 border border-success/25 rounded-lg transition-colors cursor-pointer"
+                        title="Copy a ready-to-send WhatsApp/SMS invitation message with dates, schedule & confirmation link"
+                    >
+                        {inviteFlow.copyingWhatsApp ? (
+                            <Loader2 size={13} className="animate-spin" />
+                        ) : waCopied ? (
+                            <Check size={13} />
+                        ) : (
+                            <MessageSquare size={13} />
+                        )}
+                        {waCopied ? 'Message copied!' : 'Copy WhatsApp/SMS'}
+                    </button>
                 </div>
 
                 <div className="flex gap-2.5">

@@ -128,9 +128,9 @@ const NAV_GROUPS = ['Workspace', 'Tools', 'Insights', 'System'] as const;
 /**
  * Admin pages kept alive once visited (React <Activity>): coming back shows them at once, with
  * their filters, search, drafts and scroll position. Pages that take their start from the
- * navigation (the board's course filter…) or the URL are mounted fresh each time instead.
+ * navigation (the board's course filter, todos…) react to `navKey` while staying mounted.
  */
-const KEPT_PAGES = new Set(['dashboard', 'students', 'todos', 'outcomes', 'analytics', 'documents', 'pdf-forms', 'settings', 'cheque-reqs']);
+const KEPT_PAGES = new Set(['dashboard', 'students', 'enrollments', 'todos', 'outcomes', 'analytics', 'documents', 'pdf-forms', 'settings', 'cheque-reqs']);
 
 const PAGE_SPINNER = (
     <div className="w-full flex-1 flex items-center justify-center min-h-[50vh]">
@@ -219,6 +219,7 @@ function App() {
     const [studentDetailActions, setStudentDetailActions] = useState<{
         onEdit?: (student: Student) => void;
         onDelete?: (student: Student) => void;
+        studentList?: Student[];
     } | null>(null);
     const viewerDrawer = useStudentDrawer();
     const viewerListIds = useVisibleStudentIds();
@@ -330,7 +331,7 @@ function App() {
 
     const openStudentRecord = useCallback((
         student: Student,
-        actions?: { onEdit?: (s: Student) => void; onDelete?: (s: Student) => void },
+        actions?: { onEdit?: (s: Student) => void; onDelete?: (s: Student) => void; studentList?: Student[] },
     ) => {
         setGlobalStudentDetail(student);
         setStudentDetailActions(actions ?? null);
@@ -567,17 +568,7 @@ function App() {
                     <Route path="/dashboard" element={null} />
                     <Route path="/students" element={null} />
                     <Route path="/courses" element={<CourseList />} />
-                    <Route path="/enrollments" element={
-                        <EnrollmentBoard
-                            initialCourseFilter={navState?.courseId}
-                            initialCourseDate={navState?.courseDate}
-                            initialInviteFilter={navState?.inviteFilter}
-                            initialStatus={navState?.status}
-                            onOpenApprovals={() => setApprovalsModalOpen(true)}
-                            onNavigate={navigate}
-                            onOpenStudentDetail={handleOpenStudentDetail}
-                        />
-                    } />
+                    <Route path="/enrollments" element={null} />
                     <Route path="/todos" element={null} />
                     <Route path="/outcomes" element={null} />
                     <Route path="/documents" element={null} />
@@ -985,6 +976,19 @@ function App() {
                                             navKey={activeTab === 'students' ? location.key : undefined}
                                         />
                                     )}
+                                    {tab === 'enrollments' && (
+                                        <EnrollmentBoard
+                                            initialCourseFilter={activeTab === 'enrollments' ? navState?.courseId : undefined}
+                                            initialCourseDate={activeTab === 'enrollments' ? navState?.courseDate : undefined}
+                                            initialInviteFilter={activeTab === 'enrollments' ? navState?.inviteFilter : undefined}
+                                            initialStatus={activeTab === 'enrollments' ? navState?.status : undefined}
+                                            navKey={activeTab === 'enrollments' ? location.key : undefined}
+                                            onOpenApprovals={() => setApprovalsModalOpen(true)}
+                                            onNavigate={navigate}
+                                            onOpenStudentDetail={handleOpenStudentDetail}
+                                            onQuickTodo={seed => openQuickTodo(seed)}
+                                        />
+                                    )}
                                     {tab === 'todos' && (
                                         <Todos
                                             onNavigate={navigate}
@@ -1058,6 +1062,11 @@ function App() {
                         key={approvalsMount.key}
                         open={approvalsModalOpen}
                         onClose={() => setApprovalsModalOpen(false)}
+                        onOpenStudentDetail={studentId => {
+                            setApprovalsModalOpen(false);
+                            void handleOpenStudentDetail(studentId);
+                        }}
+                        onNavigate={navigate}
                     />
                 </Suspense>
             )}
@@ -1191,31 +1200,41 @@ function App() {
             })()}
 
             {/* Global Student Detail Modal (URL driven: ?student=<id>) */}
-            {!isViewer && shownStudentDetail && (
-                <Suspense fallback={null}>
-                    <StudentDetail
-                        open={!!globalStudentDetail}
-                        student={shownStudentDetail}
-                        onClose={closeStudentDetail}
-                        onEdit={studentDetailActions?.onEdit ?? openGlobalEditStudent}
-                        onDelete={() => {
-                            const target = shownStudentDetail;
-                            if (studentDetailActions?.onDelete) {
-                                closeStudentDetail();
-                                studentDetailActions.onDelete(target);
-                            } else {
-                                setGlobalDeleteStudent(target);
-                            }
-                        }}
-                        onNavigate={navigate}
-                        onStudentUpdated={setGlobalStudentDetail}
-                        onEnroll={() => {
-                            setGlobalEnrollStudentId(shownStudentDetail.id);
-                            setGlobalEnrollModalOpen(true);
-                        }}
-                    />
-                </Suspense>
-            )}
+            {!isViewer && shownStudentDetail && (() => {
+                const navList = studentDetailActions?.studentList;
+                const navIdx = navList ? navList.findIndex(s => s.id === shownStudentDetail.id) : -1;
+                const prevStudent = navList && navIdx > 0 ? navList[navIdx - 1] : undefined;
+                const nextStudent = navList && navIdx >= 0 && navIdx < navList.length - 1 ? navList[navIdx + 1] : undefined;
+                return (
+                    <Suspense fallback={null}>
+                        <StudentDetail
+                            open={!!globalStudentDetail}
+                            student={shownStudentDetail}
+                            onClose={closeStudentDetail}
+                            onEdit={studentDetailActions?.onEdit ?? openGlobalEditStudent}
+                            onDelete={() => {
+                                const target = shownStudentDetail;
+                                if (studentDetailActions?.onDelete) {
+                                    closeStudentDetail();
+                                    studentDetailActions.onDelete(target);
+                                } else {
+                                    setGlobalDeleteStudent(target);
+                                }
+                            }}
+                            onNavigate={navigate}
+                            onStudentUpdated={setGlobalStudentDetail}
+                            onQuickTodo={seed => openQuickTodo(seed)}
+                            onPrev={prevStudent ? () => openStudentRecord(prevStudent, studentDetailActions ?? undefined) : undefined}
+                            onNext={nextStudent ? () => openStudentRecord(nextStudent, studentDetailActions ?? undefined) : undefined}
+                            navLabel={navList && navIdx >= 0 ? `${navIdx + 1} / ${navList.length}` : undefined}
+                            onEnroll={() => {
+                                setGlobalEnrollStudentId(shownStudentDetail.id);
+                                setGlobalEnrollModalOpen(true);
+                            }}
+                        />
+                    </Suspense>
+                );
+            })()}
 
             <ConfirmDialog
                 open={!!globalDeleteStudent}

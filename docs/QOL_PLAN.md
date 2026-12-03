@@ -265,9 +265,9 @@
   3. При переводе в `completed` автоматически брать **последний день сессии** (`max(session.days)`) из `course_sessions` (если курс многодневный; иначе `confirmed_date || todayISO()`). В меню карточки `Completed` (и в `StudentDetail`) добавить пункт **«Edit completion date…»** и добавить группировку по датам (опционально) в `Completed`.
 - **Файлы:** `supabase/106_course_sessions_and_variant_edit.sql`, `frontend/src/components/CourseModal.tsx`, `frontend/src/components/EnrollmentBoard/SessionManagerModal.tsx` (новый), `frontend/src/components/EnrollmentBoard/ConfirmDateModal.tsx`, `frontend/src/lib/enrollmentStatus.ts`, `frontend/src/components/EnrollmentBoard/EnrollmentCard.tsx`, `frontend/src/components/StudentDetail.tsx`
 - **Чек-лист готовности:**
-  - [ ] Можно отредактировать время/место сессии или удалить ошибочную сохранённую дату без переприглашения.
-  - [ ] Завершение 5-дневного или 8-недельного курса автоматически записывает дату последнего дня.
-  - [ ] Дату уже завершённой записи можно поправить с карточки.
+  - [x] Можно отредактировать время/место сессии или удалить ошибочную сохранённую дату без переприглашения.
+  - [x] Завершение 5-дневного или 8-недельного курса автоматически записывает дату последнего дня.
+  - [x] Дату уже завершённой записи можно поправить с карточки.
 
 #### `P2-2` · Редактирование языка (`course_variant`), URL-ссылка на когорту и прямые действия на доске
 - **Размер:** `M` · **Миграция БД:** Миграция 106 (проверка триггера)
@@ -285,9 +285,9 @@
   5. Сохранять скролл колонок Доски при возврате со смежных вкладок (через `<Activity>` с реакцией на `navKey` аналогично `Todos.tsx`).
 - **Файлы:** `frontend/src/components/EnrollmentBoard.tsx`, `frontend/src/components/EnrollmentBoard/useBoardFilters.ts`, `frontend/src/components/EnrollmentBoard/FilterBar.tsx`, `frontend/src/components/EnrollmentBoard/StatusColumn.tsx`, `frontend/src/components/EnrollmentBoard/BulkActionBar.tsx`, `frontend/src/components/EnrollmentBoard/EnrollmentCard.tsx`, `frontend/src/components/EnrollmentModal.tsx`, `frontend/src/App.tsx`
 - **Чек-лист готовности:**
-  - [ ] Смена языка записи сохраняет исходную дату регистрации и место в очереди.
-  - [ ] Кнопка «Copy cohort link» даёт рабочую ссылку, открывающую ту же выборку у коллеги.
-  - [ ] В `BulkActionBar` работают массовая заметка, экспорт ростера и создание To-Do с привязкой к курсу и дате.
+  - [x] Смена языка записи сохраняет исходную дату регистрации и место в очереди.
+  - [x] Кнопка «Copy cohort link» даёт рабочую ссылку, открывающую ту же выборку у коллеги.
+  - [x] В `BulkActionBar` работают массовая заметка, экспорт ростера и создание To-Do с привязкой к курсу и дате.
 
 #### `P2-3` · Коммуникации с доски: превью в `InviteDateModal`, follow-up для `Due in 48h` и WhatsApp/SMS-шаблоны
 - **Размер:** `M` · **Миграция БД:** Нет
@@ -301,9 +301,9 @@
   3. Сделать генератор **WhatsApp / SMS сообщения** (`formatWhatsAppInviteMessage` / `formatWhatsAppReminderMessage`): курс, дата(ы), время, место, дедлайн, ссылка `/c/:token`. На `InviteDateModal` и `EnrollmentCard`: кнопка «Copy message (WhatsApp/SMS)» и передача предзаполненного `?text=` в `wa.me/<phone>` (с опцией открыть пустой чат или с шаблоном приглашения/напоминания).
 - **Файлы:** `frontend/src/components/EnrollmentBoard/InviteDateModal.tsx`, `frontend/src/hooks/useInviteFlow.ts`, `frontend/src/components/EnrollmentBoard/BulkActionBar.tsx`, `frontend/src/components/EnrollmentBoard/bulkActions.ts`, `frontend/src/components/EnrollmentBoard/EnrollmentCard.tsx`, `frontend/src/lib/contactUtils.ts`, `frontend/src/lib/emailTemplates.ts`
 - **Чек-лист готовности:**
-  - [ ] Перед отправкой приглашения видно финальное письмо с мульти-датами и расписанием.
-  - [ ] Для `Invited` доступно письмо-напоминание без сброса `invited_at`.
-  - [ ] Клик по WhatsApp/Copy message сразу даёт готовый текст с датой, адресом и ссылкой подтверждения.
+  - [x] Перед отправкой приглашения видно финальное письмо с мульти-датами и расписанием.
+  - [x] Для `Invited` доступно письмо-напоминание без сброса `invited_at`.
+  - [x] Клик по WhatsApp/Copy message сразу даёт готовый текст с датой, адресом и ссылкой подтверждения.
 
 ---
 
@@ -319,9 +319,9 @@
   - Добавить `mailto:` кнопку у Email, расчёт возраста рядом с DOB, `Prev/Next` (`J`/`K`) навигацию при открытии из списков (`StudentList`, `OutcomesList`, `EnrollmentBoard`), не сбрасывать введённый текст в `InlineEditField` при ошибке валидации + Undo на сохранённые поля.
 - **Файлы:** `frontend/src/components/StudentDetail.tsx`, `frontend/src/App.tsx`, `frontend/src/components/StudentList.tsx`
 - **Чек-лист готовности:**
-  - [ ] В `StudentDetail` видны флаги, заметки записей, статус отписки и открытые To-Do по студенту.
-  - [ ] Для `invited`-записи можно в 1 клик скопировать `/c/:token` прямо из карточки.
-  - [ ] Работают `Prev/Next` (`J`/`K`), `mailto:`, возраст, Undo смены статуса и запрос причины при `Reject`.
+  - [x] В `StudentDetail` видны флаги, заметки записей, статус отписки и открытые To-Do по студенту.
+  - [x] Для `invited`-записи можно в 1 клик скопировать `/c/:token` прямо из карточки.
+  - [x] Работают `Prev/Next` (`J`/`K`), `mailto:`, возраст, Undo смены статуса и запрос причины при `Reject`.
 
 #### `P2-5` · Директория студентов (`StudentList`) и `PendingApprovalsModal`
 - **Размер:** `M` · **Миграция БД:** Миграция 106 (фильтры гигиены в `get_admin_students_page`)
@@ -334,8 +334,8 @@
   3. В `PendingApprovalsModal`: сделать имя студента (открывает `StudentDetail`) и курс (открывает доску) кликабельными, добавить фильтр/группировку по курсу, `Shift+Click`, 1-click copy email, инлайн-коррекцию `pending_completion_date` и Undo-тост на одиночный approve.
 - **Файлы:** `supabase/106_course_sessions_and_variant_edit.sql`, `frontend/src/components/StudentList.tsx`, `frontend/src/components/Students/StudentBulkBar.tsx`, `frontend/src/components/Students/StudentFilterBar.tsx`, `frontend/src/components/Students/studentListData.ts`, `frontend/src/components/StudentModal.tsx`, `frontend/src/components/PendingApprovalsModal.tsx`
 - **Чек-лист готовности:**
-  - [ ] В `StudentList` работают `Shift+Click`, `Esc`, 1-click copy, массовое копирование контактов, слияние 2 выбранных и фильтры гигиены.
-  - [ ] В `PendingApprovalsModal` можно открыть карточку студента, отфильтровать по курсу и поправить дату перед подтверждением.
+  - [x] В `StudentList` работают `Shift+Click`, `Esc`, 1-click copy, массовое копирование контактов, слияние 2 выбранных и фильтры гигиены.
+  - [x] В `PendingApprovalsModal` можно открыть карточку студента, отфильтровать по курсу и поправить дату перед подтверждением.
 
 ---
 
@@ -355,9 +355,9 @@
   4. Отфильтровать `!c.archived_at` в селектах курсов, добавить чипы ближайших дат сессий и предпросмотр/правку пунктов чек-листа в `TodoQuickAdd`, `Esc` для сворачивания формы, «Tomorrow / +3d / Next week» в обоих местах.
 - **Файлы:** `frontend/src/components/Todos.tsx`, `frontend/src/components/Todos/TodoRow.tsx`, `frontend/src/components/Todos/TodoQuickAdd.tsx`, `frontend/src/components/Todos/TodoDetailModal.tsx`, `frontend/src/lib/todos.ts`, `frontend/src/hooks/useTodos.ts`
 - **Чек-лист готовности:**
-  - [ ] Бейджи в шапке To-Do точны и кликабельны; архивные курсы не засоряют выбор.
-  - [ ] Задачу можно взять себе, сдвинуть срок или прокликать чек-лист прямо в списке.
-  - [ ] Поддерживаются массовые операции и дублирование регулярных задач.
+  - [x] Бейджи в шапке To-Do точны и кликабельны; архивные курсы не засоряют выбор.
+  - [x] Задачу можно взять себе, сдвинуть срок или прокликать чек-лист прямо в списке.
+  - [x] Поддерживаются массовые операции и дублирование регулярных задач.
 
 ---
 

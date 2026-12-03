@@ -510,6 +510,29 @@ export function useDeleteTodoComment() {
     });
 }
 
+export function useUpdateTodoComment() {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: async ({ id, body }: { id: string; todoId: string; body: string }): Promise<AdminTodoComment> => {
+            const { data, error } = await supabase
+                .from('admin_todo_comments')
+                .update({ body: body.trim() })
+                .eq('id', id)
+                .select('id, todo_id, body, created_by, created_at')
+                .single();
+            if (error) throw error;
+            return data as AdminTodoComment;
+        },
+        onSuccess: (updated, { todoId }) => {
+            queryClient.setQueryData<AdminTodoComment[]>(todoCommentsKey(todoId), prev =>
+                (prev ?? []).map(c => (c.id === updated.id ? updated : c)),
+            );
+            queryClient.invalidateQueries({ queryKey: todoCommentsKey(todoId) });
+        },
+    });
+}
+
 interface RealtimeTodoPayloadRow {
     id?: string;
     title?: string | null;

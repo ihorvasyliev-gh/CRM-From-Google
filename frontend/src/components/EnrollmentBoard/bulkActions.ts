@@ -8,6 +8,7 @@ export function fittingActions(statuses: ReadonlySet<EnrollmentStatus>) {
     const only = (...allowed: EnrollmentStatus[]) => [...statuses].every(s => allowed.includes(s));
     return {
         invite: !only('confirmed', 'completed'),
+        followUp: statuses.has('invited'),
         remind: statuses.has('confirmed'),
         confirm: !only('confirmed', 'completed'),
         reschedule: statuses.size === 1 && statuses.has('confirmed'),

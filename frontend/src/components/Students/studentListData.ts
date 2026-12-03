@@ -21,6 +21,8 @@ export function firstDirection(key: ListSort['key']): ListSort['dir'] {
     return key === 'created_at' || key === 'courses' ? 'desc' : 'asc';
 }
 
+export type MissingFieldFilter = 'email' | 'phone' | 'eircode' | 'dob';
+
 export interface StudentFilters {
     /** On this course (any status unless `status` is set too) */
     courseId: string | null;
@@ -28,16 +30,32 @@ export interface StudentFilters {
     status: EnrollmentStatus | null;
     /** Not on any course at all; can't be combined with the two above */
     noCourses: boolean;
+    /** Hygiene filter: students missing this contact/profile field */
+    missingField?: MissingFieldFilter | null;
+    /** Hygiene filter: students with at least one flag */
+    hasFlags?: boolean;
 }
 
-export const NO_FILTERS: StudentFilters = { courseId: null, status: null, noCourses: false };
+export const NO_FILTERS: StudentFilters = { courseId: null, status: null, noCourses: false, missingField: null, hasFlags: false };
 
 export function hasFilters(f: StudentFilters): boolean {
-    return !!f.courseId || !!f.status || f.noCourses;
+    return !!f.courseId || !!f.status || f.noCourses || !!f.missingField || !!f.hasFlags;
 }
 
 /** Does a student with these enrollments pass the filters? */
-export function matchesFilters(enrollments: EnrollmentRow[] | undefined, f: StudentFilters): boolean {
+export function matchesFilters(
+    enrollments: EnrollmentRow[] | undefined,
+    f: StudentFilters,
+    student?: Student,
+    flaggedStudentIds?: ReadonlySet<string>,
+): boolean {
+    if (f.missingField && student) {
+        const val = student[f.missingField];
+        if (val && String(val).trim() !== '') return false;
+    }
+    if (f.hasFlags && student && flaggedStudentIds) {
+        if (!flaggedStudentIds.has(student.id)) return false;
+    }
     const list = enrollments ?? [];
     if (f.noCourses) return list.length === 0;
     if (!f.courseId && !f.status) return true;
@@ -100,7 +118,7 @@ export async function fetchStudentsListPage(context: { pageParam?: number; query
 }
 
 /**
- * Server-paginated filtered/sorted student list via get_admin_students_page (migration 101).
+ * Server-paginated filtered/sorted student list via get_admin_students_page (migrations 101 & 106).
  * Returns null if the RPC is not yet installed (PGRST202 / 42883), letting StudentList fall back
  * to client-side filtering without breaking pre-migration environments.
  */
@@ -109,23 +127,30 @@ export async function fetchAdminStudentsRpcPage({
     search,
     filters,
     sort,
+    pageSize = STUDENTS_PAGE_SIZE,
 }: {
     pageParam?: number;
     search: string;
     filters: StudentFilters;
     sort: ListSort;
+    pageSize?: number;
 }): Promise<StudentsPage | null> {
     if (typeof supabase.rpc !== 'function') return null;
-    const { data, error } = await supabase.rpc('get_admin_students_page', {
+    const baseArgs = {
         p_search: search.trim(),
         p_course_id: filters.courseId,
         p_status: filters.status,
         p_no_courses: filters.noCourses,
         p_sort_key: sort.key,
         p_sort_dir: sort.dir,
-        p_limit: STUDENTS_PAGE_SIZE,
-        p_offset: pageParam * STUDENTS_PAGE_SIZE,
-    });
+        p_limit: pageSize,
+        p_offset: pageParam * pageSize,
+    };
+    const needsHygiene = !!filters.missingField || !!filters.hasFlags;
+    const rpcArgs = needsHygiene
+        ? { ...baseArgs, p_missing_field: filters.missingField ?? null, p_has_flags: filters.hasFlags ? true : null }
+        : baseArgs;
+    const { data, error } = await supabase.rpc('get_admin_students_page', rpcArgs);
     if (error) {
         if (error.code === 'PGRST202' || error.code === '42883') return null;
         throw error;
@@ -136,7 +161,7 @@ export async function fetchAdminStudentsRpcPage({
     return {
         data: students,
         count,
-        nextPage: students.length === STUDENTS_PAGE_SIZE ? pageParam + 1 : undefined,
+        nextPage: students.length === pageSize ? pageParam + 1 : undefined,
     };
 }
 

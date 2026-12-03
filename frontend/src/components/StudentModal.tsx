@@ -4,7 +4,7 @@ import { User, AlertTriangle, Info } from 'lucide-react';
 import { fullName, Student, StudentFormData, StudentPayload, toStudentPayload } from '../lib/types';
 import { supabase } from '../lib/supabase';
 import { todayISO } from '../lib/dateUtils';
-import { normalizePhone } from '../lib/contactUtils';
+import { normalizePhone, formatPhoneDisplay } from '../lib/contactUtils';
 import Modal, { FormError } from './ui/Modal';
 import { Button } from './ui/Button';
 import { calloutCls, fieldCls, labelCls } from './ui/styles';
@@ -31,7 +31,8 @@ interface Props {
 interface DuplicateMatch {
     id: string;
     name: string;
-    field: 'email' | 'phone';
+    field: 'email' | 'phone' | 'name';
+    dobMatch?: boolean;
 }
 
 const hintCls = 'mt-1.5 text-xs text-muted';
@@ -49,8 +50,9 @@ function quoteFilterValue(value: string): string {
 export default function StudentModal({ open, student, onSave, onClose, onSaveAndEnroll, onOpenExisting, onMergeWith }: Props) {
     const [form, setForm] = useState<StudentFormData>(EMPTY_FORM);
     const formRef = useRef<HTMLFormElement>(null);
-    // Set by "Save and enroll" just before it submits the form
+    // Set by "Save and enroll" or "Save & add another" just before submitting the form
     const enrollAfterSaveRef = useRef(false);
+    const addAnotherAfterSaveRef = useRef(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [duplicate, setDuplicate] = useState<DuplicateMatch | null>(null);
@@ -87,7 +89,7 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
     }, [saving, isDirty, onClose]);
 
 
-    // Live duplicate detection (same email or same normalized phone)
+    // Live duplicate detection (exact email/phone, plus soft fuzzy match on first_name + last_name)
     useEffect(() => {
         if (!open) {
             setDuplicate(null);
@@ -96,8 +98,11 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
 
         const checkEmail = form.email.trim().toLowerCase();
         const checkPhone = normalizePhone(form.phone);
+        const checkFirst = form.first_name.trim();
+        const checkLast = form.last_name.trim();
+        const hasNamePair = checkFirst.length >= 2 && checkLast.length >= 2;
 
-        if (!checkEmail && !checkPhone) {
+        if (!checkEmail && !checkPhone && !hasNamePair) {
             setDuplicate(null);
             setDuplicateCheckFailed(false);
             return;
@@ -106,31 +111,57 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
         let active = true;
         const delayCheck = setTimeout(async () => {
             try {
-                const conditions: string[] = [];
-                if (checkEmail) conditions.push(`email.eq.${quoteFilterValue(checkEmail)}`);
-                if (checkPhone) conditions.push(`phone.eq.${quoteFilterValue(checkPhone)}`);
+                if (checkEmail || checkPhone) {
+                    const conditions: string[] = [];
+                    if (checkEmail) conditions.push(`email.eq.${quoteFilterValue(checkEmail)}`);
+                    if (checkPhone) conditions.push(`phone.eq.${quoteFilterValue(checkPhone)}`);
 
-                let query = supabase
-                    .from('students')
-                    .select('id, first_name, last_name, email, phone')
-                    .or(conditions.join(','));
+                    let query = supabase
+                        .from('students')
+                        .select('id, first_name, last_name, email, phone')
+                        .or(conditions.join(','));
 
-                if (student?.id) {
-                    query = query.neq('id', student.id);
+                    if (student?.id) {
+                        query = query.neq('id', student.id);
+                    }
+
+                    const { data, error: checkError } = await query.limit(1);
+                    if (!active) return;
+                    if (checkError) throw checkError;
+                    setDuplicateCheckFailed(false);
+
+                    if (data && data.length > 0) {
+                        const match = data[0];
+                        const matchedOnEmail = !!match.email && match.email.trim().toLowerCase() === checkEmail;
+                        setDuplicate({ id: match.id, name: fullName(match) || 'A student', field: matchedOnEmail ? 'email' : 'phone' });
+                        return;
+                    }
                 }
 
-                const { data, error: checkError } = await query.limit(1);
-                if (!active) return;
-                if (checkError) throw checkError;
-                setDuplicateCheckFailed(false);
-
-                if (data && data.length > 0) {
-                    const match = data[0];
-                    const matchedOnEmail = !!match.email && match.email.trim().toLowerCase() === checkEmail;
-                    setDuplicate({ id: match.id, name: fullName(match) || 'A student', field: matchedOnEmail ? 'email' : 'phone' });
-                } else {
-                    setDuplicate(null);
+                // Soft fuzzy duplicate warning by matching full name (+ DOB confirmation if available)
+                if (hasNamePair) {
+                    try {
+                        let nameQuery = supabase
+                            .from('students')
+                            .select('id, first_name, last_name, dob')
+                            .ilike('first_name', checkFirst)
+                            .ilike('last_name', checkLast);
+                        if (student?.id) {
+                            nameQuery = nameQuery.neq('id', student.id);
+                        }
+                        const { data: nameMatches } = await nameQuery.limit(1);
+                        if (!active) return;
+                        if (nameMatches && nameMatches.length > 0) {
+                            const match = nameMatches[0];
+                            const dobMatch = Boolean(form.dob && match.dob && match.dob.slice(0, 10) === form.dob.slice(0, 10));
+                            setDuplicate({ id: match.id, name: fullName(match) || 'A student', field: 'name', dobMatch });
+                            return;
+                        }
+                    } catch {
+                        // Soft check only — don't show failure banner when exact check already succeeded
+                    }
                 }
+                setDuplicate(null);
             } catch (err) {
                 console.error('Duplicate check failed:', err);
                 if (active) setDuplicateCheckFailed(true);
@@ -141,12 +172,14 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
             active = false;
             clearTimeout(delayCheck);
         };
-    }, [form.email, form.phone, student?.id, open]);
+    }, [form.email, form.phone, form.first_name, form.last_name, form.dob, student?.id, open]);
 
     async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
         e.preventDefault();
         const thenEnroll = enrollAfterSaveRef.current;
+        const thenAddAnother = addAnotherAfterSaveRef.current;
         enrollAfterSaveRef.current = false;
+        addAnotherAfterSaveRef.current = false;
         if (saving || !check(e.currentTarget)) return;
         if (!form.first_name.trim() || !form.last_name.trim()) {
             setError('First and last name are required');
@@ -156,8 +189,16 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
         setError('');
         try {
             const saved = await onSave(toStudentPayload(form));
-            onClose();
-            if (thenEnroll && saved) onSaveAndEnroll?.(saved);
+            if (thenAddAnother && !student?.id) {
+                setForm(EMPTY_FORM);
+                setDuplicate(null);
+                setPhoneTouched(false);
+                setEircodeTouched(false);
+                setTimeout(() => document.getElementById('student-first-name')?.focus(), 0);
+            } else {
+                onClose();
+                if (thenEnroll && saved) onSaveAndEnroll?.(saved);
+            }
         } catch (err: unknown) {
             if (err instanceof Error) {
                 setError(err.message);
@@ -189,6 +230,19 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
             footer={
                 <>
                     <Button variant="ghost" onClick={requestClose}>Cancel</Button>
+                    {!isEditing && (
+                        <Button
+                            variant="secondary"
+                            disabled={saving}
+                            title="Add this student and keep the form open for the next one"
+                            onClick={() => {
+                                addAnotherAfterSaveRef.current = true;
+                                formRef.current?.requestSubmit();
+                            }}
+                        >
+                            Save &amp; add another
+                        </Button>
+                    )}
                     {!isEditing && onSaveAndEnroll && (
                         <Button
                             variant="secondary"
@@ -215,7 +269,13 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
                         <div role="status" className={`${calloutCls.warning} text-sm px-3.5 py-2.5 flex items-start gap-2.5 animate-slideDown`}>
                             <AlertTriangle size={16} className="shrink-0 mt-0.5 text-status-requested" />
                             <div className="min-w-0 space-y-2">
-                                <p><strong>{duplicate.name}</strong> already has this {duplicate.field}. {isEditing ? 'If they are the same person, merge the two records.' : 'Open their record instead of adding them twice.'}</p>
+                                <p>
+                                    <strong>{duplicate.name}</strong>{' '}
+                                    {duplicate.field === 'name'
+                                        ? (duplicate.dobMatch ? 'already exists with the same name and date of birth.' : 'already exists with the same name.')
+                                        : `already has this ${duplicate.field}.`}{' '}
+                                    {isEditing ? 'If they are the same person, merge the two records.' : 'Open their record instead of adding them twice.'}
+                                </p>
                                 {(onOpenExisting || (isEditing && onMergeWith)) && (
                                     <div className="flex flex-wrap gap-2">
                                         {onOpenExisting && (
@@ -299,7 +359,14 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
                                 className={INPUT_CLASS}
                                 value={form.phone}
                                 onChange={update('phone')}
-                                onBlur={() => setPhoneTouched(true)}
+                                onBlur={() => {
+                                    setPhoneTouched(true);
+                                    setForm(prev => {
+                                        const trimmed = prev.phone.trim();
+                                        if (!trimmed || !looksLikePhone(trimmed)) return prev;
+                                        return { ...prev, phone: formatPhoneDisplay(trimmed) };
+                                    });
+                                }}
                                 aria-describedby="student-phone-hint"
                             />
                             <p id="student-phone-hint" className={phoneLooksOff ? 'mt-1.5 text-xs text-status-requested' : hintCls}>
