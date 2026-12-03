@@ -5,6 +5,7 @@ import { fetchAllPages } from '../lib/queries';
 import { useOptionalAuth } from '../contexts/AuthContext';
 import { toast } from '../lib/toast';
 import { showNotification } from '../lib/notifications';
+import { pushNotificationEvent } from '../lib/notificationCenter';
 import { subscribeWithRetry } from '../lib/realtimeSync';
 import {
     adminDisplayName,
@@ -579,18 +580,33 @@ export function useTodoRealtimeNotifier(
             const title = (rawTitle ?? '').trim() || 'Untitled task';
             const actor = actorId ? lookupAdminName(actorId) : null;
             const message = actor ? `${actor} assigned you "${title}"` : `Task assigned to you: "${title}"`;
+            pushNotificationEvent({
+                id: `todo-assign-${todoId}`,
+                kind: 'todo_assigned',
+                title: 'To-Do Assigned to You',
+                body: actor ? `${actor}: ${title}` : title,
+                navTab: 'todos',
+                navState: { todoId },
+            });
             toast.info(message, {
                 action: {
                     label: 'Open',
+                    kind: 'navigate',
                     onClick: () => openTodo(todoId),
                 },
             });
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-                showNotification('To-Do Assigned to You', {
+                const notif = showNotification('To-Do Assigned to You', {
                     body: actor ? `${actor}: ${title}` : title,
                     icon: '/icon-192.png',
                     tag: `todo-assign-${todoId}`,
                 });
+                if (notif) {
+                    notif.onclick = () => {
+                        window.focus();
+                        openTodo(todoId);
+                    };
+                }
             }
         };
 
@@ -643,18 +659,33 @@ export function useTodoRealtimeNotifier(
                             const actor = lookupAdminName(comment.created_by);
                             const title = cached.title.trim() || 'a task';
                             const preview = (comment.body ?? '').trim().slice(0, 80);
+                            pushNotificationEvent({
+                                id: `todo-comment-${comment.id}`,
+                                kind: 'todo_comment',
+                                title: `Comment on "${title}"`,
+                                body: preview ? `${actor}: ${preview}` : `${actor} left a comment`,
+                                navTab: 'todos',
+                                navState: { todoId: cached.id },
+                            });
                             toast.info(`${actor} commented on "${title}"`, {
                                 action: {
                                     label: 'Open',
+                                    kind: 'navigate',
                                     onClick: () => openTodo(cached.id),
                                 },
                             });
                             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-                                showNotification(`New comment on "${title}"`, {
+                                const notif = showNotification(`New comment on "${title}"`, {
                                     body: preview ? `${actor}: ${preview}` : `${actor} left a comment`,
                                     icon: '/icon-192.png',
                                     tag: `todo-comment-${comment.id}`,
                                 });
+                                if (notif) {
+                                    notif.onclick = () => {
+                                        window.focus();
+                                        openTodo(cached.id);
+                                    };
+                                }
                             }
                         },
                     ),

@@ -5,7 +5,7 @@ import DialogLayer from '../ui/DialogLayer';
 
 interface StudentFlagModalProps {
     open: boolean;
-    target: { studentId: string; studentName: string };
+    target: { studentId: string; studentName: string; initialCourseId?: string };
     flags: StudentFlag[];
     courses: { id: string; name: string }[];
     onAddFlag: (courseId: string, comment: string) => void;
@@ -13,10 +13,12 @@ interface StudentFlagModalProps {
     onClose: () => void;
 }
 
+const FLAG_REASON_PRESETS = ['No-show', 'Cancelled late', 'Failed exam', 'Needs interpreter'] as const;
+
 /** Flags a student as not having passed a course (with a comment), and lists or removes the existing flags. */
 export default function StudentFlagModal({ open, target, flags, courses, onAddFlag, onRemoveFlag, onClose }: StudentFlagModalProps) {
-    // Mounted per opening (keyed by the board), so the form starts empty each time
-    const [flagCourseId, setFlagCourseId] = useState('');
+    // Mounted per opening (keyed by the board), so the form starts from the card's course when provided
+    const [flagCourseId, setFlagCourseId] = useState(() => target.initialCourseId || '');
     const [flagComment, setFlagComment] = useState('');
     return (
         <DialogLayer
@@ -85,6 +87,31 @@ export default function StudentFlagModal({ open, target, flags, courses, onAddFl
                     ))}
                 </select>
 
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                    {FLAG_REASON_PRESETS.map(preset => {
+                        const active = flagComment.toLowerCase().includes(preset.toLowerCase());
+                        return (
+                            <button
+                                key={preset}
+                                type="button"
+                                onClick={() => setFlagComment(prev => {
+                                    const trimmed = prev.trim();
+                                    if (!trimmed) return preset;
+                                    if (trimmed.toLowerCase().includes(preset.toLowerCase())) return prev;
+                                    return `${trimmed} — ${preset}`;
+                                })}
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                    active
+                                        ? 'bg-orange-500/15 border-orange-500/40 text-orange-600 dark:text-orange-400'
+                                        : 'bg-surface-elevated border-border-subtle text-muted hover:text-primary hover:border-orange-400/50'
+                                }`}
+                            >
+                                {preset}
+                            </button>
+                        );
+                    })}
+                </div>
+
                 <textarea
                     id="flag-comment"
                     name="flagComment"
@@ -105,7 +132,7 @@ export default function StudentFlagModal({ open, target, flags, courses, onAddFl
                         onClick={() => {
                             if (!flagCourseId) return;
                             onAddFlag(flagCourseId, flagComment);
-                            setFlagCourseId('');
+                            setFlagCourseId(target.initialCourseId || '');
                             setFlagComment('');
                         }}
                         disabled={!flagCourseId}

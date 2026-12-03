@@ -83,6 +83,9 @@ interface StatusColumnProps {
     onToggleCollapse?: () => void;
     /** True when the floating bulk action bar is open (adds bottom clearance so last cards stay reachable) */
     hasSelection?: boolean;
+    /** Upcoming course dates (`courseId|YYYY-MM-DD`) whose 7-day / day-before attendance reminder was sent */
+    remindedWeekKeys?: ReadonlySet<string>;
+    remindedDayBeforeKeys?: ReadonlySet<string>;
 }
 
 const StatusColumn = function StatusColumn({
@@ -125,6 +128,8 @@ const StatusColumn = function StatusColumn({
     canCollapse = false,
     onToggleCollapse,
     hasSelection = false,
+    remindedWeekKeys,
+    remindedDayBeforeKeys,
 }: StatusColumnProps) {
     const cfg = STATUS_CONFIG[status];
 
@@ -370,6 +375,19 @@ const StatusColumn = function StatusColumn({
             ? `${group.items.length}/${group.maxCapacity}`
             : `${group.items.length}`;
         const isOverCap = status === 'confirmed' && group.maxCapacity != null && group.items.length > group.maxCapacity;
+        let remindedBadge: string | null = null;
+        if (status === 'confirmed' && group.kind === 'date' && group.date && group.items.length > 0) {
+            const firstCourseId = group.items[0].course_id;
+            const singleCourse = firstCourseId && group.items.every(e => e.course_id === firstCourseId);
+            if (singleCourse) {
+                const key = `${firstCourseId}|${group.date}`;
+                const sent1d = remindedDayBeforeKeys?.has(key);
+                const sent7d = remindedWeekKeys?.has(key);
+                if (sent1d && sent7d) remindedBadge = 'Reminded (7d & 1d)';
+                else if (sent1d) remindedBadge = 'Reminded (1d)';
+                else if (sent7d) remindedBadge = 'Reminded (7d)';
+            }
+        }
 
         return (
             <div
@@ -398,6 +416,15 @@ const StatusColumn = function StatusColumn({
                     }`}>
                         {capText}
                     </span>
+                    {remindedBadge && (
+                        <span
+                            title="Attendance reminder marked as sent"
+                            className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-px rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0"
+                        >
+                            <Check size={9} strokeWidth={3} />
+                            {remindedBadge}
+                        </span>
+                    )}
                 </div>
                 <button
                     type="button"
@@ -772,6 +799,8 @@ export default memo(StatusColumn, (prev, next) => {
     if (prev.canCollapse !== next.canCollapse) return false;
     if (prev.onToggleCollapse !== next.onToggleCollapse) return false;
     if (prev.hasSelection !== next.hasSelection) return false;
+    if (prev.remindedWeekKeys !== next.remindedWeekKeys) return false;
+    if (prev.remindedDayBeforeKeys !== next.remindedDayBeforeKeys) return false;
 
     if (prev.items === next.items &&
         prev.selectedIds === next.selectedIds &&

@@ -77,6 +77,8 @@ import { formatAmount, parseAmount } from '../lib/chequeReq/parse';
 import { INVOICE_ACCEPT } from '../lib/chequeReq/read';
 import { EMPTY_FORM, type ChequeReqStatus, type SavedChequeReq, type SupplierSummary } from '../lib/chequeReq/types';
 
+import type { NavState } from '../lib/navigation';
+
 type ChequeTabKey = 'new' | 'history' | 'suppliers';
 
 function isChequeTabKey(value: string | null): value is ChequeTabKey {
@@ -100,8 +102,21 @@ function KnownSupplierPicker({
 }) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
+    const [activeIdx, setActiveIdx] = useState(0);
     const rootRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
+
+    const filtered = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        if (!q) return suppliers.slice(0, 12);
+        return suppliers
+            .filter(s => [s.name, s.vat, s.email, s.phone].join(' ').toLowerCase().includes(q))
+            .slice(0, 20);
+    }, [suppliers, query]);
+
+    useEffect(() => {
+        setActiveIdx(0);
+    }, [query, open]);
 
     useEffect(() => {
         if (!open) return;
@@ -121,13 +136,23 @@ function KnownSupplierPicker({
         };
     }, [open]);
 
-    const filtered = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        if (!q) return suppliers.slice(0, 12);
-        return suppliers
-            .filter(s => [s.name, s.vat, s.email, s.phone].join(' ').toLowerCase().includes(q))
-            .slice(0, 20);
-    }, [suppliers, query]);
+    const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (filtered.length === 0) return;
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setActiveIdx(prev => (prev + 1) % filtered.length);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setActiveIdx(prev => (prev - 1 + filtered.length) % filtered.length);
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const chosen = filtered[Math.min(activeIdx, filtered.length - 1)];
+            if (chosen) {
+                setOpen(false);
+                onPick(chosen.latest);
+            }
+        }
+    };
 
     if (suppliers.length === 0) return null;
 
@@ -142,6 +167,7 @@ function KnownSupplierPicker({
                 onClick={() => {
                     setOpen(prev => !prev);
                     setQuery('');
+                    setActiveIdx(0);
                 }}
             >
                 <Building2 size={14} />
@@ -158,6 +184,7 @@ function KnownSupplierPicker({
                             type="text"
                             value={query}
                             onChange={e => setQuery(e.target.value)}
+                            onKeyDown={handleInputKeyDown}
                             placeholder="Filter suppliers…"
                             aria-label="Filter known suppliers"
                             className="w-full h-8 pl-8 pr-2.5 rounded-lg bg-surface-elevated border border-border-subtle text-xs text-primary placeholder:text-muted/70 focus:outline-hidden focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"
@@ -167,31 +194,37 @@ function KnownSupplierPicker({
                         {filtered.length === 0 ? (
                             <p className="py-4 text-center text-xs text-muted">No matching suppliers</p>
                         ) : (
-                            filtered.map(s => (
-                                <button
-                                    key={s.key}
-                                    type="button"
-                                    role="option"
-                                    aria-selected={false}
-                                    onClick={() => {
-                                        setOpen(false);
-                                        onPick(s.latest);
-                                    }}
-                                    className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left hover:bg-surface-elevated transition-colors cursor-pointer"
-                                >
-                                    <div className="min-w-0">
-                                        <span className="block text-xs font-semibold text-primary truncate">{s.name}</span>
-                                        {(s.vat || s.email) && (
-                                            <span className="block text-[11px] text-muted truncate">
-                                                {s.vat ? `VAT ${s.vat}` : s.email}
-                                            </span>
-                                        )}
-                                    </div>
-                                    <span className="text-[11px] text-muted tabular-nums shrink-0">
-                                        {s.count} req{s.count === 1 ? '' : 's'}
-                                    </span>
-                                </button>
-                            ))
+                            filtered.map((s, idx) => {
+                                const highlighted = idx === Math.min(activeIdx, filtered.length - 1);
+                                return (
+                                    <button
+                                        key={s.key}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={highlighted}
+                                        onMouseEnter={() => setActiveIdx(idx)}
+                                        onClick={() => {
+                                            setOpen(false);
+                                            onPick(s.latest);
+                                        }}
+                                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer ${
+                                            highlighted ? 'bg-brand-500/10 text-primary' : 'hover:bg-surface-elevated'
+                                        }`}
+                                    >
+                                        <div className="min-w-0">
+                                            <span className="block text-xs font-semibold text-primary truncate">{s.name}</span>
+                                            {(s.vat || s.email) && (
+                                                <span className="block text-[11px] text-muted truncate">
+                                                    {s.vat ? `VAT ${s.vat}` : s.email}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <span className="text-[11px] text-muted tabular-nums shrink-0">
+                                            {s.count} req{s.count === 1 ? '' : 's'}
+                                        </span>
+                                    </button>
+                                );
+                            })
                         )}
                     </div>
                 </div>
@@ -200,12 +233,17 @@ function KnownSupplierPicker({
     );
 }
 
+export interface ChequeRequisitionsProps {
+    navState?: NavState | null;
+    navKey?: string;
+}
+
 /**
  * Cheque requisitions (admins): drop one or more supplier invoices, inspect highlights and live
  * SICAP preview, track history statuses, and monitor the €5,000 annual supplier limit.
  * Invoice files are read locally in the browser and never uploaded.
  */
-export default function ChequeRequisitions() {
+export default function ChequeRequisitions({ navState, navKey }: ChequeRequisitionsProps = {}) {
     const inRouter = useInRouterContext();
     const queryClient = useQueryClient();
     const { user } = useAuth();
@@ -249,6 +287,17 @@ export default function ChequeRequisitions() {
         },
         [routerNav],
     );
+
+    const handledNavKeyRef = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        if (!navState || !navKey || handledNavKeyRef.current === navKey) return;
+        handledNavKeyRef.current = navKey;
+        if (navState.chequeSupplier) {
+            setSupplierFilter(navState.chequeSupplier);
+            setStatusFilter('all');
+            handleNavigateTab('history');
+        }
+    }, [navState, navKey, handleNavigateTab]);
 
     const rows = useMemo(() => history?.rows ?? [], [history]);
     const year = todayISO().slice(0, 4);
@@ -446,10 +495,21 @@ export default function ChequeRequisitions() {
         }
     };
 
-    const handleUpdateStatus = async (row: SavedChequeReq, status: ChequeReqStatus) => {
+    const handleUpdateStatus = async (
+        row: SavedChequeReq,
+        status: ChequeReqStatus,
+        extra?: { chequeNumber?: string; notes?: string },
+    ) => {
         try {
-            await updateStatus.mutateAsync({ id: row.id, status, meta: row.meta });
-            toast.success(`Marked as ${RECENT_STATUS[status].label}`);
+            await updateStatus.mutateAsync({
+                id: row.id,
+                status,
+                ...(extra?.chequeNumber !== undefined ? { chequeNumber: extra.chequeNumber } : {}),
+                ...(extra?.notes !== undefined ? { notes: extra.notes } : {}),
+                meta: row.meta,
+            });
+            const refSuffix = extra?.chequeNumber?.trim() ? ` (Ref ${extra.chequeNumber.trim()})` : '';
+            toast.success(`Marked as ${RECENT_STATUS[status].label}${refSuffix}`);
         } catch (err) {
             toast.error(err instanceof Error ? err.message : 'Could not update status');
         }
@@ -826,7 +886,7 @@ export default function ChequeRequisitions() {
                                 onOpen={openSaved}
                                 onDuplicate={duplicateSaved}
                                 onDelete={setConfirmDelete}
-                                onUpdateStatus={(row, status) => void handleUpdateStatus(row, status)}
+                                onUpdateStatus={(row, status, extra) => void handleUpdateStatus(row, status, extra)}
                             />
                         )}
 

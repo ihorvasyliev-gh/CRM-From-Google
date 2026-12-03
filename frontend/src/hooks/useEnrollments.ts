@@ -7,7 +7,7 @@ import { fullName, type EnrollmentStatus } from '../lib/types';
 import type { ShowToast } from '../lib/toast';
 import { todayISO } from '../lib/dateUtils';
 import { changeEnrollmentStatus, linkedRows, statusUpdate } from '../lib/enrollmentStatus';
-import { undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
+import { registerBoardUndo, undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
 import { STATUS_CONFIG } from '../lib/statusConfig';
 import {
     ENROLLMENTS_KEY, cancelListReload, isPartialList, markListPartial, noteFullLoad,
@@ -194,9 +194,11 @@ export function useEnrollments({ showToast, openInviteModal, openConfirmModal }:
                 showToast('Completed, but the other request(s) for this course could not be removed', 'error');
                 return;
             }
-            // Every move can be taken back for a few seconds, whatever the column
+            // Every move can be taken back for a few seconds, whatever the column (button or Ctrl/Cmd+Z)
+            const runUndo = () => { void undoStatusChange({ queryClient, setEnrollments, undo, removedRows: removed, showToast }); };
+            registerBoardUndo(runUndo, UNDO_TOAST_MS);
             showToast(statusChangeMessage(fullName(row.students) || 'Student', status, updated.length - 1, removed.length), 'success', {
-                action: { label: 'Undo', onClick: () => { void undoStatusChange({ queryClient, setEnrollments, undo, removedRows: removed, showToast }); } },
+                action: { label: 'Undo', kind: 'undo', onClick: runUndo },
                 duration: UNDO_TOAST_MS,
             });
         },

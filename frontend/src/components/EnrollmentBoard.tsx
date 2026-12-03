@@ -12,6 +12,8 @@ import { useBulkActions } from '../hooks/useBulkActions';
 import { useInviteFlow } from '../hooks/useInviteFlow';
 import { useCourseSessions } from '../hooks/useCourseSessions';
 import { sessionForEnrollment } from '../lib/courseSessions';
+import { useSentReminders } from '../lib/reminders';
+import { triggerBoardUndo } from '../lib/statusUndo';
 import { useStudentFlags } from '../hooks/useStudentFlags';
 import { fullName, isEnrollmentStatus, PIPELINE_STATUSES, SECONDARY_STATUSES, Student, type EnrollmentStatus } from '../lib/types';
 import StudentDetail from './StudentDetail';
@@ -73,6 +75,7 @@ export default function EnrollmentBoard({
     const [enrollModalOpen, setEnrollModalOpen] = useState(false);
     // Time, place and days of the course dates, shown on the cards
     const courseSessions = useCourseSessions();
+    const { weekSet: remindedWeekKeys, dayBeforeSet: remindedDayBeforeKeys } = useSentReminders();
     const [detailStudent, setDetailStudent] = useState<Student | null>(null);
     const [enrollStudentId, setEnrollStudentId] = useState<string | undefined>();
 
@@ -98,7 +101,7 @@ export default function EnrollmentBoard({
     const columnRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
     // Student Flags
-    const [flagModalTarget, setFlagModalTarget] = useState<{ studentId: string; studentName: string } | null>(null);
+    const [flagModalTarget, setFlagModalTarget] = useState<{ studentId: string; studentName: string; initialCourseId?: string } | null>(null);
 
     // Email opt-outs (shared cache with Outcomes & Settings)
     const { data: optOuts = [] } = useQuery({
@@ -304,7 +307,7 @@ export default function EnrollmentBoard({
 
     const openFlagModal = useCallback((enrollment: EnrollmentRow) => {
         const name = fullName(enrollment.students);
-        setFlagModalTarget({ studentId: enrollment.student_id, studentName: name });
+        setFlagModalTarget({ studentId: enrollment.student_id, studentName: name, initialCourseId: enrollment.course_id });
     }, []);
 
     async function handleConfirmWithDate() {
@@ -373,6 +376,23 @@ export default function EnrollmentBoard({
         document.addEventListener('keydown', onKeyDown);
         return () => document.removeEventListener('keydown', onKeyDown);
     }, [hasSelection, clearSelection]);
+
+    // Ctrl/Cmd+Z triggers the active 7-second board status Undo when no modal or input is focused
+    useEffect(() => {
+        const onUndoKey = (e: KeyboardEvent) => {
+            if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+            if (e.defaultPrevented || isAnyModalOpen()) return;
+            const target = e.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+                return;
+            }
+            if (triggerBoardUndo()) {
+                e.preventDefault();
+            }
+        };
+        document.addEventListener('keydown', onUndoKey);
+        return () => document.removeEventListener('keydown', onUndoKey);
+    }, []);
 
     const mouseSensor = useSensor(MouseSensor, MOUSE_SENSOR_OPTS);
     const keyboardSensor = useSensor(KeyboardSensor);
@@ -739,6 +759,8 @@ export default function EnrollmentBoard({
                                         canCollapse={expandedCount > 1 || isCollapsed}
                                         onToggleCollapse={() => toggleCollapseColumn(status)}
                                         hasSelection={hasSelection}
+                                        remindedWeekKeys={status === 'confirmed' ? remindedWeekKeys : undefined}
+                                        remindedDayBeforeKeys={status === 'confirmed' ? remindedDayBeforeKeys : undefined}
                                     />
                                 </div>
                             );

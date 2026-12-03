@@ -247,7 +247,7 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
                         {capacityBelowConfirmed && (
                             <p className="text-xs text-status-requested mt-1.5 flex items-start gap-1.5" role="status">
                                 <AlertTriangle size={13} className="shrink-0 mt-px" />
-                                {confirmedCount} people are already confirmed on this course (all dates together). You can still save: nobody is removed, but a date with more than {capacityNum} confirmed will be over the limit.
+                                A scheduled date already has {confirmedCount} confirmed participants. You can still save: nobody is removed, but dates with more than {capacityNum} confirmed will be marked over capacity.
                             </p>
                         )}
                         <p className="text-xs text-muted mt-1.5">

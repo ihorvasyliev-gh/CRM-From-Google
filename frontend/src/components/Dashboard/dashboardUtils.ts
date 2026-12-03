@@ -5,18 +5,21 @@ import { getInviteDeadline, formatTimeLeft } from '../../lib/inviteDeadline';
 /** The enrollment fields the dashboard reads; board rows and lighter fixtures both fit. */
 export type DashboardEnrollment = Pick<Enrollment, 'id' | 'course_id' | 'status'>
     & Partial<Pick<Enrollment, 'student_id' | 'course_variant' | 'invited_at' | 'response_days'
-        | 'confirmed_date' | 'invited_date' | 'invited_dates' | 'created_at'>>
+        | 'confirmed_date' | 'confirmed_at' | 'invited_date' | 'invited_dates' | 'completed_date' | 'completed_at' | 'updated_at' | 'created_at'>>
     & {
-        students?: { first_name?: string | null; last_name?: string | null } | null;
-        courses?: { name?: string | null } | null;
+        students?: { first_name?: string | null; last_name?: string | null; email?: string | null; phone?: string | null } | null;
+        courses?: { name?: string | null; max_capacity?: number | null } | null;
     };
 
 export interface ExpiredInviteItem {
     id: string;
     studentId: string;
     studentName: string;
+    email?: string | null;
+    phone?: string | null;
     courseId: string;
     courseName: string;
+    courseDate?: string | null;
     invitedAt: string;
     deadlineMs: number;
     hoursRemaining: number;
@@ -31,6 +34,8 @@ export interface UpcomingCohortItem {
     confirmedCount: number;
     /** Open invitations (not yet answered, deadline not passed) offering this date */
     pendingCount: number;
+    /** Optional per-date seat cap from courses.max_capacity */
+    maxCapacity?: number | null;
 }
 
 export function calculateExpiredInvites(enrollments: DashboardEnrollment[], nowMs: number = Date.now()): ExpiredInviteItem[] {
@@ -60,8 +65,11 @@ export function calculateExpiredInvites(enrollments: DashboardEnrollment[], nowM
                 id: en.id,
                 studentId: en.student_id || en.id,
                 studentName,
+                ...(en.students?.email ? { email: en.students.email } : {}),
+                ...(en.students?.phone ? { phone: en.students.phone } : {}),
                 courseId: en.course_id,
                 courseName: en.courses?.name || 'Unknown Course',
+                ...(en.invited_date ? { courseDate: en.invited_date.split('T')[0] } : {}),
                 invitedAt: en.invited_at,
                 deadlineMs,
                 hoursRemaining,
@@ -86,8 +94,17 @@ function buildSessions(enrollments: DashboardEnrollment[], todayIso: string, now
         const key = `${dateKey}:::${en.course_id}`;
         let item = cohortMap.get(key);
         if (!item) {
-            item = { date: dateKey, courseId: en.course_id, courseName: en.courses?.name || 'Unknown Course', confirmedCount: 0, pendingCount: 0 };
+            item = {
+                date: dateKey,
+                courseId: en.course_id,
+                courseName: en.courses?.name || 'Unknown Course',
+                confirmedCount: 0,
+                pendingCount: 0,
+                ...(en.courses?.max_capacity != null ? { maxCapacity: en.courses.max_capacity } : {}),
+            };
             cohortMap.set(key, item);
+        } else if (item.maxCapacity == null && en.courses?.max_capacity != null) {
+            item.maxCapacity = en.courses.max_capacity;
         }
         item[field]++;
     };
@@ -111,11 +128,16 @@ function groupConfirmedSessions(enrollments: DashboardEnrollment[], todayIso: st
     return buildSessions(enrollments, todayIso, nowMs).filter(c => c.confirmedCount > 0);
 }
 
-export function groupUpcomingCohorts(enrollments: DashboardEnrollment[], todayIso: string = todayISO(), nowMs: number = Date.now()): UpcomingCohortItem[] {
+export function groupUpcomingCohorts(
+    enrollments: DashboardEnrollment[],
+    todayIso: string = todayISO(),
+    nowMs: number = Date.now(),
+    maxItems = 12,
+): UpcomingCohortItem[] {
     const sorted = buildSessions(enrollments, todayIso, nowMs);
-    if (sorted.length <= 12) return sorted;
-    // Cap at 12, but never split a day: the dashboard groups same-day courses into one card.
-    const lastDate = sorted[11].date;
+    if (!Number.isFinite(maxItems) || sorted.length <= maxItems) return sorted;
+    // Cap at maxItems, but never split a day: the dashboard groups same-day courses into one card.
+    const lastDate = sorted[maxItems - 1].date;
     return sorted.filter(c => c.date <= lastDate);
 }
 
@@ -210,6 +232,23 @@ function studentNameOf(en: DashboardEnrollment): string {
     return fullName(en.students) || 'Unknown';
 }
 
+/** Returns the most relevant activity timestamp for an enrollment's current status. */
+export function activityTimestampOf(en: DashboardEnrollment): string | null | undefined {
+    switch (en.status) {
+        case 'completed':
+            return en.completed_at || (en.completed_date ? `${en.completed_date}T12:00:00` : null) || en.updated_at || en.created_at;
+        case 'confirmed':
+            return en.confirmed_at || en.updated_at || en.created_at;
+        case 'invited':
+            return en.invited_at || en.updated_at || en.created_at;
+        case 'withdrawn':
+        case 'rejected':
+            return en.updated_at || en.created_at;
+        default:
+            return en.created_at;
+    }
+}
+
 /**
  * Groups enrollments into "student + day" activity entries (newest first), each carrying the
  * student's enrollment history from other days. `search` matches student or course names.
@@ -227,7 +266,8 @@ export function buildActivityGroups(
     }
 
     const time = (en: DashboardEnrollment) => {
-        const t = en.created_at ? new Date(en.created_at).getTime() : 0;
+        const ts = activityTimestampOf(en);
+        const t = ts ? new Date(ts).getTime() : 0;
         return isNaN(t) ? 0 : t;
     };
     const source = (filter === 'all' ? enrollments : enrollments.filter(en => en.status === filter))
@@ -237,7 +277,7 @@ export function buildActivityGroups(
     const groupMap = new Map<string, ActivityGroup>();
     for (const en of source) {
         const studentId = en.student_id || en.id;
-        const { dateKey, dateLabel } = parseSafeDate(en.created_at);
+        const { dateKey, dateLabel } = parseSafeDate(activityTimestampOf(en));
         const key = `${studentId}__${dateKey}`;
         let group = groupMap.get(key);
         if (!group) {
@@ -274,7 +314,7 @@ export function buildActivityGroups(
 
         const otherDays = new Map<string, { dateLabel: string; enrollments: ActivityEnrollment[] }>();
         for (const en of history) {
-            const { dateKey, dateLabel } = parseSafeDate(en.created_at);
+            const { dateKey, dateLabel } = parseSafeDate(activityTimestampOf(en));
             if (dateKey === group.date) continue;
             let day = otherDays.get(dateKey);
             if (!day) {

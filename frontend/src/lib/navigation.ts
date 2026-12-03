@@ -16,6 +16,12 @@ export interface NavState {
     studentName?: string;
     /** To-Do: open a specific item's detail dialog */
     todoId?: string;
+    /** To-Do: apply a preset filter on open (e.g. overdue from Dashboard) */
+    todoFilter?: 'overdue' | 'due_soon' | 'mine';
+    /** Students: pre-fill search query (e.g. "View all matches" from Cmd+K) */
+    studentSearch?: string;
+    /** Cheque Requisitions: filter history by supplier name */
+    chequeSupplier?: string;
 }
 
 /** Opens an admin tab (a top-level route such as 'enrollments'), optionally with state. */

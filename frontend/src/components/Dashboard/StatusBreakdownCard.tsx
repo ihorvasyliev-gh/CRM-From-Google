@@ -87,6 +87,9 @@ export default function StatusBreakdownCard({
                             {segments.map(s => (
                                 <circle
                                     key={s.key}
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label={`View ${s.label} enrollments (${s.count})`}
                                     cx="50"
                                     cy="50"
                                     r={RADIUS}
@@ -96,9 +99,18 @@ export default function StatusBreakdownCard({
                                     strokeDasharray={`${Math.max(s.length - gap, 0.01)} ${CIRCUMFERENCE}`}
                                     strokeDashoffset={-s.offset}
                                     opacity={hovered && hovered !== s.key ? 0.35 : 1}
-                                    className="transition-all duration-200"
+                                    className="transition-all duration-200 cursor-pointer outline-hidden"
+                                    onClick={() => onNavigate?.('enrollments', { status: s.key })}
+                                    onKeyDown={e => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            onNavigate?.('enrollments', { status: s.key });
+                                        }
+                                    }}
                                     onMouseEnter={() => setHovered(s.key)}
                                     onMouseLeave={() => setHovered(null)}
+                                    onFocus={() => setHovered(s.key)}
+                                    onBlur={() => setHovered(null)}
                                 >
                                     <title>{`${s.label}: ${s.count}`}</title>
                                 </circle>

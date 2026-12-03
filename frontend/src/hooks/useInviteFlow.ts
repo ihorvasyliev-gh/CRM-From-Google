@@ -6,8 +6,9 @@ import { daysBetween, formatDateLong, formatDateLongWithWeekday, normalizeDateLi
 import { buildEmailBodyHtml, buildEmailSubject } from '../lib/emailTemplates';
 import { fullName, getCoursePill, type CourseEmailInfo } from '../lib/types';
 import { takeEnrollmentSnapshot } from '../lib/enrollmentStatus';
-import { undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
-import type { ShowToast } from '../lib/toast';
+import { registerBoardUndo, undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
+import type { ShowToast, ToastData } from '../lib/toast';
+import { setReminderSentStatus } from '../lib/reminders';
 import { fetchOptedOutEmails, partitionByOptOut, skippedNote } from '../lib/emailOptOut';
 import {
     emptySession, normalizeSession, SESSION_COLUMNS, sessionDays, sessionFromRow, sessionHasSchedule, sessionToRow, subjectDateLabel,
@@ -115,7 +116,8 @@ async function copyHtmlAndOpenDraft(
     emails: (string | null | undefined)[],
     subject: string,
     note: string,
-    showToast: ShowToast
+    showToast: ShowToast,
+    toastOptions?: Pick<ToastData, 'action' | 'duration'>,
 ) {
     let copied = true;
     try {
@@ -136,16 +138,28 @@ async function copyHtmlAndOpenDraft(
     });
 
     if (!openedDirectly) {
-        showToast(`Too many recipients for a single mailto link — opened batch & webmail helper${note}`, 'info');
+        const msg = `Too many recipients for a single mailto link — opened batch & webmail helper${note}`;
+        if (toastOptions) showToast(msg, 'info', toastOptions);
+        else showToast(msg, 'info');
     } else if (copied) {
-        showToast(`HTML template copied! Press Ctrl+V in your email client.${note}`, 'success');
+        const msg = `HTML template copied! Press Ctrl+V in your email client.${note}`;
+        if (toastOptions) showToast(msg, 'success', toastOptions);
+        else showToast(msg, 'success');
     } else {
-        showToast('Could not copy HTML to clipboard.', 'error');
+        if (toastOptions) showToast('Could not copy HTML to clipboard.', 'error', toastOptions);
+        else showToast('Could not copy HTML to clipboard.', 'error');
     }
 }
 
 function noEmailNote(count: number): string {
     return count > 0 ? ` · ${count} without email skipped` : '';
+}
+
+export interface ReminderSentTarget {
+    courseId: string;
+    courseName: string;
+    date: string;
+    dayBefore: boolean;
 }
 
 /**
@@ -155,7 +169,8 @@ function noEmailNote(count: number): string {
  */
 export async function sendReminderEmail(
     selected: EnrollmentRow[],
-    showToast: ShowToast
+    showToast: ShowToast,
+    onMarkSent?: (target: ReminderSentTarget) => void,
 ): Promise<boolean> {
     const confirmed = selected.filter(e => e.status === 'confirmed');
     if (confirmed.length === 0) {
@@ -201,7 +216,8 @@ export async function sendReminderEmail(
     const courseName = getCoursePill(first);
     const [courseInfo, session] = await Promise.all([fetchCourseInfo(first.course_id), fetchSession(first.course_id, date)]);
     // Multi-day courses are reminded about before their first day (the date they are kept under)
-    const kind = date && daysBetween(todayISO(), date) === 1 ? 'reminder_tomorrow' : 'reminder';
+    const dayBefore = Boolean(date && daysBetween(todayISO(), date) === 1);
+    const kind = dayBefore ? 'reminder_tomorrow' : 'reminder';
     const htmlBody = buildEmailBodyHtml(courseName, date ? formatDateLongWithWeekday(date) : '', undefined, undefined, undefined, Boolean(first.courses?.requires_english), kind, courseInfo, session ? [session] : null);
 
     const notConfirmed = selected.length - confirmed.length;
@@ -210,7 +226,26 @@ export async function sendReminderEmail(
         + (notConfirmed ? ` · ${notConfirmed} not confirmed skipped` : '')
         + (kind === 'reminder_tomorrow' ? ' · course is tomorrow — day-before text used' : '');
     const subjectDate = session ? subjectDateLabel([session]) : date ? formatDateLong(date) : '';
-    await copyHtmlAndOpenDraft(htmlBody, allowed.map(e => e.students?.email), buildEmailSubject(courseName, subjectDate, undefined, kind), note, showToast);
+    const markTarget = onMarkSent && first.course_id && date
+        ? { courseId: first.course_id, courseName, date, dayBefore }
+        : null;
+    await copyHtmlAndOpenDraft(
+        htmlBody,
+        allowed.map(e => e.students?.email),
+        buildEmailSubject(courseName, subjectDate, undefined, kind),
+        note,
+        showToast,
+        markTarget
+            ? {
+                duration: 9000,
+                action: {
+                    label: 'Mark reminder sent',
+                    kind: 'default',
+                    onClick: () => onMarkSent?.(markTarget),
+                },
+            }
+            : undefined,
+    );
     return true;
 }
 
@@ -415,6 +450,18 @@ export function useInviteFlow({
             : normalizeDateList([...prev, date]));
     }
 
+    const handleToggleMultiDate = useCallback((enabled: boolean) => {
+        setMultiDate(enabled);
+        if (enabled) {
+            setInviteDates(prev => (prev.length === 0 && inviteDate ? [inviteDate] : prev));
+        } else {
+            setInviteDates(prev => {
+                if (prev.length > 0) setInviteDate(prev[0]);
+                return prev;
+            });
+        }
+    }, [inviteDate]);
+
     // The dates the invitation will offer: one in single mode, 2+ in multi-date mode
     const selectedDates = multiDate ? inviteDates : (inviteDate ? [inviteDate] : []);
     const selectedSessions = scheduleSupported ? selectedDates.map(d => normalizeSession(sessionFor(d))) : [];
@@ -509,10 +556,14 @@ export function useInviteFlow({
             const who = invited.length === 1 ? (fullName(invited[0].students) || '1 enrollment') : `${data.ids.length} enrollment(s)`;
             const message = `${who} → invited${kept}`;
             if (invited.length === 0) showToast(message, 'success');
-            else showToast(message, 'success', {
-                action: { label: 'Undo', onClick: () => { void undoInvite(invited); } },
-                duration: UNDO_TOAST_MS,
-            });
+            else {
+                const runUndo = () => { void undoInvite(invited); };
+                registerBoardUndo(runUndo, UNDO_TOAST_MS);
+                showToast(message, 'success', {
+                    action: { label: 'Undo', kind: 'undo', onClick: runUndo },
+                    duration: UNDO_TOAST_MS,
+                });
+            }
         },
         onError: (_err, variables, context) => {
             if (context?.previousEnrollments) {
@@ -647,7 +698,27 @@ export function useInviteFlow({
         if (reminding) return;
         setReminding(true);
         try {
-            if (await sendReminderEmail(enrollments.filter(e => ids.includes(e.id)), showToast)) clearSelection();
+            const onMarkSent = ({ courseId, courseName, date, dayBefore }: ReminderSentTarget) => {
+                void setReminderSentStatus(queryClient, courseId, date, dayBefore, true).then(res => {
+                    if (!res.ok) {
+                        showToast(`Could not save reminder status (is migration ${res.migration} applied?)`, 'error');
+                        return;
+                    }
+                    showToast(`Marked ${courseName} reminder as sent`, 'success', {
+                        duration: 8000,
+                        action: {
+                            label: 'Undo',
+                            kind: 'undo',
+                            onClick: () => {
+                                void setReminderSentStatus(queryClient, courseId, date, dayBefore, false).then(r => {
+                                    if (r.ok) showToast('Reminder restored to pending', 'info');
+                                });
+                            },
+                        },
+                    });
+                });
+            };
+            if (await sendReminderEmail(enrollments.filter(e => ids.includes(e.id)), showToast, onMarkSent)) clearSelection();
         } finally {
             setReminding(false);
         }
@@ -659,7 +730,7 @@ export function useInviteFlow({
         inviteDate,
         setInviteDate,
         multiDate,
-        setMultiDate,
+        setMultiDate: handleToggleMultiDate,
         inviteDates,
         toggleInviteDate,
         selectedDates,

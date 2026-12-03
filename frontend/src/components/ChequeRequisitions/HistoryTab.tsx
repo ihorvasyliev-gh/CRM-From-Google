@@ -22,11 +22,12 @@ import Badge from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
 import Card from '../ui/Card';
 import Menu, { type MenuItem } from '../ui/Menu';
+import Modal from '../ui/Modal';
 import Pagination from '../ui/Pagination';
 import SearchInput from '../ui/SearchInput';
 import { EmptyState, ErrorState, SkeletonRows } from '../ui/States';
 import { Segmented, type SegmentOption } from '../ui/Tabs';
-import { fieldCls, tableCls, tableWrapCls, tbodyCls, tdCls, thCls, theadCls, trCls } from '../ui/styles';
+import { fieldCls, labelCls, tableCls, tableWrapCls, tbodyCls, tdCls, thCls, theadCls, trCls } from '../ui/styles';
 import { formatDisplayDate } from '../../lib/dateUtils';
 import { downloadBlob } from '../../lib/download';
 import { toast } from '../../lib/toast';
@@ -48,7 +49,7 @@ export interface HistoryTabProps {
     onOpen: (row: SavedChequeReq) => void;
     onDuplicate: (row: SavedChequeReq) => void;
     onDelete: (row: SavedChequeReq) => void;
-    onUpdateStatus: (row: SavedChequeReq, status: ChequeReqStatus) => void;
+    onUpdateStatus: (row: SavedChequeReq, status: ChequeReqStatus, extra?: { chequeNumber?: string; notes?: string }) => void;
 }
 
 type SortKey = 'newest' | 'invoiceDate' | 'amountDesc' | 'supplierAsc';
@@ -151,6 +152,30 @@ export default function HistoryTab({
     const [page, setPage] = useState(1);
     const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
     const [exportingExcel, setExportingExcel] = useState(false);
+    const [paidPrompt, setPaidPrompt] = useState<{ row: SavedChequeReq; chequeNumber: string; notes: string } | null>(null);
+
+    const handleStatusSelect = (row: SavedChequeReq, status: ChequeReqStatus) => {
+        if (status === 'paid') {
+            setPaidPrompt({
+                row,
+                chequeNumber: getReqChequeNumber(row),
+                notes: getReqNotes(row),
+            });
+            return;
+        }
+        onUpdateStatus(row, status);
+    };
+
+    const submitPaidPrompt = (skipRef = false) => {
+        if (!paidPrompt) return;
+        const { row, chequeNumber, notes } = paidPrompt;
+        setPaidPrompt(null);
+        if (skipRef) {
+            onUpdateStatus(row, 'paid');
+        } else {
+            onUpdateStatus(row, 'paid', { chequeNumber: chequeNumber.trim(), notes: notes.trim() });
+        }
+    };
 
     useEffect(() => {
         setPage(1);
@@ -541,7 +566,7 @@ export default function HistoryTab({
                                                 onClick={e => e.stopPropagation()}
                                                 onKeyDown={e => e.stopPropagation()}
                                             >
-                                                <StatusQuickMenu row={row} onSelect={onUpdateStatus} />
+                                                <StatusQuickMenu row={row} onSelect={handleStatusSelect} />
                                             </td>
                                             <td className={`${tdCls} text-right whitespace-nowrap tabular-nums`}>
                                                 <span className="block font-semibold text-primary">
@@ -654,7 +679,7 @@ export default function HistoryTab({
                                         onClick={e => e.stopPropagation()}
                                         onKeyDown={e => e.stopPropagation()}
                                     >
-                                        <StatusQuickMenu row={row} onSelect={onUpdateStatus} />
+                                        <StatusQuickMenu row={row} onSelect={handleStatusSelect} />
 
                                         <div className="flex items-center gap-1">
                                             <IconButton
@@ -716,6 +741,71 @@ export default function HistoryTab({
                     />
                 </Card>
             )}
+
+            <Modal
+                open={!!paidPrompt}
+                onClose={() => setPaidPrompt(null)}
+                title="Mark requisition as Paid"
+                subtitle={paidPrompt ? `${rowSupplierName(paidPrompt.row)}${paidPrompt.row.invoice_number ? ` · Inv ${paidPrompt.row.invoice_number}` : ''}` : undefined}
+                icon={Hash}
+                tone="success"
+                size="sm"
+                labelId="mark-paid-modal-title"
+                footer={
+                    <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                        <Button variant="ghost" size="sm" onClick={() => submitPaidPrompt(true)}>
+                            Mark Paid without ref
+                        </Button>
+                        <div className="flex items-center gap-2">
+                            <Button variant="secondary" size="sm" onClick={() => setPaidPrompt(null)}>
+                                Cancel
+                            </Button>
+                            <Button variant="primary" size="sm" onClick={() => submitPaidPrompt(false)}>
+                                Save &amp; Mark Paid
+                            </Button>
+                        </div>
+                    </div>
+                }
+            >
+                {paidPrompt && (
+                    <form
+                        onSubmit={e => {
+                            e.preventDefault();
+                            submitPaidPrompt(false);
+                        }}
+                        className="space-y-3"
+                    >
+                        <div>
+                            <label htmlFor="history-paid-cheque-ref" className={labelCls}>
+                                Cheque / EFT reference
+                            </label>
+                            <input
+                                id="history-paid-cheque-ref"
+                                type="text"
+                                autoFocus
+                                value={paidPrompt.chequeNumber}
+                                onChange={e => setPaidPrompt(prev => (prev ? { ...prev, chequeNumber: e.target.value } : null))}
+                                placeholder="e.g. CHQ-1042 or EFT 2026-04-12"
+                                className={fieldCls}
+                            />
+                        </div>
+                        <div>
+                            <label htmlFor="history-paid-notes" className={labelCls}>
+                                Notes (optional)
+                            </label>
+                            <input
+                                id="history-paid-notes"
+                                type="text"
+                                value={paidPrompt.notes}
+                                onChange={e => setPaidPrompt(prev => (prev ? { ...prev, notes: e.target.value } : null))}
+                                placeholder="Internal payment note…"
+                                className={fieldCls}
+                            />
+                        </div>
+                        <button type="submit" className="sr-only">Save</button>
+                    </form>
+                )}
+            </Modal>
         </div>
     );
 }

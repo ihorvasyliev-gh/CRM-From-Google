@@ -13,10 +13,13 @@ import {
     Moon, Sun, Rows3, CheckCircle, CheckSquare, UserPlus, HelpCircle,
     X, CornerDownLeft, Sparkles, Loader2, Receipt,
     SlidersHorizontal, Mail, Award, GitMerge, MailX, ShieldCheck,
-    FileArchive, FolderOpen, Braces
+    FileArchive, FolderOpen, Braces, History, Building2, ArrowRight, Plus
 } from 'lucide-react';
 import type { NavigateFn } from '../lib/navigation';
 import { kbdLabel } from '../lib/platform';
+import { useAdminTodos } from '../hooks/useTodos';
+import { useChequeReqHistory } from '../hooks/useChequeRequisitions';
+import { suppliersSummary } from '../lib/chequeReq/draft';
 
 /** A row of the viewer students directory, as the palette's Student. */
 const directoryStudent = (s: ViewerStudentDirectoryItem): Student => ({
@@ -31,7 +34,7 @@ const directoryStudent = (s: ViewerStudentDirectoryItem): Student => ({
     created_at: s.created_at,
 });
 
-const NO_COURSES: Pick<Course, 'id' | 'name'>[] = [];
+const NO_COURSES: Pick<Course, 'id' | 'name' | 'archived_at'>[] = [];
 const NO_STUDENTS: Student[] = [];
 
 /** Students for the palette: the newest ones, or the matches for `search` (viewers go through their RPC). */
@@ -60,9 +63,13 @@ export interface CommandPaletteProps {
     onClose: () => void;
     onNavigate: NavigateFn;
     onOpenStudentDetail?: (student: Student) => void;
+    onOpenStudentById?: (studentId: string) => void;
     onOpenAddStudent?: () => void;
+    onOpenAddEnrollment?: () => void;
+    onOpenQuickTodo?: () => void;
     onOpenApprovals?: () => void;
     onOpenShortcuts?: () => void;
+    recentStudents?: Array<{ id: string; name: string; subtitle?: string }>;
     darkMode: boolean;
     toggleDarkMode: () => void;
     density: 'comfortable' | 'compact';
@@ -75,7 +82,7 @@ interface PaletteItem {
     id: string;
     title: string;
     subtitle?: string;
-    category: 'Navigation' | 'Actions' | 'Courses' | 'Students';
+    category: 'Recent' | 'Navigation' | 'Actions' | 'To-Do' | 'Courses' | 'Suppliers' | 'Students';
     icon: React.ReactNode;
     badge?: string;
     shortcut?: string;
@@ -87,9 +94,13 @@ export default function CommandPalette({
     onClose,
     onNavigate,
     onOpenStudentDetail,
+    onOpenStudentById,
     onOpenAddStudent,
+    onOpenAddEnrollment,
+    onOpenQuickTodo,
     onOpenApprovals,
     onOpenShortcuts,
+    recentStudents = [],
     darkMode,
     toggleDarkMode,
     density,
@@ -128,12 +139,42 @@ export default function CommandPalette({
         placeholderData: keepPreviousData,
     });
     const students = studentsQuery.data ?? NO_STUDENTS;
+    const todosQuery = useAdminTodos(open && !isViewer && debouncedQuery.length >= 2);
+    const activeTodos = useMemo(() => (todosQuery.data?.rows ?? []).filter(t => t.status !== 'done'), [todosQuery.data?.rows]);
+    const chequeQuery = useChequeReqHistory(open && !isViewer && debouncedQuery.length >= 2);
+    const chequeRows = chequeQuery.data?.rows;
+    const chequeSuppliers = useMemo(
+        () => (chequeRows?.length ? suppliersSummary(chequeRows, 'all') : []),
+        [chequeRows],
+    );
     const loadingData = (isViewer ? viewerCourses.isLoading : adminCourses.isLoading) || studentsQuery.isLoading;
 
     // Construct searchable items
     const items: PaletteItem[] = useMemo(() => {
         const q = query.trim().toLowerCase();
         const result: PaletteItem[] = [];
+
+        // 0. Recent students (shown when query is empty)
+        if (!q && recentStudents.length > 0) {
+            recentStudents.slice(0, 5).forEach(rs => {
+                result.push({
+                    id: `recent-${rs.id}`,
+                    title: rs.name,
+                    subtitle: rs.subtitle || 'Recently viewed student',
+                    category: 'Recent',
+                    icon: (
+                        <span className={`w-5 h-5 rounded-full bg-linear-to-br ${getAvatarGradient(rs.id)} flex items-center justify-center text-[10px] text-white font-bold`}>
+                            {(rs.name[0] || 'S').toUpperCase()}
+                        </span>
+                    ),
+                    onSelect: () => {
+                        onClose();
+                        if (onOpenStudentById) onOpenStudentById(rs.id);
+                        else onNavigate('students');
+                    },
+                });
+            });
+        }
 
         // 1. Navigation
         if (!isViewer) {
@@ -209,6 +250,14 @@ export default function CommandPalette({
                         tab: 'settings?tab=data&sub=unsubscribed',
                         icon: <MailX size={17} />,
                         keywords: ['unsubscribed', 'opt out', 'opt-out', 'mailing', 'hygiene', 'data', 'settings'],
+                    },
+                    {
+                        id: 'nav-sett-activity',
+                        title: 'Settings → Activity Log',
+                        subtitle: 'Immutable audit trail of deletions, merges, role changes and opt-outs',
+                        tab: 'settings?tab=data&sub=activity',
+                        icon: <History size={17} />,
+                        keywords: ['activity', 'audit', 'log', 'history', 'hygiene', 'data', 'settings'],
                     },
                     {
                         id: 'nav-sett-users',
@@ -318,9 +367,25 @@ export default function CommandPalette({
                 title: 'New Team To-Do',
                 subtitle: 'Add a shared admin task, booking or note',
                 icon: <CheckSquare size={17} className="text-brand-500" />,
+                shortcut: 'T',
                 onSelect: () => {
-                    onNavigate('todos', { newTodo: true });
                     onClose();
+                    if (onOpenQuickTodo) onOpenQuickTodo();
+                    else onNavigate('todos', { newTodo: true });
+                },
+            });
+        }
+
+        if (!isViewer && onOpenAddEnrollment) {
+            actions.unshift({
+                id: 'act-add-enrollment',
+                title: 'New Enrollment',
+                subtitle: 'Enroll an existing student into a course',
+                icon: <Plus size={17} className="text-brand-500" />,
+                shortcut: 'E',
+                onSelect: () => {
+                    onClose();
+                    onOpenAddEnrollment();
                 },
             });
         }
@@ -346,6 +411,7 @@ export default function CommandPalette({
                 subtitle: `${pendingApprovalsCount} pending course completion requests`,
                 icon: <CheckCircle size={17} className="text-brand-500" />,
                 badge: pendingApprovalsCount > 0 ? `${pendingApprovalsCount} new` : undefined,
+                shortcut: 'A',
                 onSelect: () => {
                     onClose();
                     onOpenApprovals();
@@ -382,15 +448,44 @@ export default function CommandPalette({
             }
         });
 
-        // 3. Courses
-        const filteredCourses = courses.filter(c => !q || c.name.toLowerCase().includes(q));
+        // 3. Team To-Do (when searching)
+        if (!isViewer && q.length >= 2) {
+            const matchedTodos = activeTodos.filter(t =>
+                t.title.toLowerCase().includes(q) ||
+                t.description.toLowerCase().includes(q) ||
+                (t.courses?.name && t.courses.name.toLowerCase().includes(q))
+            );
+            matchedTodos.slice(0, 5).forEach(t => {
+                result.push({
+                    id: `todo-${t.id}`,
+                    title: t.title,
+                    subtitle: [t.courses?.name, t.due_date ? `Due ${t.due_date}` : null].filter(Boolean).join(' · ') || 'Open team task',
+                    category: 'To-Do',
+                    icon: <CheckSquare size={17} className="text-brand-500" />,
+                    badge: t.priority === 'urgent' ? 'Urgent' : undefined,
+                    onSelect: () => {
+                        onNavigate('todos', { todoId: t.id });
+                        onClose();
+                    },
+                });
+            });
+        }
+
+        // 4. Courses (hide archived unless explicitly searching; badge archived matches)
+        const filteredCourses = courses.filter(c => {
+            const archived = Boolean((c as { archived_at?: string | null }).archived_at);
+            if (!q) return !archived;
+            return c.name.toLowerCase().includes(q);
+        });
         filteredCourses.slice(0, 5).forEach(c => {
+            const archived = Boolean((c as { archived_at?: string | null }).archived_at);
             result.push({
                 id: `course-${c.id}`,
                 title: c.name,
                 subtitle: isViewer ? 'Course roster & attendees' : 'Course catalog & board',
                 category: 'Courses',
                 icon: <BookOpen size={17} className="text-brand-400" />,
+                badge: archived ? 'Archived' : undefined,
                 onSelect: () => {
                     if (isViewer) {
                         onNavigate(`courses/${c.id}`);
@@ -402,7 +497,27 @@ export default function CommandPalette({
             });
         });
 
-        // 4. Students
+        // 5. Cheque Suppliers (when searching)
+        if (!isViewer && q.length >= 2 && chequeSuppliers.length > 0) {
+            const matchedSuppliers = chequeSuppliers.filter(s =>
+                [s.name, s.vat, s.email, s.phone].join(' ').toLowerCase().includes(q)
+            );
+            matchedSuppliers.slice(0, 4).forEach(s => {
+                result.push({
+                    id: `supplier-${s.key}`,
+                    title: s.name,
+                    subtitle: `${s.count} cheque req${s.count === 1 ? '' : 's'}${s.vat ? ` · VAT ${s.vat}` : ''}`,
+                    category: 'Suppliers',
+                    icon: <Building2 size={17} className="text-brand-500" />,
+                    onSelect: () => {
+                        onNavigate('cheque-reqs?tab=history', { chequeSupplier: s.name });
+                        onClose();
+                    },
+                });
+            });
+        }
+
+        // 6. Students
         const filteredStudents = students.filter(s => {
             if (!q) return true;
             return matchesSearch({
@@ -438,8 +553,22 @@ export default function CommandPalette({
             });
         });
 
+        if (q.length >= 2 && filteredStudents.length > 0) {
+            result.push({
+                id: 'students-view-all',
+                title: `View all matches for "${query.trim()}" in Students`,
+                subtitle: 'Open full Students directory with this search',
+                category: 'Students',
+                icon: <ArrowRight size={17} className="text-brand-500" />,
+                onSelect: () => {
+                    onNavigate('students', { studentSearch: query.trim() });
+                    onClose();
+                },
+            });
+        }
+
         return result;
-    }, [query, isViewer, darkMode, density, courses, students, pendingApprovalsCount, onNavigate, onClose, toggleDarkMode, toggleDensity, onOpenAddStudent, onOpenApprovals, onOpenShortcuts, onOpenStudentDetail]);
+    }, [query, isViewer, darkMode, density, courses, students, recentStudents, activeTodos, chequeSuppliers, pendingApprovalsCount, onNavigate, onClose, toggleDarkMode, toggleDensity, onOpenAddStudent, onOpenAddEnrollment, onOpenQuickTodo, onOpenApprovals, onOpenShortcuts, onOpenStudentDetail, onOpenStudentById]);
 
     // Keep selected index within bounds
     useEffect(() => {
@@ -475,7 +604,7 @@ export default function CommandPalette({
     }, [selectedIndex]);
 
     // Group items by category
-    const categories = ['Navigation', 'Actions', 'Courses', 'Students'] as const;
+    const categories = ['Recent', 'Navigation', 'Actions', 'To-Do', 'Courses', 'Suppliers', 'Students'] as const;
 
     return (
         <DialogLayer

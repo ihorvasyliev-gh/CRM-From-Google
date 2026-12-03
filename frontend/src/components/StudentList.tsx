@@ -24,7 +24,7 @@ import { CustomTooltip } from './ui/Tooltip';
 import { createStudent, deleteStudent, fetchStudent, updateStudent } from '../lib/students';
 import { removeCachedEnrollments } from '../lib/enrollmentCache';
 import { applyStudentChange } from '../lib/studentCache';
-import type { NavigateFn } from '../lib/navigation';
+import type { NavigateFn, NavState } from '../lib/navigation';
 import { errorMessage } from '../lib/errors';
 import { useProgressiveList } from '../hooks/useProgressiveList';
 import MergeModal from './MergeModal';
@@ -126,6 +126,8 @@ const mapStudentPages = (update: (students: Student[]) => Student[]) =>
 interface StudentListProps {
     onNavigate?: NavigateFn;
     onOpenStudentDetail?: (student: Student, actions?: { onEdit?: (s: Student) => void; onDelete?: (s: Student) => void }) => void;
+    navState?: NavState | null;
+    navKey?: string;
 }
 
 
@@ -145,9 +147,17 @@ function SelectBox({ checked, onToggle, label, indeterminate = false }: { checke
     );
 }
 
-export default function StudentList({ onNavigate, onOpenStudentDetail }: StudentListProps) {
+export default function StudentList({ onNavigate, onOpenStudentDetail, navState, navKey }: StudentListProps) {
     const queryClient = useQueryClient();
     const [search, setSearch] = useState('');
+    const handledNavKeyRef = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        if (!navState || !navKey || handledNavKeyRef.current === navKey) return;
+        handledNavKeyRef.current = navKey;
+        if (typeof navState.studentSearch === 'string') {
+            setSearch(navState.studentSearch);
+        }
+    }, [navState, navKey]);
     const debouncedSearch = useDebounce(search, 300);
     const [sort, setSort] = useState<ListSort>(DEFAULT_LIST_SORT);
     const [filters, setFilters] = useState<StudentFilters>(NO_FILTERS);

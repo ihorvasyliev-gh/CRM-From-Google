@@ -31,6 +31,7 @@ import {
     Save,
     Settings2,
     TriangleAlert,
+    X,
 } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { buttonCls } from '../ui/buttonStyles';
@@ -305,6 +306,7 @@ export default function ChequeReqEditor({
     }, []);
 
     const [confirmLeave, setConfirmLeave] = useState(false);
+    const [removeConfirmKey, setRemoveConfirmKey] = useState<string | null>(null);
     const [reReading, setReReading] = useState(false);
     const [readingStatus, setReadingStatus] = useState<string | null>(null);
     const [dropActive, setDropActive] = useState(false);
@@ -999,6 +1001,35 @@ export default function ChequeReqEditor({
         setLeftTab(target.invoice ? 'invoice' : 'preview');
     };
 
+    const removeQueueItem = (targetKey: string) => {
+        const currentItems = itemsRef.current;
+        if (currentItems.length <= 1) return;
+        const idx = currentItems.findIndex(i => i.key === targetKey);
+        if (idx === -1) return;
+        const target = currentItems[idx];
+        const nextItems = currentItems.filter(i => i.key !== targetKey);
+        if (target.invoice && !nextItems.some(i => i.invoice === target.invoice)) {
+            closeInvoice(target.invoice);
+        }
+        const nextIdx = activeIndex > idx ? activeIndex - 1 : Math.min(activeIndex, nextItems.length - 1);
+        const nextActive = nextItems[nextIdx];
+        lastFlaggedRef.current = null;
+        setItems(nextItems);
+        setActiveIndex(nextIdx);
+        stopPick();
+        handleFieldFocus(null);
+        setLeftTab(nextActive?.invoice ? 'invoice' : 'preview');
+    };
+
+    const requestRemoveQueueItem = (item: QueueItem) => {
+        if (items.length <= 1) return;
+        if (item.touched && !item.savedId) {
+            setRemoveConfirmKey(item.key);
+            return;
+        }
+        removeQueueItem(item.key);
+    };
+
     const handleLeftTabChange = (next: LeftTab) => {
         setLeftTab(next);
         if (mobilePane !== 'form') setMobilePane(next);
@@ -1185,33 +1216,46 @@ export default function ChequeReqEditor({
                                 item.invoice?.fileName ||
                                 `Requisition ${idx + 1}`;
                             return (
-                                <button
+                                <div
                                     key={item.key}
-                                    type="button"
-                                    onClick={() => switchQueueItem(idx)}
-                                    className={`shrink-0 max-w-48 inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg text-xs font-medium border transition-all ${
+                                    className={`shrink-0 max-w-52 inline-flex items-center rounded-lg border transition-all ${
                                         selected
                                             ? 'bg-brand-500/12 border-brand-500/40 text-brand-700 dark:text-brand-300 shadow-xs'
                                             : 'bg-surface-elevated/60 border-border-subtle text-muted hover:text-primary hover:border-border-strong'
                                     }`}
                                 >
-                                    {item.downloaded ? (
-                                        <CheckIcon size={12} className="text-status-confirmed shrink-0" />
-                                    ) : (
-                                        <span
-                                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                                itemFlags > 0 ? 'bg-warning' : 'bg-success'
-                                            }`}
-                                            aria-hidden="true"
-                                        />
-                                    )}
-                                    <span className="truncate">{label}</span>
-                                    {!item.downloaded && itemFlags > 0 && (
-                                        <span className="text-[10px] font-bold text-status-requested tabular-nums shrink-0">
-                                            {itemFlags}
-                                        </span>
-                                    )}
-                                </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => switchQueueItem(idx)}
+                                        className="min-w-0 flex-1 inline-flex items-center gap-1.5 pl-2.5 pr-1.5 h-7 text-xs font-medium cursor-pointer"
+                                    >
+                                        {item.downloaded ? (
+                                            <CheckIcon size={12} className="text-status-confirmed shrink-0" />
+                                        ) : (
+                                            <span
+                                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                                    itemFlags > 0 ? 'bg-warning' : 'bg-success'
+                                                }`}
+                                                aria-hidden="true"
+                                            />
+                                        )}
+                                        <span className="truncate">{label}</span>
+                                        {!item.downloaded && itemFlags > 0 && (
+                                            <span className="text-[10px] font-bold text-status-requested tabular-nums shrink-0">
+                                                {itemFlags}
+                                            </span>
+                                        )}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => requestRemoveQueueItem(item)}
+                                        aria-label="Remove from queue"
+                                        title={`Remove ${label} from queue`}
+                                        className="pr-1.5 pl-0.5 h-7 inline-flex items-center justify-center text-muted hover:text-danger transition-colors cursor-pointer shrink-0"
+                                    >
+                                        <X size={12} />
+                                    </button>
+                                </div>
                             );
                         })}
                     </div>
@@ -1529,6 +1573,20 @@ export default function ChequeReqEditor({
                     onBack();
                 }}
                 onCancel={() => setConfirmLeave(false)}
+            />
+
+            <ConfirmDialog
+                open={removeConfirmKey !== null}
+                variant="warning"
+                title="Remove from queue?"
+                message="You have unsaved edits on this requisition. Removing it from the queue will discard those changes."
+                confirmLabel="Remove"
+                onConfirm={() => {
+                    const key = removeConfirmKey;
+                    setRemoveConfirmKey(null);
+                    if (key) removeQueueItem(key);
+                }}
+                onCancel={() => setRemoveConfirmKey(null)}
             />
 
             {printNode}

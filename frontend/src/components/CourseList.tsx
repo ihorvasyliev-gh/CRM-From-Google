@@ -2,20 +2,20 @@ import { useState, useCallback, useMemo, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { Plus, Edit2, Trash2, Users, BookOpen, Languages, Globe, ArrowRight, FileText, Archive, ArchiveRestore } from 'lucide-react';
+import { Plus, Edit2, Trash2, Users, BookOpen, Languages, Globe, ArrowRight, FileText, Archive, ArchiveRestore, Copy, ArrowUpDown } from 'lucide-react';
 import SearchInput from './ui/SearchInput';
 import Badge from './ui/Badge';
 import { Toolbar } from './ui/Card';
 import { Button, IconButton } from './ui/Button';
 import { EmptyState } from './ui/States';
-import { Course, CourseEmailInfo } from '../lib/types';
+import { Course, CourseEmailInfo, type EnrollmentStatus } from '../lib/types';
 import { CustomTooltip } from './ui/Tooltip';
 import CourseModal from './CourseModal';
 import { useDialogMount } from '../hooks/usePresence';
 import ConfirmDialog from './ConfirmDialog';
 import { notify } from '../lib/toast';
 import { useDebounce } from '../hooks/useDebounce';
-import { readAllEnrollments } from '../hooks/useEnrollments';
+import { readAllEnrollments, type EnrollmentRow } from '../hooks/useEnrollments';
 import { coursePreset, fetchDocumentTemplates } from '../lib/documentUtils';
 import { fetchCourses } from '../lib/queries';
 import { ENROLLMENTS_KEY, removeCachedEnrollments, updateCachedRelations } from '../lib/enrollmentCache';
@@ -31,12 +31,18 @@ interface EnrollmentCount {
     rejected: number;
 }
 
-
+type CourseSort = 'name' | 'requested' | 'active';
 
 // ─── Status Bar (extracted to module-level) ────────────────
-function StatusBar({ counts }: { counts: EnrollmentCount | undefined }) {
+function StatusBar({
+    counts,
+    onSelectStatus,
+}: {
+    counts: EnrollmentCount | undefined;
+    onSelectStatus?: (status: EnrollmentStatus) => void;
+}) {
     // In the board's order, in the colours used everywhere else
-    const segments = [
+    const segments: Array<{ key: EnrollmentStatus; color: string; count: number; label: string }> = [
         { key: 'requested', color: 'var(--color-requested)', count: counts?.requested ?? 0, label: 'Requested' },
         { key: 'invited', color: 'var(--color-invited)', count: counts?.invited ?? 0, label: 'Invited' },
         { key: 'confirmed', color: 'var(--color-confirmed)', count: counts?.confirmed ?? 0, label: 'Confirmed' },
@@ -60,15 +66,31 @@ function StatusBar({ counts }: { counts: EnrollmentCount | undefined }) {
                     />
                 ))}
             </div>
-            {/* Legend: the statuses that have someone in them */}
-            <div className="flex flex-wrap gap-x-3 gap-y-1 min-h-4">
+            {/* Legend: the statuses that have someone in them (clickable to open board on that status) */}
+            <div className="flex flex-wrap gap-x-2.5 gap-y-1 min-h-4">
                 {visible.length === 0 ? (
                     <span className="text-xs text-muted">No enrollments yet</span>
                 ) : visible.map(s => (
-                    <span key={s.key} className="flex items-center gap-1.5 text-xs text-muted font-medium tabular-nums">
-                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
-                        {s.count} {s.label}
-                    </span>
+                    onSelectStatus ? (
+                        <button
+                            key={s.key}
+                            type="button"
+                            onClick={e => {
+                                e.stopPropagation();
+                                onSelectStatus(s.key);
+                            }}
+                            title={`Open board filtered to ${s.label}`}
+                            className="flex items-center gap-1.5 text-xs text-muted hover:text-primary hover:underline font-medium tabular-nums cursor-pointer"
+                        >
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
+                            {s.count} {s.label}
+                        </button>
+                    ) : (
+                        <span key={s.key} className="flex items-center gap-1.5 text-xs text-muted font-medium tabular-nums">
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
+                            {s.count} {s.label}
+                        </span>
+                    )
                 ))}
             </div>
         </div>
@@ -233,6 +255,7 @@ export default function CourseList() {
     }
 
     const [showArchived, setShowArchived] = useState(false);
+    const [sortBy, setSortBy] = useState<CourseSort>('name');
 
     async function toggleArchiveCourse(course: Course) {
         const archiving = !course.archived_at;
@@ -248,7 +271,7 @@ export default function CourseList() {
             notify({
                 message: archiving ? `"${course.name}" archived — hidden from new enrollments` : `"${course.name}" restored to active catalog`,
                 type: 'success',
-                action: { label: 'Undo', onClick: () => void toggleArchiveCourse({ ...course, archived_at: nextArchivedAt }) },
+                action: { label: 'Undo', kind: 'undo', onClick: () => void toggleArchiveCourse({ ...course, archived_at: nextArchivedAt }) },
             });
         } catch (err) {
             setCourses(prev => prev.map(c => c.id === course.id ? { ...c, archived_at: course.archived_at ?? null } : c));
@@ -267,11 +290,40 @@ export default function CourseList() {
 
     const filtered = useMemo(() => {
         const q = debouncedSearch.toLowerCase();
-        return courses.filter(c =>
+        const list = courses.filter(c =>
             (showArchived || !c.archived_at) &&
             c.name.toLowerCase().includes(q)
         );
-    }, [courses, debouncedSearch, showArchived]);
+        return list.sort((a, b) => {
+            if (sortBy === 'requested') {
+                const diff = (enrollmentCounts[b.id]?.requested ?? 0) - (enrollmentCounts[a.id]?.requested ?? 0);
+                if (diff !== 0) return diff;
+            } else if (sortBy === 'active') {
+                const aActive = (enrollmentCounts[a.id]?.requested ?? 0) + (enrollmentCounts[a.id]?.invited ?? 0) + (enrollmentCounts[a.id]?.confirmed ?? 0);
+                const bActive = (enrollmentCounts[b.id]?.requested ?? 0) + (enrollmentCounts[b.id]?.invited ?? 0) + (enrollmentCounts[b.id]?.confirmed ?? 0);
+                if (bActive !== aActive) return bActive - aActive;
+            }
+            return a.name.localeCompare(b.name);
+        });
+    }, [courses, debouncedSearch, showArchived, sortBy, enrollmentCounts]);
+
+    // Check max confirmed on any single date (rather than summing across all dates) when editing capacity
+    const editingMaxPerDateConfirmed = useMemo(() => {
+        if (!editingCourse?.id) return 0;
+        const cached = queryClient.getQueryData<EnrollmentRow[]>(ENROLLMENTS_KEY);
+        if (!cached) return enrollmentCounts[editingCourse.id]?.confirmed ?? 0;
+        const perDate = new Map<string, number>();
+        for (const e of cached) {
+            if (e.course_id !== editingCourse.id || e.status !== 'confirmed') continue;
+            const d = (e.confirmed_date || e.invited_date || 'undated').split('T')[0];
+            perDate.set(d, (perDate.get(d) ?? 0) + 1);
+        }
+        let max = 0;
+        for (const count of perDate.values()) {
+            if (count > max) max = count;
+        }
+        return max;
+    }, [editingCourse, queryClient, enrollmentCounts]);
 
     const deleteTotal = deleteTarget ? enrollmentCounts[deleteTarget.id]?.total ?? 0 : 0;
     const deleteMessage = deleteTarget
@@ -281,6 +333,15 @@ export default function CourseList() {
         : '';
 
     const openCreate = () => { setEditingCourse(null); setModalOpen(true); };
+    const openDuplicate = (course: Course) => {
+        setEditingCourse({
+            ...course,
+            id: '',
+            name: `${course.name} (Copy)`,
+            archived_at: null,
+        });
+        setModalOpen(true);
+    };
 
     return (
         <div className="space-y-4">
@@ -296,7 +357,7 @@ export default function CourseList() {
                         <button
                             type="button"
                             onClick={() => setShowArchived(prev => !prev)}
-                            className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-semibold border transition-colors ${
+                            className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
                                 showArchived
                                     ? 'bg-brand-500/10 border-brand-500/30 text-brand-600 dark:text-brand-400'
                                     : 'bg-surface border-border-subtle text-muted hover:text-primary'
@@ -307,14 +368,41 @@ export default function CourseList() {
                         </button>
                     )}
                 </div>
-                <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto">
                     <SearchInput
-                        wrapperClassName="flex-1 sm:w-72"
+                        wrapperClassName="flex-1 sm:w-64"
                         placeholder="Search courses..."
                         value={search}
                         onChange={setSearch}
                         aria-label="Search courses"
                     />
+                    <div className="relative">
+                        <ArrowUpDown size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+                        <select
+                            aria-label="Sort courses"
+                            value={sortBy}
+                            onChange={e => setSortBy(e.target.value as CourseSort)}
+                            className="h-10 pl-7 pr-7 rounded-xl bg-surface border border-border-subtle text-xs font-medium text-primary focus:outline-hidden focus:border-brand-500 cursor-pointer"
+                        >
+                            <option value="name">A–Z</option>
+                            <option value="requested">Most requested</option>
+                            <option value="active">Most active</option>
+                        </select>
+                    </div>
+                    {archivedCount > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setShowArchived(prev => !prev)}
+                            className={`md:hidden inline-flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                                showArchived
+                                    ? 'bg-brand-500/10 border-brand-500/30 text-brand-600 dark:text-brand-400'
+                                    : 'bg-surface border-border-subtle text-muted hover:text-primary'
+                            }`}
+                        >
+                            <Archive size={13} />
+                            <span>{showArchived ? 'Hide' : 'Show'} archived ({archivedCount})</span>
+                        </button>
+                    )}
                     <Button variant="primary" size="lg" onClick={openCreate} aria-label="Add Course">
                         <Plus size={16} /> <span className="hidden sm:inline">Add Course</span>
                     </Button>
@@ -355,14 +443,15 @@ export default function CourseList() {
                     {filtered.map(course => {
                         const counts = enrollmentCounts[course.id];
                         const isArchived = !!course.archived_at;
-                        const openBoard = () => navigate('/enrollments', { state: { courseId: course.id } });
+                        const openBoard = (status?: EnrollmentStatus) =>
+                            navigate('/enrollments', { state: status ? { courseId: course.id, status } : { courseId: course.id } });
                         return (
                             <div
                                 key={course.id}
                                 role="link"
                                 tabIndex={0}
                                 aria-label={`Open ${course.name} on the enrollment board`}
-                                onClick={openBoard}
+                                onClick={() => openBoard()}
                                 onKeyDown={e => {
                                     if (e.key === 'Enter' && e.target === e.currentTarget) openBoard();
                                 }}
@@ -390,6 +479,9 @@ export default function CourseList() {
                                             <IconButton size="sm" tone="brand" label={`Edit ${course.name}`} onClick={e => { e.stopPropagation(); setEditingCourse(course); setModalOpen(true); }}>
                                                 <Edit2 size={14} />
                                             </IconButton>
+                                            <IconButton size="sm" tone="default" label={`Duplicate ${course.name}`} onClick={e => { e.stopPropagation(); openDuplicate(course); }}>
+                                                <Copy size={14} />
+                                            </IconButton>
                                             <IconButton
                                                 size="sm"
                                                 tone="default"
@@ -404,7 +496,7 @@ export default function CourseList() {
                                         </div>
                                     </div>
 
-                                    <StatusBar counts={counts} />
+                                    <StatusBar counts={counts} onSelectStatus={status => openBoard(status)} />
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-t border-border-subtle">
@@ -473,7 +565,7 @@ export default function CourseList() {
                     templates={allTemplates}
                     onSave={handleSave}
                     existingCourses={courses}
-                    confirmedCount={editingCourse ? enrollmentCounts[editingCourse.id]?.confirmed ?? 0 : 0}
+                    confirmedCount={editingMaxPerDateConfirmed}
                     onClose={() => setModalOpen(false)}
                 />
             )}

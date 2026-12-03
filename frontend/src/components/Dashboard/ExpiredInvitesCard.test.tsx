@@ -35,7 +35,7 @@ describe('ExpiredInvitesCard', () => {
 
         const studentBtn = screen.getByRole('button', { name: 'John Doe' });
         fireEvent.click(studentBtn);
-        expect(mockNavigate).toHaveBeenCalledWith('enrollments', { courseId: 'crs-1' });
+        expect(mockNavigate).toHaveBeenCalledWith('enrollments', { courseId: 'crs-1', inviteFilter: 'expired' });
     });
 
     it('calls onOpenStudentDetail when student name button is clicked and onOpenStudentDetail is provided', () => {
@@ -70,7 +70,7 @@ describe('ExpiredInvitesCard', () => {
         expect(mockNavigate).not.toHaveBeenCalled();
     });
 
-    it('calls onNavigate with courseId when arrow button is clicked', () => {
+    it('calls onNavigate with courseId and inviteFilter when arrow button is clicked', () => {
         const mockNavigate = vi.fn();
         const items: ExpiredInviteItem[] = [
             {
@@ -90,10 +90,10 @@ describe('ExpiredInvitesCard', () => {
         render(<ExpiredInvitesCard items={items} onNavigate={mockNavigate} />);
         const arrowBtn = screen.getByRole('button', { name: 'Open Manual Handling board' });
         fireEvent.click(arrowBtn);
-        expect(mockNavigate).toHaveBeenCalledWith('enrollments', { courseId: 'crs-99' });
+        expect(mockNavigate).toHaveBeenCalledWith('enrollments', { courseId: 'crs-99', inviteFilter: 'expired' });
     });
 
-    it('renders maximum 5 items and provides View all button when items.length > 5', () => {
+    it('renders maximum 5 items and provides Open all in Board button when items.length > 5', () => {
         const mockNavigate = vi.fn();
         const items: ExpiredInviteItem[] = Array.from({ length: 7 }, (_, i) => ({
             id: `enr-${i + 1}`,
@@ -117,15 +117,16 @@ describe('ExpiredInvitesCard', () => {
         expect(screen.queryByText('Student 6')).not.toBeInTheDocument();
         expect(screen.queryByText('Student 7')).not.toBeInTheDocument();
 
-        // View all button
-        const viewAllBtn = screen.getByRole('button', { name: 'View all 7 in Kanban →' });
+        // Open all button
+        const viewAllBtn = screen.getByRole('button', { name: 'View all 7 in Board →' });
         expect(viewAllBtn).toBeInTheDocument();
 
         fireEvent.click(viewAllBtn);
         expect(mockNavigate).toHaveBeenCalledWith('enrollments', { inviteFilter: 'expired' });
     });
 
-    it('does not render View all button when items.length <= 5', () => {
+    it('renders Open in Board button even when items.length <= 5', () => {
+        const mockNavigate = vi.fn();
         const items: ExpiredInviteItem[] = Array.from({ length: 3 }, (_, i) => ({
             id: `enr-${i + 1}`,
             studentId: `stu-${i + 1}`,
@@ -139,8 +140,11 @@ describe('ExpiredInvitesCard', () => {
             timeLabel: 'Expired today',
         }));
 
-        render(<ExpiredInvitesCard items={items} />);
-        expect(screen.queryByRole('button', { name: /View all .* in Kanban/i })).not.toBeInTheDocument();
+        render(<ExpiredInvitesCard items={items} onNavigate={mockNavigate} />);
+        const btn = screen.getByRole('button', { name: 'Open in Board →' });
+        expect(btn).toBeInTheDocument();
+        fireEvent.click(btn);
+        expect(mockNavigate).toHaveBeenCalledWith('enrollments', { inviteFilter: 'expired' });
     });
 
     it('handles nearing deadline styling when isExpired is false', () => {

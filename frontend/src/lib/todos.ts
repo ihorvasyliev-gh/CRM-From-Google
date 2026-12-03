@@ -139,7 +139,7 @@ export interface TodoFilterState {
     search: string;
     category: 'all' | TodoCategory;
     assignee: 'all' | 'mine' | 'unassigned' | string;
-    focus: 'all' | 'in_progress' | 'due_soon' | 'pinned';
+    focus: 'all' | 'in_progress' | 'overdue' | 'due_soon' | 'pinned';
 }
 
 export function normalizeChecklist(raw: unknown): TodoChecklistItem[] {
@@ -307,6 +307,9 @@ export function filterTodos(
         if (filters.tab === 'active') {
             if (filters.focus === 'in_progress' && todo.status !== 'in_progress') return false;
             if (filters.focus === 'pinned' && !todo.is_pinned) return false;
+            if (filters.focus === 'overdue') {
+                if (!todo.due_date || todo.due_date.slice(0, 10) >= today) return false;
+            }
             if (filters.focus === 'due_soon') {
                 if (!todo.due_date || todo.due_date.slice(0, 10) > weekCutoff) return false;
             }

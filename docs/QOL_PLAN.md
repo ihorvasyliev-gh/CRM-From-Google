@@ -1,6 +1,6 @@
 # CCP CRM — Мастер-план QOL-улучшений
 
-> **Статус:** В реализации (Спринт 1 / P0 завершён)  
+> **Статус:** В реализации (Спринты 1–2 / P0–P1 завершены)  
 > **Охват:** Вся CRM — Frontend (`React 19 / TS / Tailwind 4`), Supabase Migrations (`103+`), Google Apps Script (`Code.gs`)  
 > **Целевая аудитория:** Несколько администраторов + активные роли `viewer`, `outreach`, `forms` + участники на публичных страницах  
 > **Ключевые ограничения из интервью (`/grill-me`):**
@@ -164,8 +164,8 @@
   - На `SendRemindersBanner`: сделать курс/дату кликабельными (переход на доску на эту когорту), отмечать «Draft opened» после клика `Send reminder`, и добавить 8-секундный **Undo** тост при нажатии `I've sent it` (сброс колонки обратно в `null`).
 - **Файлы:** `frontend/src/hooks/useInviteFlow.ts`, `frontend/src/components/Dashboard.tsx`, `frontend/src/components/Dashboard/SendRemindersBanner.tsx`, `frontend/src/components/EnrollmentBoard/StatusColumn.tsx`
 - **Чек-лист готовности:**
-  - [ ] Отметка «I've sent it» откатывается кнопкой Undo.
-  - [ ] Напоминания, отправленные с доски, можно в 1 клик синхронизировать с баннером Dashboard, а статус отправки виден на когорте.
+  - [x] Отметка «I've sent it» откатывается кнопкой Undo.
+  - [x] Напоминания, отправленные с доски, можно в 1 клик синхронизировать с баннером Dashboard, а статус отправки виден на когорте.
 
 ### `P1-2` · Dashboard: честная лента активности, ёмкость на Upcoming Cohorts и кликабельность карточек
 - **Размер:** `M` · **Миграция БД:** Нет
@@ -181,9 +181,9 @@
   4. Сделать кликабельными сектора `StatusBreakdownCard`, бейдж `overdue` и добавить переключатель `My / All` в `TodoSummaryCard`, `Esc`-очистку в поиске ленты.
 - **Файлы:** `frontend/src/components/Dashboard/dashboardUtils.ts`, `frontend/src/components/Dashboard/UpcomingCohortsCard.tsx`, `frontend/src/components/Dashboard/ExpiredInvitesCard.tsx`, `frontend/src/components/Dashboard/TodoSummaryCard.tsx`, `frontend/src/components/Dashboard/DashboardActivityFeed.tsx`, `frontend/src/components/Dashboard/StatusBreakdownCard.tsx`
 - **Чек-лист готовности:**
-  - [ ] Сегодняшние подтверждения и завершения отображаются в группе «Today».
-  - [ ] На Upcoming Cohorts видны `confirmed/max`, время/место и связанные To-Do.
-  - [ ] Из `ExpiredInvitesCard` можно позвонить/написать в WhatsApp или перейти сразу на отфильтрованные просроченные приглашения.
+  - [x] Сегодняшние подтверждения и завершения отображаются в группе «Today».
+  - [x] На Upcoming Cohorts видны `confirmed/max`, время/место и связанные To-Do.
+  - [x] Из `ExpiredInvitesCard` можно позвонить/написать в WhatsApp или перейти сразу на отфильтрованные просроченные приглашения.
 
 ### `P1-3` · Подавление само-пушей, кликабельные уведомления и компактный «Колокольчик» в шапке
 - **Размер:** `M` · **Миграция БД:** Нет (локальный/session-буфер + Realtime; опционально хранение последних 30 событий в `localStorage`)
@@ -194,9 +194,9 @@
   - Клик по уведомлению (и по OS `Notification.onclick`) фокусирует окно и открывает нужного студента, когорту или To-Do. Добавить ин-апп тост при живом онлайн-подтверждении.
 - **Файлы:** `frontend/src/hooks/useConfirmationNotifier.ts`, `frontend/src/lib/notifications.ts`, `frontend/src/hooks/useTodos.ts`, `frontend/src/components/NotificationBell.tsx` (новый), `frontend/src/App.tsx`
 - **Чек-лист готовности:**
-  - [ ] Массовое ручное подтверждение на доске не вызывает шквал пушей самому себе.
-  - [ ] Онлайн-подтверждение студента попадает в Колокольчик и в ин-апп тост; при заполнении последнего места выводится отдельный алерт.
-  - [ ] Клик по уведомлению переходит прямо к когорте/задаче.
+  - [x] Массовое ручное подтверждение на доске не вызывает шквал пушей самому себе.
+  - [x] Онлайн-подтверждение студента попадает в Колокольчик и в ин-апп тост; при заполнении последнего места выводится отдельный алерт.
+  - [x] Клик по уведомлению переходит прямо к когорте/задаче.
 
 ### `P1-4` · Сворачиваемый сайдбар, глобальный быстрый To-Do (`T`), хоткей `A` и апгрейд `Cmd+K`
 - **Размер:** `M` · **Миграция БД:** Нет
@@ -207,9 +207,9 @@
   - Расширить `CommandPalette`: добавить «New Enrollment» (`E`), «Settings → Activity Log», поиск по активным **Team To-Do** и **Поставщикам чеков**, секцию **Recent students** (последние 5 открытых), кнопку «Показать все совпадения в Students →» и скрыть/пометить архивные курсы (`archived_at`).
 - **Файлы:** `frontend/src/App.tsx`, `frontend/src/hooks/useGlobalHotkeys.ts`, `frontend/src/components/CommandPalette.tsx`, `frontend/src/components/KeyboardShortcutsModal.tsx`, `frontend/src/components/Todos/QuickTodoModal.tsx` (новый)
 - **Чек-лист готовности:**
-  - [ ] Сайдбар сворачивается в компактный rail на десктопе и запоминает состояние.
-  - [ ] Хоткей `T` открывает создание To-Do поверх любой страницы; хоткеи `1–9` работают как раньше.
-  - [ ] `Cmd+K` ищет To-Do, поставщиков, недавних студентов, открывает `New Enrollment` и `Activity Log`.
+  - [x] Сайдбар сворачивается в компактный rail на десктопе и запоминает состояние.
+  - [x] Хоткей `T` открывает создание To-Do поверх любой страницы; хоткеи `1–9` работают как раньше.
+  - [x] `Cmd+K` ищет To-Do, поставщиков, недавних студентов, открывает `New Enrollment` и `Activity Log`.
 
 ### `P1-5` · Доска: `Ctrl/Cmd+Z` для Undo, фикс переключателя Multi-date, «Подряд N дней» и пресеты флагов
 - **Размер:** `S` · **Миграция БД:** Нет
@@ -227,10 +227,10 @@
   5. Вынести переключатель архива курсов в мобильный layout, сделать статусы на карточке курса кликабельными (`initialStatus`), проверять `max_capacity` по максимальной *одной дате*, а не сумме всех дат; добавить сортировку каталога курсов (A–Z / По очереди Requested / По активности) и кнопку «Duplicate course».
 - **Файлы:** `frontend/src/components/EnrollmentBoard.tsx`, `frontend/src/hooks/useInviteFlow.ts`, `frontend/src/components/EnrollmentBoard/InviteDateModal.tsx`, `frontend/src/components/EnrollmentBoard/SessionScheduleEditor.tsx`, `frontend/src/components/EnrollmentBoard/StudentFlagModal.tsx`, `frontend/src/components/CourseList.tsx`, `frontend/src/components/CourseModal.tsx`
 - **Чек-лист готовности:**
-  - [ ] `Ctrl/Cmd+Z` отменяет последнее перемещение на доске пока активен тост.
-  - [ ] Включение Multi-date сохраняет уже выбранную дату.
-  - [ ] Многодневные курсы подряд настраиваются в 1 клик.
-  - [ ] Архив курсов доступен на мобильном; предупреждение `max_capacity` проверяется на уровне каждой даты.
+  - [x] `Ctrl/Cmd+Z` отменяет последнее перемещение на доске пока активен тост.
+  - [x] Включение Multi-date сохраняет уже выбранную дату.
+  - [x] Многодневные курсы подряд настраиваются в 1 клик.
+  - [x] Архив курсов доступен на мобильном; предупреждение `max_capacity` проверяется на уровне каждой даты.
 
 ### `P1-6` · Cheque Requisitions: авто-переход `Draft → Ready`, быстрый ввод Cheque/EFT ref при `Paid` и удаление из очереди
 - **Размер:** `S` · **Миграция БД:** Нет
@@ -241,9 +241,9 @@
   - В `Editor.tsx` добавить кнопку `×` на чипах очереди (с подтверждением, если были правки) и добавить `↑`/`↓`/`Enter` в `KnownSupplierPicker`.
 - **Файлы:** `frontend/src/components/ChequeRequisitions/useRequisitionExport.ts`, `frontend/src/components/ChequeRequisitions/HistoryTab.tsx`, `frontend/src/components/ChequeRequisitions/Editor.tsx`, `frontend/src/components/ChequeRequisitions.tsx`
 - **Чек-лист готовности:**
-  - [ ] Скачивание черновика автоматически переводит его в `Ready`.
-  - [ ] В `HistoryTab` можно отметить `Paid` и вписать номер чека/EFT без открытия редактора.
-  - [ ] Лишний файл удаляется из очереди в 1 клик.
+  - [x] Скачивание черновика автоматически переводит его в `Ready`.
+  - [x] В `HistoryTab` можно отметить `Paid` и вписать номер чека/EFT без открытия редактора.
+  - [x] Лишний файл удаляется из очереди в 1 клик.
 
 ---
 

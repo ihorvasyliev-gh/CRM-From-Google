@@ -72,7 +72,7 @@ const DEFAULT_FILTERS: TodoFilterState = {
 };
 
 const VALID_CATEGORY_FILTERS = new Set<string>(['all', ...TODO_CATEGORIES]);
-const VALID_FOCUS_FILTERS = new Set<string>(['all', 'in_progress', 'due_soon', 'pinned']);
+const VALID_FOCUS_FILTERS = new Set<string>(['all', 'in_progress', 'overdue', 'due_soon', 'pinned']);
 
 function isValidTodoFilters(value: unknown): value is TodoFilterState {
     if (!value || typeof value !== 'object') return false;
@@ -189,6 +189,14 @@ export default function Todos({
 
         if (navState.todoId) {
             selectTodo(navState.todoId);
+            return;
+        }
+        if (navState.todoFilter) {
+            if (navState.todoFilter === 'mine') {
+                setFilters(prev => ({ ...prev, tab: 'active', assignee: 'mine', focus: 'all' }));
+            } else {
+                setFilters(prev => ({ ...prev, tab: 'active', focus: navState.todoFilter as 'overdue' | 'due_soon' }));
+            }
             return;
         }
         if (navState.newTodo || navState.studentId) {

@@ -58,7 +58,9 @@ function CoursePill({ en, small = false, onNavigate }: { en: Enrollment; small?:
     return (
         <button
             type="button"
-            onClick={() => (en.courseId ? onNavigate?.('enrollments', { courseId: en.courseId }) : onNavigate?.('enrollments'))}
+            onClick={() => (en.courseId
+                ? onNavigate?.('enrollments', { courseId: en.courseId })
+                : onNavigate?.('enrollments'))}
             className={`status-pill-${en.status} inline-flex items-center gap-1.5 max-w-full rounded-full whitespace-nowrap hover:ring-2 hover:ring-brand-500/30 active:scale-95 transition-all cursor-pointer touch-manipulation ${
                 small ? 'text-xs px-2 py-0.5 font-medium' : 'text-xs px-2 py-0.5 font-semibold'
             }`}
@@ -212,6 +214,12 @@ export default function DashboardActivityFeed({
                                 type="search"
                                 value={search}
                                 onChange={e => onSearchChange(e.target.value)}
+                                onKeyDown={e => {
+                                    if (e.key === 'Escape' && search) {
+                                        e.preventDefault();
+                                        onSearchChange('');
+                                    }
+                                }}
                                 placeholder="Search student or course…"
                                 aria-label="Search activity"
                                 className="w-full h-9 pl-8 pr-8 rounded-xl bg-surface-elevated border border-border-subtle focus:border-brand-500/50 focus:ring-2 focus:ring-brand-500/20 outline-hidden text-[13px] text-primary placeholder:text-muted transition-all [&::-webkit-search-cancel-button]:hidden"

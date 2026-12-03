@@ -5,7 +5,7 @@ import type { EnrollmentRow } from './useEnrollments';
 import type { EnrollmentStatus } from '../lib/types';
 import type { ShowToast } from '../lib/toast';
 import { changeEnrollmentStatus } from '../lib/enrollmentStatus';
-import { undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
+import { registerBoardUndo, undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
 import { cancelListReload, restoreCachedRows } from '../lib/enrollmentCache';
 import { todayISO } from '../lib/dateUtils';
 import { fetchOptedOutEmails, partitionByOptOut, skippedNote } from '../lib/emailOptOut';
@@ -139,8 +139,10 @@ export function useBulkActions({
             }
             const removedCount = undoData.removed.length;
             const extra = removedCount > 0 ? `, removed ${removedCount} requested variant(s)` : '';
+            const runUndo = () => { void undo(); };
+            registerBoardUndo(runUndo, UNDO_TOAST_MS);
             showToast(`${updated.length} enrollment(s) → ${newStatus}${extra}`, 'success', {
-                action: { label: 'Undo', onClick: () => { void undo(); } },
+                action: { label: 'Undo', kind: 'undo', onClick: runUndo },
                 duration: UNDO_TOAST_MS,
             });
         },

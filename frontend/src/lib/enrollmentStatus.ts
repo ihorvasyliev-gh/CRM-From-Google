@@ -5,6 +5,7 @@
 // the same writes are made from here, one request at a time.
 import { supabase } from './supabase';
 import { todayISO } from './dateUtils';
+import { markLocalConfirmations } from './notificationCenter';
 import type { Enrollment, EnrollmentStatus } from './types';
 
 /** The columns a status change writes, and an undo puts back. */
@@ -150,6 +151,9 @@ export async function changeEnrollmentStatus<T extends ChangeRow>(
     status: EnrollmentStatus,
     dates: { confirmedDate?: string; invitedDate?: string } = {},
 ): Promise<StatusChangeResult<T>> {
+    if (status === 'confirmed') {
+        markLocalConfirmations(chosen.map(e => e.id));
+    }
     const { data, error } = await supabase.rpc('change_enrollment_status', {
         p_ids: chosen.map(e => e.id),
         p_status: status,

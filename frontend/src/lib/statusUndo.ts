@@ -9,6 +9,31 @@ import type { ShowToast } from './toast';
 /** How long a status change offers its Undo. */
 export const UNDO_TOAST_MS = 7000;
 
+interface ActiveBoardUndo {
+    run: () => void;
+    expiresAt: number;
+}
+
+let activeBoardUndo: ActiveBoardUndo | null = null;
+
+/** Registers the latest board Undo handler so Ctrl/Cmd+Z can trigger it while the toast is active. */
+export function registerBoardUndo(run: () => void, durationMs: number = UNDO_TOAST_MS): void {
+    activeBoardUndo = { run, expiresAt: Date.now() + durationMs };
+}
+
+/** Triggers the active board Undo handler if one is still within its window. Returns true if triggered. */
+export function triggerBoardUndo(): boolean {
+    if (!activeBoardUndo) return false;
+    if (Date.now() > activeBoardUndo.expiresAt) {
+        activeBoardUndo = null;
+        return false;
+    }
+    const fn = activeBoardUndo.run;
+    activeBoardUndo = null;
+    fn();
+    return true;
+}
+
 interface UndoStatusChange {
     queryClient: QueryClient;
     /** Updates the cached enrollment list */
