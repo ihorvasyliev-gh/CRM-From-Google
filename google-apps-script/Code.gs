@@ -34,8 +34,9 @@ var SCRIPT_LOCK_TIMEOUT_MS = 30000;       // 30 seconds lock wait
 var MAX_RETRIES = 3;
 var RETRY_BASE_DELAY_MS = 1000; // 1 second base, doubles on each retry
 
-// Global cache for Course Name -> ID mapping
+// Global cache for Course Name -> ID mapping (and metadata for active/archived matching)
 var COURSE_CACHE = {};
+var COURSE_META_CACHE = {};
 
 /**
  * Runs fn() while holding the script-wide lock so overlapping triggers or manual
@@ -46,6 +47,9 @@ function withScriptLock_(name, fn, options) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(SCRIPT_LOCK_TIMEOUT_MS)) {
     log_(name + ': could not acquire script lock within ' + (SCRIPT_LOCK_TIMEOUT_MS / 1000) + 's; skipping overlapping run.', opts.errorOnSkip ? 'ERROR' : 'WARN');
+    if (typeof opts.onSkip === 'function') {
+      try { opts.onSkip(); } catch (ignore) {}
+    }
     if (opts.toastOnSkip) {
       try {
         SpreadsheetApp.getActiveSpreadsheet().toast('Another CRM Sync job is already running. Please try again shortly.', 'CRM Sync');
@@ -61,10 +65,47 @@ function withScriptLock_(name, fn, options) {
   }
 }
 
+/**
+ * Schedules a single deduplicated 2-minute catch-up trigger when onFormSubmit
+ * hits a lock timeout (e.g. during an hourly CRM Mirror refresh).
+ */
+function scheduleRecentRetry_() {
+  try {
+    var existing = ScriptApp.getProjectTriggers();
+    for (var i = 0; i < existing.length; i++) {
+      if (existing[i].getHandlerFunction() === 'syncAllRecentRetry_') return;
+    }
+    ScriptApp.newTrigger('syncAllRecentRetry_')
+      .timeBased()
+      .after(2 * 60 * 1000)
+      .create();
+    log_('Scheduled one-shot syncAllRecentRetry_ in 2 minutes after lock contention.', 'WARN');
+  } catch (err) {
+    log_('Failed to schedule syncAllRecentRetry_: ' + err, 'ERROR');
+  }
+}
+
+/**
+ * One-shot retry handler created by scheduleRecentRetry_(). Cleans up its own trigger.
+ */
+function syncAllRecentRetry_(e) {
+  try {
+    var triggers = ScriptApp.getProjectTriggers();
+    for (var i = 0; i < triggers.length; i++) {
+      if ((e && e.triggerUid && triggers[i].getUniqueId() === e.triggerUid) ||
+          triggers[i].getHandlerFunction() === 'syncAllRecentRetry_') {
+        ScriptApp.deleteTrigger(triggers[i]);
+      }
+    }
+  } catch (ignore) {}
+  syncAllRecent();
+}
+
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('🔄 CRM Sync (v2.5)')
+    .createMenu('🔄 CRM Sync (v2.6)')
     .addItem('⬇️ Refresh CRM Mirror now', 'syncFromSupabase')
+    .addItem('🩺 Sync Health Check', 'runSyncHealthCheck')
     .addSeparator()
     .addItem('📞 Sync Missing Phone Numbers', 'syncMissingPhoneNumbers')
     .addItem('⬆️ Upload the last 20 to Supabase', 'syncAllRecent')
@@ -211,12 +252,15 @@ function getRowEmail_(row, headerMap) {
 
 /**
  * Triggered on Form Submit. Syncs just the new row.
+ * If another job holds the script lock, schedules a 2-minute one-shot retry so the submission is never missed.
  */
 function onFormSubmit(e) {
+  var startedAt = new Date().toISOString();
   withScriptLock_('onFormSubmit', function () {
     try {
       if (!e || !e.range) {
         log_('onFormSubmit: Event object or range is missing', 'WARN');
+        recordSyncRun_('onFormSubmit', 'warn', startedAt, { errorMessage: 'Missing event object or range' });
         return;
       }
       var sheet = e.range.getSheet();
@@ -227,32 +271,67 @@ function onFormSubmit(e) {
 
       warmUpCourseCache();
       var row = e.range.getRow();
-      syncRowsRange(sheet, row, row);
-      log_('onFormSubmit: row ' + row + ' synced', 'INFO');
+      var stats = syncRowsRange(sheet, row, row);
+      var status = stats.createdCourses.length > 0 ? 'warn' : 'ok';
+      log_('onFormSubmit: row ' + row + ' synced (' + stats.processedCount + ' processed)', 'INFO');
+      recordSyncRun_('onFormSubmit', status, startedAt, {
+        processedCount: stats.processedCount,
+        skippedCount: stats.skippedCount,
+        createdCourses: stats.createdCourses,
+        details: { row: row, enrollmentsUpserted: stats.enrollmentsCount }
+      });
     } catch (err) {
       log_('onFormSubmit error: ' + err + (err.stack ? '\nStack: ' + err.stack : ''), 'ERROR');
+      recordSyncRun_('onFormSubmit', 'error', startedAt, { errorMessage: String(err) });
     }
-  }, { errorOnSkip: true });
+  }, {
+    errorOnSkip: false,
+    onSkip: function () {
+      scheduleRecentRetry_();
+      recordSyncRun_('onFormSubmit', 'warn', startedAt, {
+        skippedCount: 1,
+        errorMessage: 'Lock busy; scheduled 2-minute catch-up retry'
+      });
+    }
+  });
 }
 
 /**
- * Triggers periodically or manually. Syncs recent entries.
+ * Triggers periodically (hourly safety net) or manually. Syncs the last 20 entries.
  */
 function syncAllRecent() {
+  var startedAt = new Date().toISOString();
   withScriptLock_('syncAllRecent', function () {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheet = ss.getSheetByName(SOURCE_SHEET_NAME);
-    if (!sheet) {
-      ss.toast('Sheet "' + SOURCE_SHEET_NAME + '" not found.', 'Error');
-      return;
-    }
+    try {
+      var ss = SpreadsheetApp.getActiveSpreadsheet();
+      var sheet = ss.getSheetByName(SOURCE_SHEET_NAME);
+      if (!sheet) {
+        ss.toast('Sheet "' + SOURCE_SHEET_NAME + '" not found.', 'Error');
+        recordSyncRun_('syncAllRecent', 'error', startedAt, { errorMessage: 'Source sheet not found: ' + SOURCE_SHEET_NAME });
+        return;
+      }
 
-    var lastRow = sheet.getLastRow();
-    if (lastRow < 2) return;
-    warmUpCourseCache();
-    var startRow = Math.max(2, lastRow - 20);
-    syncRowsRange(sheet, startRow, lastRow);
-    ss.toast('The last rows have been uploaded to Supabase!', 'CRM Sync');
+      var lastRow = sheet.getLastRow();
+      if (lastRow < 2) {
+        recordSyncRun_('syncAllRecent', 'ok', startedAt, { processedCount: 0 });
+        return;
+      }
+      warmUpCourseCache();
+      var startRow = Math.max(2, lastRow - 20);
+      var stats = syncRowsRange(sheet, startRow, lastRow);
+      var status = stats.createdCourses.length > 0 ? 'warn' : 'ok';
+      recordSyncRun_('syncAllRecent', status, startedAt, {
+        processedCount: stats.processedCount,
+        skippedCount: stats.skippedCount,
+        createdCourses: stats.createdCourses,
+        details: { startRow: startRow, endRow: lastRow, enrollmentsUpserted: stats.enrollmentsCount }
+      });
+      ss.toast('The last rows have been uploaded to Supabase!', 'CRM Sync');
+    } catch (err) {
+      log_('syncAllRecent error: ' + err + (err.stack ? '\nStack: ' + err.stack : ''), 'ERROR');
+      recordSyncRun_('syncAllRecent', 'error', startedAt, { errorMessage: String(err) });
+      throw err;
+    }
   }, { toastOnSkip: true });
 }
 
@@ -283,18 +362,21 @@ function resumeSyncAllRowsBatched(e) {
  * Manual/Resumable Trigger. Syncs ALL rows in batches safely.
  */
 function syncAllRowsBatched() {
+  var startedAt = new Date().toISOString();
   withScriptLock_('syncAllRowsBatched', function () {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName(SOURCE_SHEET_NAME);
 
     if (!sheet) {
       ss.toast('Sheet "' + SOURCE_SHEET_NAME + '" not found.', 'Error');
+      recordSyncRun_('syncAllRowsBatched', 'error', startedAt, { errorMessage: 'Source sheet not found: ' + SOURCE_SHEET_NAME });
       return;
     }
 
     var lastRow = sheet.getLastRow();
     if (lastRow < 2) {
       ss.toast('No data to download.', 'CRM Sync');
+      recordSyncRun_('syncAllRowsBatched', 'ok', startedAt, { processedCount: 0 });
       return;
     }
 
@@ -312,6 +394,9 @@ function syncAllRowsBatched() {
 
     var failedBatches = 0;
     var MAX_CONSECUTIVE_FAILURES = 3;
+    var totalProcessed = 0;
+    var totalSkipped = 0;
+    var createdMap = {};
 
     for (var r = startRow; r <= lastRow; r += BATCH_SIZE) {
       if (Date.now() - START_TIME > MAX_EXECUTION_TIME) {
@@ -322,13 +407,24 @@ function syncAllRowsBatched() {
           .after(60 * 1000) // Resume in 1 minute
           .create();
 
+        recordSyncRun_('syncAllRowsBatched', 'ok', startedAt, {
+          processedCount: totalProcessed,
+          skippedCount: totalSkipped,
+          createdCourses: Object.keys(createdMap),
+          details: { pausedAtRow: r, lastRow: lastRow }
+        });
         ss.toast('Pause on line ' + r + ' — will continue in 1 min', 'CRM Sync Pause');
         return;
       }
 
       var endRow = Math.min(r + BATCH_SIZE - 1, lastRow);
       try {
-        syncRowsRange(sheet, r, endRow);
+        var batchStats = syncRowsRange(sheet, r, endRow);
+        totalProcessed += batchStats.processedCount;
+        totalSkipped += batchStats.skippedCount;
+        for (var ci = 0; ci < batchStats.createdCourses.length; ci++) {
+          createdMap[batchStats.createdCourses[ci]] = true;
+        }
         ss.toast('Lines ' + r + ' – ' + endRow + ' of ' + lastRow, 'CRM Sync');
         failedBatches = 0;
         Utilities.sleep(500);
@@ -343,6 +439,12 @@ function syncAllRowsBatched() {
             .timeBased()
             .after(2 * 60 * 1000)
             .create();
+          recordSyncRun_('syncAllRowsBatched', 'error', startedAt, {
+            processedCount: totalProcessed,
+            skippedCount: totalSkipped,
+            createdCourses: Object.keys(createdMap),
+            errorMessage: 'Paused after 3 consecutive errors at row ' + r + ': ' + String(err)
+          });
           ss.toast('Too many errors. Pausing at line ' + r + ', will retry in 2 min.', 'CRM Sync Error');
           return;
         }
@@ -350,19 +452,28 @@ function syncAllRowsBatched() {
     }
 
     scriptProps.deleteProperty('SYNC_START_ROW');
+    var allCreated = Object.keys(createdMap);
+    recordSyncRun_('syncAllRowsBatched', allCreated.length > 0 ? 'warn' : 'ok', startedAt, {
+      processedCount: totalProcessed,
+      skippedCount: totalSkipped,
+      createdCourses: allCreated,
+      details: { startRow: startRow, lastRow: lastRow }
+    });
     ss.toast('Finished! All ' + lastRow + ' rows synced.', 'CRM Sync ✅');
   }, { toastOnSkip: true });
 }
 
 /**
  * Core Logic: Syncs a range of rows using Batch Upserts with dynamic headers.
+ * Returns { processedCount, skippedCount, enrollmentsCount, createdCourses }.
  */
 function syncRowsRange(sheet, startRow, endRow) {
-  if (startRow > endRow) return;
+  var emptyStats = { processedCount: 0, skippedCount: 0, enrollmentsCount: 0, createdCourses: [] };
+  if (startRow > endRow) return emptyStats;
   
   var numRows = endRow - startRow + 1;
   var numCols = sheet.getLastColumn();
-  if (numCols < 3) return;
+  if (numCols < 3) return emptyStats;
 
   var rangeValues = sheet.getRange(startRow, 1, numRows, numCols).getValues();
   var headers = sheet.getRange(1, 1, 1, numCols).getValues()[0].map(String);
@@ -370,11 +481,15 @@ function syncRowsRange(sheet, startRow, endRow) {
 
   var studentsToUpsert = [];
   var rowMap = [];
+  var skippedCount = 0;
 
   for (var i = 0; i < rangeValues.length; i++) {
     var rowData = rangeValues[i];
     var eMail = getRowEmail_(rowData, headerMap);
-    if (!eMail) continue;
+    if (!eMail) {
+      skippedCount++;
+      continue;
+    }
 
     var fName = headerMap.firstName !== -1 ? String(rowData[headerMap.firstName] || "").trim() : "";
     var lName = headerMap.lastName !== -1 ? String(rowData[headerMap.lastName] || "").trim() : "";
@@ -403,7 +518,9 @@ function syncRowsRange(sheet, startRow, endRow) {
     });
   }
 
-  if (studentsToUpsert.length === 0) return;
+  if (studentsToUpsert.length === 0) {
+    return { processedCount: 0, skippedCount: skippedCount, enrollmentsCount: 0, createdCourses: [] };
+  }
 
   resubscribeReRegisteredEmails_(rowMap);
 
@@ -523,6 +640,7 @@ function syncRowsRange(sheet, startRow, endRow) {
 
   var enrollmentsToUpsert = [];
   var enrollmentKeys = {};
+  var createdCoursesMap = {};
 
   for (var m = 0; m < rowMap.length; m++) {
     var mapItem = rowMap[m];
@@ -537,7 +655,7 @@ function syncRowsRange(sheet, startRow, endRow) {
       var strVal = String(mapItem.rowData[col] || '').trim();
       if (!strVal || strVal.indexOf('@') !== -1) continue; // empty, or an email typed into a course column
 
-      var cId = getCourseId(courseName);
+      var cId = getCourseId(courseName, createdCoursesMap);
       if (!cId) continue;
       var activeInCourse = activeEnrollment[sId + "_" + cId];
       if (activeInCourse && activeInCourse.movedOn) {
@@ -582,6 +700,13 @@ function syncRowsRange(sheet, startRow, endRow) {
       throw new Error('Failed to upsert enrollments for rows ' + startRow + '-' + endRow + '.');
     }
   }
+
+  return {
+    processedCount: rowMap.length,
+    skippedCount: skippedCount,
+    enrollmentsCount: enrollmentsToUpsert.length,
+    createdCourses: Object.keys(createdCoursesMap)
+  };
 }
 
 /**
@@ -623,6 +748,53 @@ function resubscribeReRegisteredEmails_(rowMap) {
 // ==========================================
 
 /**
+ * Best-effort write to public.sync_runs (migration 107) for CRM observability.
+ * Never throws so missing migration 107 or transient issues never break sync.
+ */
+function recordSyncRun_(jobName, status, startedAt, metrics) {
+  try {
+    var m = metrics || {};
+    var payload = {
+      job_name: jobName,
+      status: status || 'ok',
+      started_at: startedAt || new Date().toISOString(),
+      finished_at: new Date().toISOString(),
+      processed_count: m.processedCount || 0,
+      skipped_count: m.skippedCount || 0,
+      error_message: m.errorMessage ? String(m.errorMessage).substring(0, 1000) : null,
+      created_courses: Array.isArray(m.createdCourses) ? m.createdCourses : [],
+      details: m.details || {}
+    };
+    _fetch('sync_runs', 'post', payload, { 'Prefer': 'return=minimal' });
+  } catch (ignore) {}
+}
+
+/**
+ * Sends a throttled warning email to ALERT_EMAIL (if configured) for notable events
+ * such as auto-creating a course from a renamed Google Form header.
+ */
+function sendWarnAlert_(tag, message) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var alertEmail = (props.getProperty('ALERT_EMAIL') || '').trim();
+    if (!alertEmail) return;
+    var key = 'LAST_WARN_ALERT_' + String(tag || 'GEN').replace(/[^A-Z0-9_]/gi, '_').toUpperCase();
+    var nowMs = Date.now();
+    var lastRaw = props.getProperty(key);
+    var lastMs = lastRaw ? parseInt(lastRaw, 10) : 0;
+    if (lastMs && !isNaN(lastMs) && (nowMs - lastMs) < 30 * 60 * 1000) return;
+    props.setProperty(key, String(nowMs));
+    var ssName = '';
+    try { ssName = SpreadsheetApp.getActiveSpreadsheet().getName(); } catch (ignore) {}
+    MailApp.sendEmail({
+      to: alertEmail,
+      subject: '[CRM Sync NOTICE: ' + tag + ']' + (ssName ? ' ' + ssName : ''),
+      body: message + '\n\n(Generated at ' + new Date().toISOString() + '. Further notices for this category are throttled for 30 minutes.)'
+    });
+  } catch (ignore) {}
+}
+
+/**
  * Builds a URL-encoded PostgREST in.(...) list. Every value is double-quoted,
  * so a comma, parenthesis or quote typed into a form field can't break the filter.
  */
@@ -633,14 +805,15 @@ function pgrstInList_(values) {
 }
 
 /**
- * Fetches every row of a table, 1000 at a time. Ordered by id so pages never
- * overlap or skip rows. Returns null if any page fails, never a partial list.
+ * Fetches every row of a table, 1000 at a time. Ordered by orderBy (defaults to id)
+ * so pages never overlap or skip rows. Returns null if any page fails, never a partial list.
  */
-function _fetchAll(endpoint, selectQuery) {
+function _fetchAll(endpoint, selectQuery, orderBy) {
+  var orderCol = orderBy || 'id';
   var allData = [];
   var limit = 1000;
   for (var offset = 0; ; offset += limit) {
-    var res = _fetch(endpoint + '?' + selectQuery + '&order=id', 'get', null, {
+    var res = _fetch(endpoint + '?' + selectQuery + '&order=' + encodeURIComponent(orderCol), 'get', null, {
       'Range-Unit': 'items',
       'Range': offset + '-' + (offset + limit - 1)
     });
@@ -689,27 +862,59 @@ function cleanVariant_(courseName, variant) {
 }
 
 function warmUpCourseCache() {
-  var allCourses = _fetchAll('courses', 'select=id,name');
+  COURSE_CACHE = {};
+  COURSE_META_CACHE = {};
+  var allCourses = _fetchAll('courses', 'select=id,name,archived_at');
+  if (allCourses === null) {
+    // Pre-migration 100 fallback (archived_at column not yet present)
+    allCourses = _fetchAll('courses', 'select=id,name');
+  }
   if (allCourses) {
     for (var i = 0; i < allCourses.length; i++) {
-      COURSE_CACHE[normalizeCourseName_(allCourses[i].name)] = allCourses[i].id;
+      var c = allCourses[i];
+      var norm = normalizeCourseName_(c.name);
+      if (!norm) continue;
+      var lower = norm.toLowerCase();
+      var existing = COURSE_META_CACHE[lower];
+      // Active courses always take precedence over archived ones with the same normalized name
+      if (!existing || (existing.archived_at && !c.archived_at)) {
+        COURSE_CACHE[norm] = c.id;
+        COURSE_META_CACHE[lower] = { id: c.id, name: c.name, archived_at: c.archived_at || null };
+      }
     }
   }
 }
 
 /**
- * Gets a course ID by name, creating the course if it doesn't exist yet.
+ * Gets a course ID by name (matching active courses case-insensitively first),
+ * warning if matching an archived course, and alerting if auto-creating a new course.
  */
-function getCourseId(name) {
+function getCourseId(name, createdCoursesOut) {
   var normalized = normalizeCourseName_(name);
-  // Re-check after whitespace cleanup so an odd "First Name" header never becomes a course.
+  // Re-check after whitespace cleanup so an odd "First Name" header never becomes a course.
   if (isNonCourseHeader_(normalized)) return null;
+  var lower = normalized.toLowerCase();
+
+  var cachedMeta = COURSE_META_CACHE[lower];
+  if (cachedMeta) {
+    if (cachedMeta.archived_at) {
+      log_('Form column "' + normalized + '" matched ARCHIVED course "' + cachedMeta.name + '" (id: ' + cachedMeta.id + '). Update the Google Form or restore the course.', 'WARN');
+      sendWarnAlert_('ARCHIVED COURSE', 'Google Form column "' + normalized + '" matched archived course "' + cachedMeta.name + '". Check if the form still lists an archived course.');
+    }
+    return cachedMeta.id;
+  }
   if (COURSE_CACHE[normalized]) return COURSE_CACHE[normalized];
   
-  var res = _fetch('courses?name=eq.' + encodeURIComponent(normalized), 'get');
+  var res = _fetch('courses?select=id,name,archived_at&name=eq.' + encodeURIComponent(normalized), 'get');
+  if (res === null) {
+    // Fallback if archived_at column doesn't exist
+    res = _fetch('courses?select=id,name&name=eq.' + encodeURIComponent(normalized), 'get');
+  }
   if (res && res.length > 0) {
-    COURSE_CACHE[normalized] = res[0].id;
-    return res[0].id;
+    var exact = res.filter(function (c) { return !c.archived_at; })[0] || res[0];
+    COURSE_CACHE[normalized] = exact.id;
+    COURSE_META_CACHE[lower] = { id: exact.id, name: exact.name, archived_at: exact.archived_at || null };
+    return exact.id;
   }
   
   if (res === null) {
@@ -717,11 +922,16 @@ function getCourseId(name) {
     return null;
   }
   
-  var fuzzyRes = _fetch('courses?name=ilike.' + encodeURIComponent(normalized), 'get');
+  var fuzzyRes = _fetch('courses?select=id,name,archived_at&name=ilike.' + encodeURIComponent(normalized), 'get');
+  if (fuzzyRes === null) {
+    fuzzyRes = _fetch('courses?select=id,name&name=ilike.' + encodeURIComponent(normalized), 'get');
+  }
   if (fuzzyRes && fuzzyRes.length > 0) {
-    COURSE_CACHE[normalized] = fuzzyRes[0].id;
-    Logger.log('Fuzzy-matched course "' + normalized + '" → existing "' + fuzzyRes[0].name + '" (id: ' + fuzzyRes[0].id + ')');
-    return fuzzyRes[0].id;
+    var matched = fuzzyRes.filter(function (c) { return !c.archived_at; })[0] || fuzzyRes[0];
+    COURSE_CACHE[normalized] = matched.id;
+    COURSE_META_CACHE[lower] = { id: matched.id, name: matched.name, archived_at: matched.archived_at || null };
+    Logger.log('Fuzzy-matched course "' + normalized + '" → existing "' + matched.name + '" (id: ' + matched.id + ')');
+    return matched.id;
   }
   
   if (fuzzyRes === null) {
@@ -729,11 +939,18 @@ function getCourseId(name) {
     return null;
   }
   
-  Logger.log('Creating NEW course: "' + normalized + '" (no existing match found)');
+  log_('Creating NEW course from Google Form header: "' + normalized + '" (no existing match found)', 'WARN');
   var newCourse = _fetch('courses', 'post', { name: normalized }, { 'Prefer': 'return=representation' });
   var id = newCourse && newCourse.length > 0 ? newCourse[0].id : null;
   if (id) {
     COURSE_CACHE[normalized] = id;
+    COURSE_META_CACHE[lower] = { id: id, name: normalized, archived_at: null };
+    if (createdCoursesOut) createdCoursesOut[normalized] = true;
+    sendWarnAlert_(
+      'NEW COURSE CREATED',
+      'CRM Sync auto-created a new course from a Google Form header:\n\n  "' + normalized + '"\n\n' +
+      'If someone renamed a Google Form question, merge or rename this course in the CRM Courses tab.'
+    );
   }
   return id;
 }
@@ -939,7 +1156,7 @@ function normalizePhone(phone) {
 
 // One row per enrollment; students with no enrollments get one row too.
 // This list is the single source of truth for column order, header, width and format.
-// r = { s: student, e: enrollment ({} when none), flags: [...], tz: spreadsheet time zone }
+// r = { s: student, e: enrollment ({} when none), flags: [...], unsubscribed: bool, session: {...}|null, nowMs: number, tz: spreadsheet time zone }
 var MIRROR_COLUMNS = [
   { title: 'Course',                width: 200, value: function (r) { return r.e.course ? r.e.course.name : ''; } },
   { title: 'Variant',               width: 90,  center: true, value: function (r) { return r.e.course_variant || ''; } },
@@ -948,12 +1165,15 @@ var MIRROR_COLUMNS = [
   { title: 'First Name',            width: 120, bold: true,   value: function (r) { return r.s.first_name || ''; } },
   { title: 'Last Name',             width: 130, bold: true,   value: function (r) { return r.s.last_name || ''; } },
   { title: 'Email',                 width: 220, value: function (r) { return r.s.email || ''; } },
+  { title: 'Unsubscribed',          width: 100, center: true, value: function (r) { return r.unsubscribed ? 'Yes' : ''; } },
   { title: 'Mobile',                width: 130, value: function (r) { return r.s.phone || ''; } },
   { title: 'Flags',                 width: 200, value: function (r) { return buildFlagsSummary_(r.flags); } },
   { title: 'Notes',                 width: 220, value: function (r) { return r.e.notes || ''; } },
   { title: 'Course Date',           width: 105, date: true, value: function (r) { return toSheetDate_(r.e.invited_date, r.tz); } },
   { title: 'Invited Dates',         width: 170, value: function (r) { return formatInvitedDates_(r.e.invited_dates); } },
+  { title: 'Invite Expiry',         width: 130, center: true, value: function (r) { return formatInviteExpiry_(r.e, r.nowMs); } },
   { title: 'Confirmed',             width: 105, date: true, value: function (r) { return toSheetDate_(r.e.confirmed_date, r.tz); } },
+  { title: 'Session Time & Venue',  width: 220, value: function (r) { return formatSessionVenue_(r.session); } },
   { title: 'Completed',             width: 105, date: true, value: function (r) { return toSheetDate_(r.e.completed_date, r.tz); } },
   { title: 'Completion Request',    width: 125, center: true, value: function (r) { return formatCompletionRequest_(r.e.completion_request_status); } },
   { title: 'Excluded from Reports', width: 120, center: true, value: function (r) { return r.e.exclude_from_reports ? 'Yes' : ''; } },
@@ -995,6 +1215,37 @@ function formatCompletionRequest_(status) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+function formatInviteExpiry_(e, nowMs) {
+  if (!e || e.status !== 'invited' || !e.invited_at) return '';
+  var invitedMs = Date.parse(e.invited_at);
+  if (isNaN(invitedMs)) return '';
+  var limitDays = (e.response_days != null && Number(e.response_days) > 0) ? Number(e.response_days) : 7;
+  var deadlineMs = invitedMs + limitDays * 24 * 60 * 60 * 1000;
+  var diffMs = deadlineMs - nowMs;
+  if (diffMs <= 0) {
+    var overdueDays = Math.max(1, Math.floor(Math.abs(diffMs) / (24 * 60 * 60 * 1000)));
+    return 'Expired (' + overdueDays + 'd ago)';
+  }
+  var hoursLeft = Math.ceil(diffMs / (60 * 60 * 1000));
+  if (hoursLeft <= 48) return 'Due in ' + hoursLeft + 'h';
+  var daysLeft = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+  return daysLeft + 'd left';
+}
+
+function formatSessionVenue_(session) {
+  if (!session) return '';
+  var parts = [];
+  var st = session.start_time ? String(session.start_time).slice(0, 5) : '';
+  var en = session.end_time ? String(session.end_time).slice(0, 5) : '';
+  if (st && en) parts.push(st + '–' + en);
+  else if (st) parts.push(st);
+  if (session.location) parts.push(String(session.location).trim());
+  if (Array.isArray(session.days) && session.days.length > 1) {
+    parts.push(session.days.length + ' days');
+  }
+  return parts.join(' · ');
+}
+
 /**
  * Supabase date ('2026-09-25') or timestamp → Sheets date serial number.
  * A real date (not text) sorts and filters correctly and never shifts a day between time zones.
@@ -1023,49 +1274,81 @@ function buildFlagsSummary_(flags) {
  * If any download fails, the sheet is left as it was.
  */
 function syncFromSupabase() {
+  var startedAt = new Date().toISOString();
   withScriptLock_('syncFromSupabase', function () {
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
-    var sheet = ss.getSheetByName(MIRROR_SHEET_NAME) || ss.insertSheet(MIRROR_SHEET_NAME);
-    ss.toast('Downloading data from Supabase...', 'CRM Mirror');
+    try {
+      var ss = SpreadsheetApp.getActiveSpreadsheet();
+      var sheet = ss.getSheetByName(MIRROR_SHEET_NAME) || ss.insertSheet(MIRROR_SHEET_NAME);
+      ss.toast('Downloading data from Supabase...', 'CRM Mirror');
 
-    var students = _fetchAll('students', 'select=id,first_name,last_name,email,phone,address,eircode,dob,created_at');
-    var enrollments = students && _fetchAll('enrollments',
-      'select=id,student_id,status,course_variant,is_priority,notes,invited_date,invited_dates,confirmed_date,completed_date,completion_request_status,exclude_from_reports,created_at,course:courses(name)');
-    var flags = enrollments && _fetchAll('student_flags', 'select=id,student_id,comment,course:courses(name)');
-    if (!flags) {
-      log_('CRM Mirror: download from Supabase failed, sheet left unchanged', 'ERROR');
-      ss.toast('Could not download from Supabase. The sheet was left unchanged; details in SystemLogs.', 'CRM Mirror ❌');
-      return;
+      var students = _fetchAll('students', 'select=id,first_name,last_name,email,phone,address,eircode,dob,created_at');
+      var enrollments = students && _fetchAll('enrollments',
+        'select=id,student_id,course_id,status,course_variant,is_priority,notes,invited_date,invited_dates,invited_at,response_days,confirmed_date,completed_date,completion_request_status,exclude_from_reports,created_at,course:courses(name)');
+      var flags = enrollments && _fetchAll('student_flags', 'select=id,student_id,comment,course:courses(name)');
+      if (!flags) {
+        log_('CRM Mirror: download from Supabase failed, sheet left unchanged', 'ERROR');
+        recordSyncRun_('syncFromSupabase', 'error', startedAt, { errorMessage: 'Failed to download students, enrollments, or flags from Supabase' });
+        ss.toast('Could not download from Supabase. The sheet was left unchanged; details in SystemLogs.', 'CRM Mirror ❌');
+        return;
+      }
+
+      // Optional enrichment tables (gracefully empty if older migrations haven't been run)
+      var optOuts = _fetchAll('email_opt_outs', 'select=email', 'email') || [];
+      var inviteDates = _fetchAll('invite_dates', 'select=course_id,invite_date,start_time,end_time,location,days') || [];
+
+      var optOutSet = {};
+      optOuts.forEach(function (o) {
+        if (o && o.email) optOutSet[String(o.email).trim().toLowerCase()] = true;
+      });
+      var sessionByKey = {};
+      inviteDates.forEach(function (s) {
+        if (s && s.course_id && s.invite_date) {
+          sessionByKey[s.course_id + '|' + String(s.invite_date).slice(0, 10)] = s;
+        }
+      });
+
+      var tz = ss.getSpreadsheetTimeZone();
+      var nowMs = Date.now();
+      var studentById = {}, flagsByStudent = {}, enrolled = {};
+      students.forEach(function (s) { studentById[s.id] = s; });
+      flags.forEach(function (f) { (flagsByStudent[f.student_id] = flagsByStudent[f.student_id] || []).push(f); });
+
+      // Course A→Z, then board order (Requested → … → Rejected), then newest first.
+      enrollments.sort(function (a, b) {
+        var an = a.course ? a.course.name : '', bn = b.course ? b.course.name : '';
+        return an.localeCompare(bn) ||
+          STATUS_ORDER_.indexOf(statusLabel_(a.status)) - STATUS_ORDER_.indexOf(statusLabel_(b.status)) ||
+          String(b.created_at || '').localeCompare(String(a.created_at || ''));
+      });
+
+      var records = enrollments.map(function (e) {
+        enrolled[e.student_id] = true;
+        return { s: studentById[e.student_id] || {}, e: e };
+      });
+      students.forEach(function (s) {
+        if (!enrolled[s.id]) records.push({ s: s, e: {} });
+      });
+      var rows = records.map(function (r) {
+        r.flags = flagsByStudent[r.s.id || r.e.student_id];
+        r.unsubscribed = Boolean(r.s.email && optOutSet[String(r.s.email).trim().toLowerCase()]);
+        var sessDate = r.e.confirmed_date || r.e.invited_date || r.e.completed_date || '';
+        r.session = (r.e.course_id && sessDate) ? (sessionByKey[r.e.course_id + '|' + String(sessDate).slice(0, 10)] || null) : null;
+        r.nowMs = nowMs;
+        r.tz = tz;
+        return MIRROR_COLUMNS.map(function (col) { return col.value(r); });
+      });
+
+      writeMirror_(sheet, rows, tz);
+      recordSyncRun_('syncFromSupabase', 'ok', startedAt, {
+        processedCount: rows.length,
+        details: { enrollments: enrollments.length, students: students.length, optOuts: optOuts.length, sessions: inviteDates.length }
+      });
+      ss.toast('✅ ' + enrollments.length + ' enrollments, ' + students.length + ' students', 'CRM Mirror');
+    } catch (err) {
+      log_('syncFromSupabase error: ' + err + (err.stack ? '\nStack: ' + err.stack : ''), 'ERROR');
+      recordSyncRun_('syncFromSupabase', 'error', startedAt, { errorMessage: String(err) });
+      throw err;
     }
-
-    var tz = ss.getSpreadsheetTimeZone();
-    var studentById = {}, flagsByStudent = {}, enrolled = {};
-    students.forEach(function (s) { studentById[s.id] = s; });
-    flags.forEach(function (f) { (flagsByStudent[f.student_id] = flagsByStudent[f.student_id] || []).push(f); });
-
-    // Course A→Z, then board order (Requested → … → Rejected), then newest first.
-    enrollments.sort(function (a, b) {
-      var an = a.course ? a.course.name : '', bn = b.course ? b.course.name : '';
-      return an.localeCompare(bn) ||
-        STATUS_ORDER_.indexOf(statusLabel_(a.status)) - STATUS_ORDER_.indexOf(statusLabel_(b.status)) ||
-        String(b.created_at || '').localeCompare(String(a.created_at || ''));
-    });
-
-    var records = enrollments.map(function (e) {
-      enrolled[e.student_id] = true;
-      return { s: studentById[e.student_id] || {}, e: e };
-    });
-    students.forEach(function (s) {
-      if (!enrolled[s.id]) records.push({ s: s, e: {} });
-    });
-    var rows = records.map(function (r) {
-      r.flags = flagsByStudent[r.s.id || r.e.student_id];
-      r.tz = tz;
-      return MIRROR_COLUMNS.map(function (col) { return col.value(r); });
-    });
-
-    writeMirror_(sheet, rows, tz);
-    ss.toast('✅ ' + enrollments.length + ' enrollments, ' + students.length + ' students', 'CRM Mirror');
   }, { toastOnSkip: true });
 }
 
@@ -1160,6 +1443,12 @@ function applyMirrorRules_(sheet, bodyRows) {
     .setBackground('#fff3e0').setFontColor('#e65100').setBold(true).setRanges([body('Flags')]).build());
   rules.push(SpreadsheetApp.newConditionalFormatRule().whenCellNotEmpty()
     .setBackground('#fff8e1').setRanges([body('Priority')]).build());
+  rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('Yes')
+    .setBackground('#ffebee').setFontColor('#c62828').setBold(true).setRanges([body('Unsubscribed')]).build());
+  rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('Expired')
+    .setBackground('#ffebee').setFontColor('#c62828').setBold(true).setRanges([body('Invite Expiry')]).build());
+  rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('Due in')
+    .setBackground('#fff8e1').setFontColor('#e65100').setBold(true).setRanges([body('Invite Expiry')]).build());
 
   // Fade rows that are no longer active so the live pipeline stands out.
   rules.push(SpreadsheetApp.newConditionalFormatRule()
@@ -1172,22 +1461,147 @@ function applyMirrorRules_(sheet, bodyRows) {
 
 
 // ==========================================
-// SETUP & TRIGGERS
+// SETUP, TRIGGERS & HEALTH CHECK
 // ==========================================
+
+var MANAGED_TRIGGERS_ = {
+  syncFromSupabase: true,
+  onFormSubmit: true,
+  syncAllRecent: true,
+  syncAllRecentRetry_: true
+};
 
 function setupTriggers() {
   var triggers = ScriptApp.getProjectTriggers();
+  // Only delete known managed triggers so an in-progress resumeSyncAllRowsBatched trigger is preserved.
   for (var i = 0; i < triggers.length; i++) {
-    ScriptApp.deleteTrigger(triggers[i]);
+    if (MANAGED_TRIGGERS_[triggers[i].getHandlerFunction()]) {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
   }
   
   // Supabase → CRM Mirror every hour
   ScriptApp.newTrigger('syncFromSupabase').timeBased().everyHours(1).create();
 
+  // Hourly Form → Supabase safety net for the last 20 responses
+  ScriptApp.newTrigger('syncAllRecent').timeBased().everyHours(1).create();
+
   // Form → Supabase on every new answer
   ScriptApp.newTrigger('onFormSubmit').forSpreadsheet(SpreadsheetApp.getActiveSpreadsheet()).onFormSubmit().create();
 
-  SpreadsheetApp.getActiveSpreadsheet().toast('Hourly mirror refresh and form-submit sync are on.', 'CRM Setup ✅');
+  SpreadsheetApp.getActiveSpreadsheet().toast('Hourly mirror refresh, hourly catch-up, and form-submit sync are on.', 'CRM Setup ✅');
+}
+
+/**
+ * Interactive diagnostic check from the CRM Sync menu: verifies Script Properties,
+ * active triggers, Supabase connectivity, latest sync_runs telemetry, and recent SystemLogs errors.
+ */
+function runSyncHealthCheck() {
+  var startedAt = new Date().toISOString();
+  var ui = SpreadsheetApp.getUi();
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var props = PropertiesService.getScriptProperties();
+  var lines = [];
+  var hasErrors = false;
+  var hasWarnings = false;
+
+  // 1. Script Properties
+  var url = (props.getProperty('SUPABASE_URL') || '').trim();
+  var key = (props.getProperty('SUPABASE_KEY') || '').trim();
+  var alertEmail = (props.getProperty('ALERT_EMAIL') || '').trim();
+  if (url && key) {
+    lines.push('✅ Script Properties: SUPABASE_URL & SUPABASE_KEY configured');
+  } else {
+    hasErrors = true;
+    lines.push('❌ Script Properties: Missing ' + (!url ? 'SUPABASE_URL ' : '') + (!key ? 'SUPABASE_KEY' : ''));
+  }
+  lines.push(alertEmail ? '✅ Alert email: ' + alertEmail : '⚠️ Alert email (ALERT_EMAIL) not set');
+  if (!alertEmail) hasWarnings = true;
+
+  // 2. Active triggers
+  var triggers = ScriptApp.getProjectTriggers();
+  var activeHandlers = {};
+  for (var i = 0; i < triggers.length; i++) {
+    activeHandlers[triggers[i].getHandlerFunction()] = true;
+  }
+  var requiredTriggers = ['onFormSubmit', 'syncFromSupabase', 'syncAllRecent'];
+  var missingTriggers = requiredTriggers.filter(function (fn) { return !activeHandlers[fn]; });
+  if (missingTriggers.length === 0) {
+    lines.push('✅ Automation triggers: all 3 active (' + requiredTriggers.join(', ') + ')');
+  } else {
+    hasWarnings = true;
+    lines.push('⚠️ Missing triggers: ' + missingTriggers.join(', ') + ' — run Settings: Triggers');
+  }
+
+  // 3. Supabase connectivity + sync_runs observability
+  var dbConnected = false;
+  var syncRunsAvailable = false;
+  if (url && key) {
+    try {
+      var probe = _fetch('courses?select=id&limit=1', 'get');
+      if (Array.isArray(probe)) {
+        dbConnected = true;
+        lines.push('✅ Supabase connection: reachable');
+      } else {
+        hasErrors = true;
+        lines.push('❌ Supabase connection: request failed (check SUPABASE_URL / SUPABASE_KEY)');
+      }
+    } catch (connErr) {
+      hasErrors = true;
+      lines.push('❌ Supabase connection error: ' + String(connErr).substring(0, 120));
+    }
+
+    if (dbConnected) {
+      var recentRuns = _fetch('sync_runs?select=job_name,status,started_at&order=started_at.desc&limit=3', 'get');
+      if (Array.isArray(recentRuns)) {
+        syncRunsAvailable = true;
+        if (recentRuns.length > 0) {
+          lines.push('✅ Sync telemetry (sync_runs): active (latest: ' + recentRuns[0].job_name + ' · ' + recentRuns[0].status + ')');
+        } else {
+          lines.push('✅ Sync telemetry (sync_runs): ready (first run will be logged now)');
+        }
+      } else {
+        hasWarnings = true;
+        lines.push('⚠️ Sync telemetry table (sync_runs) not found — run supabase/107_sync_runs_observability.sql');
+      }
+    }
+  }
+
+  // 4. Recent ERROR rows in SystemLogs (last 24h)
+  var recentErrors = 0;
+  try {
+    var logSheet = ss.getSheetByName('SystemLogs');
+    if (logSheet && logSheet.getLastRow() > 1) {
+      var start = Math.max(2, logSheet.getLastRow() - 100);
+      var rows = logSheet.getRange(start, 1, logSheet.getLastRow() - start + 1, 2).getValues();
+      var cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      for (var r = 0; r < rows.length; r++) {
+        var ts = rows[r][0] instanceof Date ? rows[r][0].getTime() : Date.parse(String(rows[r][0]));
+        if (String(rows[r][1]) === 'ERROR' && !isNaN(ts) && ts >= cutoff) recentErrors++;
+      }
+    }
+  } catch (ignore) {}
+  if (recentErrors > 0) {
+    hasWarnings = true;
+    lines.push('⚠️ SystemLogs: ' + recentErrors + ' ERROR entry/entries in the last 24h');
+  } else {
+    lines.push('✅ SystemLogs: 0 errors in the last 24h');
+  }
+
+  var overall = hasErrors ? 'error' : hasWarnings ? 'warn' : 'ok';
+  if (dbConnected && syncRunsAvailable) {
+    recordSyncRun_('healthCheck', overall, startedAt, {
+      processedCount: 1,
+      errorMessage: hasErrors ? lines.filter(function (l) { return l.indexOf('❌') === 0; }).join('; ') : null,
+      details: { missingTriggers: missingTriggers, recentErrors24h: recentErrors }
+    });
+  }
+
+  ui.alert(
+    'CRM Sync Health Check (v2.6)',
+    lines.join('\n') + '\n\nOverall: ' + (overall === 'ok' ? 'HEALTHY' : overall === 'warn' ? 'ATTENTION NEEDED' : 'ERROR'),
+    ui.ButtonSet.OK
+  );
 }
 
 /**
@@ -1258,11 +1672,13 @@ function log_(message, level) {
  * find students whose phone number is missing in Supabase, and update them.
  */
 function syncMissingPhoneNumbers() {
+  var startedAt = new Date().toISOString();
   withScriptLock_('syncMissingPhoneNumbers', function () {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName(SOURCE_SHEET_NAME);
     if (!sheet) {
       ss.toast('Sheet "' + SOURCE_SHEET_NAME + '" not found.', 'Error');
+      recordSyncRun_('syncMissingPhoneNumbers', 'error', startedAt, { errorMessage: 'Source sheet not found: ' + SOURCE_SHEET_NAME });
       return;
     }
 
@@ -1270,6 +1686,7 @@ function syncMissingPhoneNumbers() {
     var numCols = sheet.getLastColumn();
     if (lastRow < 2 || numCols < 3) {
       ss.toast('No data in ' + SOURCE_SHEET_NAME, 'CRM Sync');
+      recordSyncRun_('syncMissingPhoneNumbers', 'ok', startedAt, { processedCount: 0 });
       return;
     }
 
@@ -1277,6 +1694,7 @@ function syncMissingPhoneNumbers() {
     var allStudents = _fetchAll('students', 'select=id,first_name,last_name,email,phone');
     if (!allStudents || allStudents.length === 0) {
       ss.toast('No students found in Supabase.', 'Error');
+      recordSyncRun_('syncMissingPhoneNumbers', 'error', startedAt, { errorMessage: 'Could not read students from Supabase' });
       return;
     }
 
@@ -1300,6 +1718,7 @@ function syncMissingPhoneNumbers() {
 
     if (headerMap.phone === -1) {
       ss.toast('Could not detect Phone column in ' + SOURCE_SHEET_NAME + '. Check column headers.', 'Error');
+      recordSyncRun_('syncMissingPhoneNumbers', 'error', startedAt, { errorMessage: 'Could not detect Phone column' });
       return;
     }
 
@@ -1367,7 +1786,14 @@ function syncMissingPhoneNumbers() {
 
     var summary = '✅ Done! Updated ' + updatedCount + ' phone numbers.';
     if (alreadySetCount > 0) summary += ' (' + alreadySetCount + ' already set)';
+    if (notFoundCount > 0) summary += ' (' + notFoundCount + ' not matched in CRM)';
     if (failedCount > 0) summary += ' (' + failedCount + ' failed — check SystemLogs)';
+    recordSyncRun_('syncMissingPhoneNumbers', failedCount > 0 ? 'warn' : 'ok', startedAt, {
+      processedCount: updatedCount,
+      skippedCount: alreadySetCount + notFoundCount,
+      errorMessage: failedCount > 0 ? failedCount + ' phone update(s) failed' : null,
+      details: { updated: updatedCount, alreadySet: alreadySetCount, notFound: notFoundCount, failed: failedCount }
+    });
     ss.toast(summary, 'Phone Sync Complete');
   }, { toastOnSkip: true });
 }

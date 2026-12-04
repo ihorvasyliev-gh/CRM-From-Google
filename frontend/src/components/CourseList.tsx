@@ -546,6 +546,19 @@ export default function CourseList() {
                                             </CustomTooltip>
                                         );
                                     })()}
+                                    <CustomTooltip content={`Open ${course.name} in Documents Studio`}>
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                navigate('/documents', { state: { courseId: course.id, docTab: 'generate' } });
+                                            }}
+                                            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-semibold border bg-surface border-border-subtle text-muted hover:text-brand-600 dark:hover:text-brand-400 hover:border-brand-500/40 transition active:scale-95"
+                                        >
+                                            <FileText size={12} />
+                                            <span>Documents</span>
+                                        </button>
+                                    </CustomTooltip>
                                     {/* Always there (a touch screen has no hover); brightens on hover */}
                                     <span className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-muted group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
                                         Open board <ArrowRight size={13} />

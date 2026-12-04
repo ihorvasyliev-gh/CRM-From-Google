@@ -10,6 +10,7 @@ import {
     refreshParticipants,
     sessionKeyOf,
     summarizeGeneration,
+    type DocumentOutputFormat,
     type EnrollmentWithRelations,
     type GenerationPhase,
     type GenerationResult,
@@ -22,6 +23,7 @@ export const PHASE_LABELS: Record<GenerationPhase, string> = {
     refreshing: 'Refreshing participants…',
     downloading: 'Downloading templates…',
     rendering: 'Rendering documents…',
+    converting: 'Converting Word files to PDF…',
     packing: 'Packing ZIP archive…',
 };
 
@@ -52,6 +54,7 @@ export interface UseArchiveRunnerOptions {
     archiveVariables: DocumentSetup['archiveVariables'];
     excelColumns: DocumentSetup['excelColumns'];
     combined: boolean;
+    outputFormat?: DocumentOutputFormat;
     onLogGeneration: DocumentSetup['logGeneration']['mutate'];
     showToast: ShowToast;
 }
@@ -71,6 +74,7 @@ export function useArchiveRunner({
     archiveVariables,
     excelColumns,
     combined,
+    outputFormat = 'docx',
     onLogGeneration,
     showToast,
 }: UseArchiveRunnerOptions) {
@@ -111,7 +115,8 @@ export function useArchiveRunner({
                 return;
             }
 
-            const fileName = archiveFileName(people, sample ? 'SAMPLE ' : '');
+            const prefix = `${sample ? 'SAMPLE ' : ''}${outputFormat === 'pdf' ? 'PDF ' : ''}`;
+            const fileName = archiveFileName(people, prefix);
             const context = await fetchDocContext(people);
             if (controller.signal.aborted) return;
 
@@ -125,6 +130,7 @@ export function useArchiveRunner({
                 ...archiveVariables,
                 excelColumns,
                 combined,
+                outputFormat,
                 signal: controller.signal,
                 onPhase: phase => setProgress(prev => (prev ? { ...prev, phase } : { done: 0, total: 0, sample, phase })),
                 onProgress: (done, total) => setProgress(prev => ({ done, total, sample, phase: prev?.phase ?? 'rendering' })),
@@ -185,6 +191,7 @@ export function useArchiveRunner({
         archiveVariables,
         excelColumns,
         combined,
+        outputFormat,
         onLogGeneration,
         courseName,
         sessionDate,

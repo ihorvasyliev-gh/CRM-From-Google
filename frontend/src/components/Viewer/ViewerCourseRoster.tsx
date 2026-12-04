@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-    ArrowLeft, ArrowDownUp, Calendar, CheckSquare, ChevronRight, Clock, Copy, Download, FileSpreadsheet,
+    ArrowLeft, ArrowDownUp, Award, Calendar, CheckSquare, ChevronRight, Clock, Copy, Download, FileSpreadsheet,
     GraduationCap, Layers, Loader2, MapPin, MessageSquare, Minus, Phone, RefreshCw, SlidersHorizontal, Square, Users, X, AlertTriangle,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -13,6 +13,7 @@ import { placeHref } from '../../lib/maps';
 import { formatDisplayDate } from '../../lib/dateUtils';
 import { formatPhoneDisplay } from '../../lib/contactUtils';
 import { exportViewerRosterToExcel } from '../../lib/excelExport';
+import { formatNamesForCertificates, openInCertificates } from '../../lib/certificates/handoff';
 import { toast } from '../../lib/toast';
 import { isAnyModalOpen } from '../../hooks/useModalBehavior';
 import { useNextSessionByCourse, useViewerCourses, useViewerUpcoming } from './useViewerData';
@@ -514,6 +515,42 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => copyList(selectedRows.map(r => r.phone), 'Phone numbers')} title="Copy phone numbers">
                             <Phone size={13} /> Phones
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={async () => {
+                                const text = formatNamesForCertificates(selectedRows.map(r => fullName(r)));
+                                if (!text) {
+                                    toast.info('No student names in selection');
+                                    return;
+                                }
+                                try {
+                                    await navigator.clipboard.writeText(text);
+                                    toast.success(`Copied ${selectedRows.length} name${selectedRows.length === 1 ? '' : 's'} (one per line for Certificates)`);
+                                } catch {
+                                    toast.error('Could not copy names to clipboard');
+                                }
+                            }}
+                            title="Copy names (one per line, ready for Certificates)"
+                        >
+                            <Copy size={13} /> Names
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                                const names = selectedRows.map(r => fullName(r)).filter(Boolean);
+                                const uniqueDates = [...new Set(selectedRows.map(sessionDate).filter((d): d is string => Boolean(d)))];
+                                openInCertificates({
+                                    names,
+                                    courseName: courseName || undefined,
+                                    courseDate: dateFilter || (uniqueDates.length === 1 ? uniqueDates[0] : null),
+                                });
+                            }}
+                            title="Open /certificates pre-filled with the selected students"
+                        >
+                            <Award size={13} className="text-brand-500" /> Certificates
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => exportRows(selectedRows, `${tab}_selected_${selectedRows.length}`)} disabled={exporting}>
                             {exporting ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} className="text-emerald-500" />} Export

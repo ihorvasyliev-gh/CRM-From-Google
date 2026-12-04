@@ -1,6 +1,6 @@
 import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, Copy, Loader2, ListChecks, ChevronLeft, ChevronRight, Calendar, Star, Timer, AlertTriangle, Pencil, MoreHorizontal, BellRing, MailCheck, GraduationCap, Link2, ListTodo } from 'lucide-react';
+import { Check, Copy, Loader2, ListChecks, ChevronLeft, ChevronRight, Calendar, Star, Timer, AlertTriangle, Pencil, MoreHorizontal, BellRing, MailCheck, GraduationCap, Link2, ListTodo, FileArchive } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import type { EnrollmentStatus, StudentFlag } from '../../lib/types';
@@ -100,6 +100,7 @@ interface StatusColumnProps {
     onCohortComplete?: (items: EnrollmentRow[]) => void;
     onCohortCopyLink?: (courseId: string, date: string) => void;
     onCohortAddTodo?: (courseId: string, courseName: string, date: string) => void;
+    onCohortOpenDocuments?: (courseId: string, date: string, status: 'confirmed' | 'completed') => void;
 }
 
 const StatusColumn = function StatusColumn({
@@ -155,6 +156,7 @@ const StatusColumn = function StatusColumn({
     onCohortComplete,
     onCohortCopyLink,
     onCohortAddTodo,
+    onCohortOpenDocuments,
 }: StatusColumnProps) {
     const cfg = STATUS_CONFIG[status];
 
@@ -430,6 +432,13 @@ const StatusColumn = function StatusColumn({
             }
             if ((status === 'invited' || status === 'confirmed') && onCohortCopyLink) {
                 cohortMenuItems.push({ label: 'Copy /c/:token link', icon: <Link2 size={13} />, onSelect: () => onCohortCopyLink(firstCourseId, group.date!) });
+            }
+            if ((status === 'confirmed' || status === 'completed') && onCohortOpenDocuments) {
+                cohortMenuItems.push({
+                    label: 'Open in Documents Studio',
+                    icon: <FileArchive size={13} />,
+                    onSelect: () => onCohortOpenDocuments(firstCourseId, group.date!, status),
+                });
             }
             if (onEditSession) {
                 cohortMenuItems.push({ label: 'Edit session schedule…', icon: <Pencil size={13} />, onSelect: () => onEditSession(firstCourseId, firstCourseName, group.date!, group.maxCapacity) });

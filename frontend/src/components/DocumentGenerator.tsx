@@ -1,16 +1,18 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useInRouterContext } from 'react-router-dom';
+import { useInRouterContext, useSearchParams } from 'react-router-dom';
 import { Braces, FileArchive, FolderOpen, Tag, Users, Variable } from 'lucide-react';
 import { fetchCourses } from '../lib/queries';
 import { useEnrollmentList } from '../hooks/useEnrollments';
 import { showToast } from '../lib/toast';
+import type { NavState } from '../lib/navigation';
+import type { GenerationStatus } from '../lib/documentUtils';
 import ConfirmDialog from './ConfirmDialog';
 import StatTile from './ui/StatTile';
 import { UnderlineTabs, type UnderlineTab } from './ui/Tabs';
 import { ErrorState } from './ui/States';
 import { RouterTabSync } from './ui/RouterTabSync';
-import GenerateTab from './DocumentGenerator/GenerateTab';
+import GenerateTab, { type GenerateTabSeed } from './DocumentGenerator/GenerateTab';
 import TemplatesTab from './DocumentGenerator/TemplatesTab';
 import VariablesExcelTab from './DocumentGenerator/VariablesExcelTab';
 import TemplatePreviewModal from './DocumentGenerator/TemplatePreviewModal';
@@ -22,16 +24,79 @@ import {
     type PreviewModalTarget,
 } from './DocumentGenerator/types';
 
-export default function DocumentGenerator() {
+export interface DocumentGeneratorProps {
+    onOpenStudentDetail?: (studentId: string) => void;
+    navState?: NavState | null;
+    navKey?: string;
+}
+
+function isGenerationStatus(v: string | null | undefined): v is GenerationStatus {
+    return v === 'confirmed' || v === 'completed';
+}
+
+/** Syncs `/documents?course=&date=&status=` URL query params into GenerateTab when inside a Router. */
+function DocumentsUrlParamsSync({
+    onSeedFromUrl,
+}: {
+    onSeedFromUrl: (seed: { courseId?: string; courseDate?: string; status?: GenerationStatus }) => void;
+}) {
+    const [searchParams] = useSearchParams();
+    const course = searchParams.get('course') || undefined;
+    const date = searchParams.get('date') || undefined;
+    const rawStatus = searchParams.get('status');
+    const status = isGenerationStatus(rawStatus) ? rawStatus : undefined;
+
+    useEffect(() => {
+        if (!course && !date && !status) return;
+        onSeedFromUrl({ courseId: course, courseDate: date, status });
+    }, [course, date, status, onSeedFromUrl]);
+
+    return null;
+}
+
+export default function DocumentGenerator({
+    onOpenStudentDetail,
+    navState,
+    navKey,
+}: DocumentGeneratorProps = {}) {
     const inRouter = useInRouterContext();
     const [activeTab, setActiveTab] = useState<DocumentsTabKey>('generate');
     const [focusCourseId, setFocusCourseId] = useState<string | undefined>(undefined);
+    const [incomingSeed, setIncomingSeed] = useState<GenerateTabSeed | null>(null);
     const [previewModal, setPreviewModal] = useState<PreviewModalTarget | null>(null);
     const [routerNav, setRouterNav] = useState<((tab: DocumentsTabKey, path?: string) => void) | null>(null);
 
     const registerNavigate = useCallback((fn: (tab: DocumentsTabKey, path?: string) => void) => {
         setRouterNav(() => fn);
     }, []);
+
+    const handleSeedFromUrl = useCallback(
+        (seed: { courseId?: string; courseDate?: string; status?: GenerationStatus }) => {
+            setIncomingSeed(prev => ({ ...seed, seq: (prev?.seq ?? 0) + 1 }));
+        },
+        [],
+    );
+
+    // Apply router navigation state (from Board / Courses / PDF→Word) even when kept mounted in <Activity>
+    useEffect(() => {
+        if (!navState) return;
+        if (navState.docTab && isDocumentsTabKey(navState.docTab)) {
+            setActiveTab(navState.docTab);
+            if (navState.docTab === 'templates' && navState.courseId) {
+                setFocusCourseId(navState.courseId);
+            }
+        }
+        const seedStatus = isGenerationStatus(navState.status) ? navState.status : undefined;
+        if (navState.courseId || navState.courseDate || seedStatus) {
+            if (!navState.docTab) setActiveTab('generate');
+            setIncomingSeed(prev => ({
+                courseId: navState.courseId,
+                courseDate: navState.courseDate,
+                status: seedStatus,
+                seq: (prev?.seq ?? 0) + 1,
+            }));
+        }
+    }, [navState, navKey]);
 
     const handleNavigateTab = useCallback(
         (nextTab: DocumentsTabKey, courseId?: string) => {
@@ -110,12 +175,15 @@ export default function DocumentGenerator() {
     return (
         <div className="flex-1 flex flex-col gap-5 sm:gap-6 pb-12 w-full max-w-[1600px] mx-auto">
             {inRouter && (
-                <RouterTabSync
-                    activeTab={activeTab}
-                    isValidTab={isDocumentsTabKey}
-                    onTabFromUrl={setActiveTab}
-                    registerNavigate={registerNavigate}
-                />
+                <>
+                    <RouterTabSync
+                        activeTab={activeTab}
+                        isValidTab={isDocumentsTabKey}
+                        onTabFromUrl={setActiveTab}
+                        registerNavigate={registerNavigate}
+                    />
+                    <DocumentsUrlParamsSync onSeedFromUrl={handleSeedFromUrl} />
+                </>
             )}
 
             <ConfirmDialog
@@ -221,6 +289,8 @@ export default function DocumentGenerator() {
                         onNavigateTab={handleNavigateTab}
                         onOpenPreviewModal={setPreviewModal}
                         onOpenSettingsGeneral={inRouter ? handleOpenSettingsGeneral : undefined}
+                        onOpenStudentDetail={onOpenStudentDetail}
+                        incomingSeed={incomingSeed}
                     />
                 )}
                 {activeTab === 'templates' && (

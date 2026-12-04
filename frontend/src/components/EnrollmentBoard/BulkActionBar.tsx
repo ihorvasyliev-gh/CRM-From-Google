@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Copy, Clock, Send, BellRing, Loader2, CheckCircle, GraduationCap, Ban, FileArchive, Trash2, X, MoreHorizontal, LogOut, Calendar, Star, Phone, Pencil, FileSpreadsheet, ListTodo, MailCheck } from 'lucide-react';
+import { Award, Copy, Clock, Send, BellRing, Loader2, CheckCircle, GraduationCap, Ban, FileArchive, Trash2, X, MoreHorizontal, LogOut, Calendar, Star, Phone, Pencil, FileSpreadsheet, ListTodo, MailCheck } from 'lucide-react';
 import ConfirmDialog from '../ConfirmDialog';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { fittingActions } from './bulkActions';
-import { getCoursePill, type EnrollmentStatus } from '../../lib/types';
+import { fullName, getCoursePill, type EnrollmentStatus } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
+import { formatNamesForCertificates, openInCertificates } from '../../lib/certificates/handoff';
+import { showToast } from '../../lib/toast';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
@@ -72,8 +74,44 @@ export default function BulkActionBar({
     const hasUnstarred = selectedEnrollments.some(e => !e.is_priority);
     const hasStarred = selectedEnrollments.some(e => e.is_priority);
 
+    const handleCopyNamesForCertificates = async () => {
+        const names = selectedEnrollments.map(e => fullName(e.students)).filter(Boolean);
+        const text = formatNamesForCertificates(names);
+        if (!text) {
+            showToast('No student names in selection', 'info');
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(text);
+            showToast(`Copied ${names.length} name${names.length === 1 ? '' : 's'} (one per line for Certificates)`, 'success');
+        } catch {
+            showToast('Could not copy names to clipboard', 'error');
+        }
+    };
+
+    const handleOpenInCertificates = () => {
+        const names = selectedEnrollments.map(e => fullName(e.students)).filter(Boolean);
+        if (!names.length) {
+            showToast('No student names in selection', 'info');
+            return;
+        }
+        const uniqueCourseNames = [...new Set(selectedEnrollments.map(e => e.courses?.name).filter((n): n is string => Boolean(n)))];
+        const uniqueDates = [...new Set(
+            selectedEnrollments
+                .map(e => (e.completed_date || e.confirmed_date || e.invited_date || '').slice(0, 10))
+                .filter(Boolean),
+        )];
+        openInCertificates({
+            names,
+            courseName: uniqueCourseNames.length === 1 ? uniqueCourseNames[0] : undefined,
+            courseDate: uniqueDates.length === 1 ? uniqueDates[0] : null,
+        });
+    };
+
     const moreItems: MenuItem[] = [
         ...(handleCopySelectedPhones ? [{ label: 'Copy phones', icon: <Phone size={14} />, onSelect: handleCopySelectedPhones }] : []),
+        { label: 'Copy names (Certificates)', icon: <Copy size={14} />, onSelect: () => void handleCopyNamesForCertificates() },
+        { label: 'Open in Certificates', icon: <Award size={14} />, onSelect: handleOpenInCertificates },
         ...(bulkAddNote ? [{ label: 'Add note…', icon: <Pencil size={14} />, onSelect: () => { setBulkNoteText(''); setBulkNoteMode('append'); setNoteModalOpen(true); } }] : []),
         ...(handleExportRoster ? [{ label: 'Export roster (.xlsx)', icon: <FileSpreadsheet size={14} />, onSelect: handleExportRoster }] : []),
         ...(onAddTodo ? [{ label: 'Add To-Do…', icon: <ListTodo size={14} />, onSelect: onAddTodo }] : []),

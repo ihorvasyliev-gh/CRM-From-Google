@@ -558,7 +558,7 @@ function App() {
                     <Route path="/courses" element={<ViewerCourses />} />
                     <Route path="/courses/:courseId" element={<ViewerCourses />} />
                     <Route path="/external-lists" element={<OutreachLists />} />
-                    <Route path="/pdf-forms" element={<PdfForms canManage={canManagePdfForms(role)} />} />
+                    <Route path="/pdf-forms" element={<PdfForms canManage={canManagePdfForms(role)} crmRole="viewer" />} />
                     <Route path="/lookup" element={<Navigate to="/students" replace />} />
                     <Route path="*" element={<Navigate to="/home" replace />} />
                 </>
@@ -1004,8 +1004,21 @@ function App() {
                                         />
                                     )}
                                     {tab === 'analytics' && <Analytics onOpenStudentDetail={handleOpenStudentDetail} />}
-                                    {tab === 'documents' && <DocumentGenerator />}
-                                    {tab === 'pdf-forms' && <PdfForms canManage={canManagePdfForms(role)} admin={role === 'admin'} />}
+                                    {tab === 'documents' && (
+                                        <DocumentGenerator
+                                            onOpenStudentDetail={handleOpenStudentDetail}
+                                            navState={activeTab === 'documents' ? navState : null}
+                                            navKey={activeTab === 'documents' ? location.key : undefined}
+                                        />
+                                    )}
+                                    {tab === 'pdf-forms' && (
+                                        <PdfForms
+                                            canManage={canManagePdfForms(role)}
+                                            admin={role === 'admin'}
+                                            crmRole={role === 'admin' ? 'admin' : undefined}
+                                            onNavigate={navigate}
+                                        />
+                                    )}
                                     {tab === 'cheque-reqs' && (
                                         <ChequeRequisitions
                                             navState={activeTab === 'cheque-reqs' ? navState : null}

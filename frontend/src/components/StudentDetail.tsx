@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useApproveCompletion, useRejectCompletion } from '../hooks/useApprovals';
-import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus } from 'lucide-react';
+import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus, FileText } from 'lucide-react';
 import { Student, getAvatarGradient, cleanVariant, fullName, type EnrollmentStatus, type EmploymentStatusRow } from '../lib/types';
 import { changeEnrollmentStatus, restoreEnrollments } from '../lib/enrollmentStatus';
 import { formatPhoneForWhatsApp, formatPhoneForCall, formatGoogleMapsUrl, formatStudentContactSummary, normalizePhone, formatEircode } from '../lib/contactUtils';
@@ -17,6 +17,7 @@ import DialogLayer from './ui/DialogLayer';
 import MergeModal from './MergeModal';
 import ConfirmDialog from './ConfirmDialog';
 import StudentFlagModal from './EnrollmentBoard/StudentFlagModal';
+import StudentDocumentModal from './StudentDocumentModal';
 import { CalendarPanel, DateInput } from './ui/DatePicker';
 import { notify, showToast } from '../lib/toast';
 import type { NavigateFn } from '../lib/navigation';
@@ -371,6 +372,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
     const [variantDraft, setVariantDraft] = useState('');
     const [rejectTargetId, setRejectTargetId] = useState<string | null>(null);
     const [rejectReason, setRejectReason] = useState('');
+    const [docTargetEnrollment, setDocTargetEnrollment] = useState<Enrollment | null>(null);
 
     // J / K keyboard shortcuts for Prev / Next student when drawer is open and not typing
     useEffect(() => {
@@ -1574,6 +1576,16 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
 
                                             <button
                                                 type="button"
+                                                onClick={() => setDocTargetEnrollment(en)}
+                                                className="flex items-center justify-center gap-1 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-500/10 hover:border-brand-500/25 transition-all cursor-pointer"
+                                                title="Generate a document (.docx / .pdf) for this enrollment"
+                                                aria-label={`Generate document for ${en.courses?.name || 'course'}`}
+                                            >
+                                                <FileText size={12} /> Doc
+                                            </button>
+
+                                            <button
+                                                type="button"
                                                 onClick={() => setConfirmDeleteId(en.id)}
                                                 className="flex items-center justify-center px-2.5 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-status-rejected hover:bg-danger/10 hover:border-danger/20 transition-all"
                                                 title="Delete this enrollment"
@@ -1590,6 +1602,18 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                     </div>
                 </div>
             </DialogLayer>
+            {docTargetEnrollment && (
+                <StudentDocumentModal
+                    open
+                    student={student}
+                    enrollment={docTargetEnrollment}
+                    onClose={() => setDocTargetEnrollment(null)}
+                    onOpenStudio={onNavigate ? (courseId, courseDate, status) => {
+                        onClose();
+                        onNavigate('documents', { courseId, courseDate, status, docTab: 'generate' });
+                    } : undefined}
+                />
+            )}
             <ConfirmDialog
                 open={!!confirmDeleteId}
                 title="Delete this enrollment?"

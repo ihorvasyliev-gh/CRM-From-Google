@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { GitMerge, History, MailX } from 'lucide-react';
+import { Activity, GitMerge, History, MailX } from 'lucide-react';
 import { listEmailOptOutsSafe, type EmailOptOut } from '../../lib/emailOptOut';
 import { Segmented, type SegmentOption } from '../ui/Tabs';
 import ActivityLogPanel from './ActivityLogPanel';
 import DuplicateProfilesPanel from './DuplicateProfilesPanel';
 import EmailOptOutPanel from './EmailOptOutPanel';
+import SyncHealthPanel from './SyncHealthPanel';
 import type { DataHygieneSubTab, DataHygieneTabProps } from './types';
 
 export default function DataHygieneTab({
@@ -49,6 +50,11 @@ export default function DataHygieneTab({
                 label: 'Activity Log',
                 icon: <History size={13} aria-hidden="true" />,
             },
+            {
+                value: 'sync',
+                label: 'Sync Health',
+                icon: <Activity size={13} aria-hidden="true" />,
+            },
         ],
         [duplicatesCount, optOuts.length],
     );
@@ -67,7 +73,9 @@ export default function DataHygieneTab({
                         ? 'Find, compare and safely merge duplicate learner profiles.'
                         : activeSubTab === 'unsubscribed'
                             ? 'Manage addresses excluded from automated invitations and surveys.'
-                            : 'Immutable audit trail of deletions, merges, role updates and archived courses.'}
+                            : activeSubTab === 'activity'
+                                ? 'Immutable audit trail of deletions, merges, role updates and archived courses.'
+                                : 'Monitor Google Form uploads, hourly CRM Mirror refreshes, and sync errors.'}
                 </p>
             </div>
 
@@ -86,6 +94,7 @@ export default function DataHygieneTab({
                     onNavigate={onNavigate}
                 />
             )}
+            {activeSubTab === 'sync' && <SyncHealthPanel />}
         </div>
     );
 }

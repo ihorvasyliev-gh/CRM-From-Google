@@ -10,6 +10,7 @@ export interface RecentRunsPanelProps {
     ready: boolean;
     currentCourseId?: string;
     currentSessionDate?: string | null;
+    onRestoreRun?: (record: DocumentGenerationRecord) => void;
 }
 
 const INITIAL_VISIBLE = 6;
@@ -19,6 +20,7 @@ export default function RecentRunsPanel({
     ready,
     currentCourseId,
     currentSessionDate,
+    onRestoreRun,
 }: RecentRunsPanelProps) {
     const [open, setOpen] = useState(false);
     const [scope, setScope] = useState<'all' | 'course'>('all');
@@ -133,14 +135,10 @@ export default function RecentRunsPanel({
                                     const exactTime = Number.isFinite(Date.parse(r.created_at))
                                         ? new Date(r.created_at).toLocaleString('en-IE')
                                         : r.created_at;
+                                    const canRestore = Boolean(onRestoreRun && r.course_id);
 
-                                    return (
-                                        <li
-                                            key={r.id}
-                                            className={`py-2 first:pt-0.5 last:pb-0.5 flex items-start justify-between gap-3 text-xs ${
-                                                isCurrentSession ? 'bg-brand-500/[0.04] -mx-2 px-2 rounded-lg' : ''
-                                            }`}
-                                        >
+                                    const content = (
+                                        <>
                                             <div className="flex items-start gap-2 min-w-0">
                                                 <span
                                                     aria-hidden="true"
@@ -179,6 +177,30 @@ export default function RecentRunsPanel({
                                             >
                                                 {rel}
                                             </span>
+                                        </>
+                                    );
+
+                                    return (
+                                        <li
+                                            key={r.id}
+                                            className={`py-1.5 first:pt-0.5 last:pb-0.5 text-xs ${
+                                                isCurrentSession ? 'bg-brand-500/[0.04] -mx-2 px-2 rounded-lg' : ''
+                                            }`}
+                                        >
+                                            {canRestore ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onRestoreRun!(r)}
+                                                    title="Load this course and date into Generate"
+                                                    className="w-full py-0.5 flex items-start justify-between gap-3 text-left rounded-md hover:bg-surface-elevated/60 -mx-1 px-1 transition-colors cursor-pointer"
+                                                >
+                                                    {content}
+                                                </button>
+                                            ) : (
+                                                <div className="py-0.5 flex items-start justify-between gap-3">
+                                                    {content}
+                                                </div>
+                                            )}
                                         </li>
                                     );
                                 })}

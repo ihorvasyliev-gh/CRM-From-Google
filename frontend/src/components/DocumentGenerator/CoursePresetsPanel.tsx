@@ -269,11 +269,43 @@ export function CoursePresetsPanel({
                                         <h4 className="text-sm font-semibold text-primary truncate">
                                             {selectedCourse.name}
                                         </h4>
-                                        {isDirty && (
-                                            <Badge tone="brand" shape="pill">
-                                                Unsaved changes
-                                            </Badge>
-                                        )}
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            {(() => {
+                                                const copySources = courses.filter(
+                                                    c =>
+                                                        c.id !== selectedCourse.id &&
+                                                        (c.template_ids ?? []).some(id => existingIdSet.has(id)),
+                                                );
+                                                if (copySources.length === 0) return null;
+                                                return (
+                                                    <select
+                                                        aria-label="Copy preset from another course"
+                                                        value=""
+                                                        disabled={saving}
+                                                        onChange={e => {
+                                                            const source = copySources.find(c => c.id === e.target.value);
+                                                            if (!source) return;
+                                                            const copied = (source.template_ids ?? []).filter(id => existingIdSet.has(id));
+                                                            setDraftIds(copied);
+                                                            showToast(`Copied ${plural(copied.length, 'template')} from "${source.name}" — click Save preset to apply`, 'info');
+                                                        }}
+                                                        className="h-7 px-2 text-xs font-medium rounded-lg bg-surface border border-border-subtle text-primary hover:border-border-strong focus:outline-hidden focus:ring-2 focus:ring-brand-500/30 cursor-pointer max-w-[200px]"
+                                                    >
+                                                        <option value="">Copy preset from…</option>
+                                                        {copySources.map(c => (
+                                                            <option key={c.id} value={c.id}>
+                                                                {c.name} ({(c.template_ids ?? []).filter(id => existingIdSet.has(id)).length})
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                );
+                                            })()}
+                                            {isDirty && (
+                                                <Badge tone="brand" shape="pill">
+                                                    Unsaved changes
+                                                </Badge>
+                                            )}
+                                        </div>
                                     </div>
 
                                     {draftPreset.state === 'all' ? (

@@ -1,7 +1,8 @@
 import { useMemo, useState, useEffect, useRef, useDeferredValue, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, UserPlus, BookOpen, KanbanSquare, Clock, RefreshCw, ArrowRight, type LucideIcon } from 'lucide-react';
+import { Plus, UserPlus, BookOpen, KanbanSquare, Clock, RefreshCw, ArrowRight, AlertCircle, AlertTriangle, type LucideIcon } from 'lucide-react';
 import { fetchDashboardStats, type DashboardStats } from '../lib/queries';
+import { evaluateSyncHealth, fetchRecentSyncRuns, SYNC_RUNS_QUERY_KEY } from '../lib/syncHealth';
 import { useEnrollmentList, type EnrollmentRow } from '../hooks/useEnrollments';
 import { ENROLLMENTS_KEY, syncCachedEnrollments } from '../lib/enrollmentCache';
 import DashboardKPIs, { type KpiHint, type KpiKey } from './Dashboard/DashboardKPIs';
@@ -189,12 +190,28 @@ export default function Dashboard({
     const loading = statsLoading || enrollmentsLoading;
     const refreshing = !loading && (statsFetching || enrollmentsFetching);
 
+    const [syncNowMs, setSyncNowMs] = useState(() => Date.now());
+    const { data: syncRunsData, dataUpdatedAt: syncRunsUpdatedAt } = useQuery({
+        queryKey: SYNC_RUNS_QUERY_KEY,
+        queryFn: () => fetchRecentSyncRuns(10),
+        staleTime: 60_000,
+    });
+    useEffect(() => {
+        if (syncRunsUpdatedAt) setSyncNowMs(syncRunsUpdatedAt);
+    }, [syncRunsUpdatedAt]);
+
+    const syncHealth = useMemo(
+        () => (syncRunsData?.available ? evaluateSyncHealth(syncRunsData.runs, syncNowMs) : null),
+        [syncRunsData, syncNowMs],
+    );
+
     const handleRefresh = () => {
         queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
         queryClient.invalidateQueries({ queryKey: ['enrollments'] });
         queryClient.invalidateQueries({ queryKey: SENT_REMINDER_QUERY_KEYS.week });
         queryClient.invalidateQueries({ queryKey: SENT_REMINDER_QUERY_KEYS.dayBefore });
         queryClient.invalidateQueries({ queryKey: TODOS_KEY });
+        queryClient.invalidateQueries({ queryKey: SYNC_RUNS_QUERY_KEY });
     };
 
     // From the loaded list once it is whole (it shows this tab's changes at once), else the counts
@@ -353,6 +370,55 @@ export default function Dashboard({
         </div>
     ) : null;
 
+    const syncAlertBanner: ReactNode =
+        syncHealth && (syncHealth.state === 'error' || syncHealth.state === 'stale') ? (
+            <div
+                role="alert"
+                className={`flex items-center justify-between gap-3 p-3 pl-4 rounded-2xl border ${
+                    syncHealth.state === 'error'
+                        ? 'bg-red-500/10 border-red-500/30'
+                        : 'bg-amber-500/10 border-amber-500/30'
+                }`}
+            >
+                <div className="flex items-center gap-3 min-w-0">
+                    <span
+                        className={`flex items-center justify-center w-8 h-8 rounded-xl shrink-0 ${
+                            syncHealth.state === 'error'
+                                ? 'bg-red-500/20 text-status-rejected'
+                                : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                        }`}
+                    >
+                        {syncHealth.state === 'error' ? <AlertCircle size={16} /> : <AlertTriangle size={16} />}
+                    </span>
+                    <div className="min-w-0">
+                        <p className="text-[13px] font-semibold text-primary">
+                            {syncHealth.state === 'error'
+                                ? 'Google Sheets / Form sync reported an error'
+                                : `Google Sheets sync has not run for ${syncHealth.staleHours ?? 3}+ hours`}
+                        </p>
+                        <p className="text-xs text-muted truncate">
+                            {syncHealth.state === 'error'
+                                ? syncHealth.latestErrorRun?.error_message || 'Check Sync Health for details.'
+                                : 'Verify Google Apps Script triggers in the Form spreadsheet.'}
+                        </p>
+                    </div>
+                </div>
+                {onNavigate && (
+                    <button
+                        type="button"
+                        onClick={() => onNavigate('settings?tab=data&sub=sync')}
+                        className={`flex items-center gap-1 h-8 px-3 text-xs font-semibold text-white rounded-lg transition-colors cursor-pointer shrink-0 ${
+                            syncHealth.state === 'error'
+                                ? 'bg-red-600 hover:bg-red-700'
+                                : 'bg-amber-500 hover:bg-amber-600'
+                        }`}
+                    >
+                        View sync health <ArrowRight size={13} />
+                    </button>
+                )}
+            </div>
+        ) : null;
+
     const kpis = (
         <DashboardKPIs stats={stats} statusCounts={statusCounts} onNavigate={onNavigate} loading={countsLoading} hints={kpiHints} />
     );
@@ -390,6 +456,7 @@ export default function Dashboard({
     return (
         <div className="w-full space-y-4 sm:space-y-6">
             {header}
+            {syncAlertBanner}
             {approvalsBanner}
             {kpis}
             {/* Under the numbers: it appears once the enrollments load, and above them it pushed

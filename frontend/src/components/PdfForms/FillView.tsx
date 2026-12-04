@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
-    AlertTriangle, ArrowLeft, CheckCircle2, Download, Eye, FileDown, FileSpreadsheet, Loader2, Pencil, PencilLine, Printer, Save, Search, Users, X,
+    AlertTriangle, ArrowLeft, CheckCircle2, Database, Download, Eye, FileDown, FileSpreadsheet, Loader2, Pencil, PencilLine, Printer, Save, Search, Users, X,
 } from 'lucide-react';
 import Card from '../ui/Card';
 import { Button } from '../ui/Button';
+import { Segmented } from '../ui/Tabs';
 import FileDropzone from '../ui/FileDropzone';
 import { DateInput } from '../ui/DatePicker';
 import { calloutCls, fieldCls, tableCls, tableWrapCls, tbodyCls, tdCls, thCls, theadCls, trCls } from '../ui/styles';
@@ -17,6 +18,7 @@ import { applyOverrides, planRows, safeFileName, templateColumns, type RowPlan }
 import { matchColumns, parseLooseDate, type ColumnMatch } from '../../lib/pdfForms/source';
 import { similarity } from '../../lib/pdfForms/text';
 import type { PdfFormTemplate, SheetData } from '../../lib/pdfForms/types';
+import CrmRosterSource from './CrmRosterSource';
 import PreviewModal from './PreviewModal';
 import SheetPicker from './SheetPicker';
 import RowReviewModal from './RowReviewModal';
@@ -27,6 +29,8 @@ interface FillViewProps {
     initialWorkbook?: Workbook | null;
     initialSheetIndex?: number;
     canManage: boolean;
+    /** When present (admin or viewer), enables loading a live CRM course roster directly instead of uploading Excel */
+    crmRole?: 'admin' | 'viewer';
     onBack: () => void;
     onEdit: () => void;
 }
@@ -39,6 +43,7 @@ const SELECT_ALL_UP_TO = 50;
 const SUBMITTED_HEADER = /\b(timestamp|submitted|submission|completion time|start time|registered|registration date|date registered|created)\b/i;
 
 type Output = 'combined' | 'separate' | 'both';
+type DataSourceMode = 'file' | 'crm';
 
 function shorten(text: string, max = 80): string {
     return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -58,17 +63,20 @@ function allOf(sheet: SheetData | null): Set<number> {
     return new Set(sheet.rows.map((_, i) => i).filter(i => !hidden.has(i)));
 }
 
-export default function FillView({ template, initialWorkbook = null, initialSheetIndex, canManage, onBack, onEdit }: FillViewProps) {
+export default function FillView({ template, initialWorkbook = null, initialSheetIndex, canManage, crmRole, onBack, onEdit }: FillViewProps) {
     const idPrefix = useId();
     const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
     const [pdfError, setPdfError] = useState<string | null>(null);
     const wanted = useMemo(() => templateColumns(template.fields, template.settings), [template]);
+    const [sourceMode, setSourceMode] = useState<DataSourceMode>('file');
     const [workbook, setWorkbook] = useState<Workbook | null>(initialWorkbook);
     const [sheetIndex, setSheetIndex] = useState(() => initialSheetIndex ?? (initialWorkbook ? bestSheet(initialWorkbook, wanted) : 0));
     const [names, setNames] = useState<NameSource>(AUTO_NAMES);
-    const sheet = useMemo(() => (workbook ? sheetFrom(workbook, sheetIndex, wanted, names) : null), [workbook, sheetIndex, wanted, names]);
+    const [crmSheet, setCrmSheet] = useState<SheetData | null>(null);
+    const fileSheet = useMemo(() => (workbook ? sheetFrom(workbook, sheetIndex, wanted, names) : null), [workbook, sheetIndex, wanted, names]);
+    const sheet = sourceMode === 'crm' ? crmSheet : fileSheet;
     const [chosen, setChosen] = useState<Record<string, number>>({});
-    const [selected, setSelected] = useState<Set<number>>(() => allOf(sheet));
+    const [selected, setSelected] = useState<Set<number>>(() => allOf(fileSheet));
     const [includeHidden, setIncludeHidden] = useState(false);
     const [overrides, setOverrides] = useState<Record<number, RowValues>>({});
     const [search, setSearch] = useState('');
@@ -156,6 +164,7 @@ export default function FillView({ template, initialWorkbook = null, initialShee
 
     /** Use another sheet (or other column names): a fresh start for columns, edits and ticks */
     const startSheet = (book: Workbook, index: number, nextNames: NameSource = AUTO_NAMES) => {
+        setSourceMode('file');
         setSheetIndex(index);
         setNames(nextNames);
         setChosen({});
@@ -166,6 +175,32 @@ export default function FillView({ template, initialWorkbook = null, initialShee
         setTo('');
         setIncludeHidden(false);
         setSelected(allOf(sheetFrom(book, index, wanted, nextNames)));
+    };
+
+    const loadCrmSheet = (nextSheet: SheetData) => {
+        setSourceMode('crm');
+        setCrmSheet(nextSheet);
+        setChosen({});
+        setOverrides({});
+        setResult(null);
+        setSearch('');
+        setFrom('');
+        setTo('');
+        setIncludeHidden(false);
+        setSelected(allOf(nextSheet));
+        toast.success(`Loaded ${nextSheet.rows.length} participant${nextSheet.rows.length === 1 ? '' : 's'} from CRM`);
+    };
+
+    const switchSourceMode = (mode: DataSourceMode) => {
+        setSourceMode(mode);
+        setChosen({});
+        setOverrides({});
+        setResult(null);
+        setSearch('');
+        setFrom('');
+        setTo('');
+        setIncludeHidden(false);
+        setSelected(allOf(mode === 'crm' ? crmSheet : fileSheet));
     };
 
     const rememberMatches = () => {
@@ -302,31 +337,62 @@ export default function FillView({ template, initialWorkbook = null, initialShee
                 </div>
             )}
 
-            {/* ── 1. The spreadsheet ───────────────────────────── */}
-            <Card title="Step 1 · Your spreadsheet" icon={FileSpreadsheet} subtitle="The Excel (or CSV) file with the answers: one row per person or group">
+            {/* ── 1. The spreadsheet or CRM roster ─────────────── */}
+            <Card
+                title={sourceMode === 'crm' ? 'Step 1 · CRM course roster' : 'Step 1 · Your spreadsheet'}
+                icon={sourceMode === 'crm' ? Database : FileSpreadsheet}
+                subtitle={
+                    sourceMode === 'crm'
+                        ? 'Pick a course, status and date to fill forms directly from live CRM enrollments'
+                        : 'The Excel (or CSV) file with the answers: one row per person or group'
+                }
+            >
                 <div className="space-y-3">
-                    <FileDropzone
-                        accept={SHEET_ACCEPT}
-                        onChange={pickSheet}
-                        compact={!!sheet}
-                        className={sheet ? '' : 'py-10'}
-                        title={workbook && sheet ? `${workbook.fileName} · ${sheet.rows.length} rows` : 'Click here to choose your spreadsheet, or drag it onto this box'}
-                        hint={sheet ? 'To use a different file, click here or drop it on this box' : 'It stays on this computer: nothing is sent anywhere'}
-                    />
-                    {workbook && sheet && (
-                        <SheetPicker
-                            key={`${workbook.fileName}-${sheetIndex}`}
-                            workbook={workbook}
-                            sheetIndex={sheetIndex}
-                            names={names}
-                            sheet={sheet}
-                            onSheet={i => startSheet(workbook, i)}
-                            onNames={n => startSheet(workbook, sheetIndex, n)}
+                    {crmRole && (
+                        <Segmented<DataSourceMode>
+                            ariaLabel="Data source"
+                            size="sm"
+                            value={sourceMode}
+                            onChange={switchSourceMode}
+                            className="w-fit"
+                            options={[
+                                { value: 'file', label: 'Upload spreadsheet (.xlsx / .csv)', icon: <FileSpreadsheet size={13} /> },
+                                { value: 'crm', label: 'From CRM course roster', icon: <Database size={13} /> },
+                            ]}
                         />
+                    )}
+                    {sourceMode === 'crm' && crmRole ? (
+                        <CrmRosterSource
+                            role={crmRole}
+                            onLoadSheet={loadCrmSheet}
+                            activeSheetName={crmSheet?.fileName}
+                        />
+                    ) : (
+                        <>
+                            <FileDropzone
+                                accept={SHEET_ACCEPT}
+                                onChange={pickSheet}
+                                compact={!!fileSheet}
+                                className={fileSheet ? '' : 'py-10'}
+                                title={workbook && fileSheet ? `${workbook.fileName} · ${fileSheet.rows.length} rows` : 'Click here to choose your spreadsheet, or drag it onto this box'}
+                                hint={fileSheet ? 'To use a different file, click here or drop it on this box' : 'It stays on this computer: nothing is sent anywhere'}
+                            />
+                            {workbook && fileSheet && (
+                                <SheetPicker
+                                    key={`${workbook.fileName}-${sheetIndex}`}
+                                    workbook={workbook}
+                                    sheetIndex={sheetIndex}
+                                    names={names}
+                                    sheet={fileSheet}
+                                    onSheet={i => startSheet(workbook, i)}
+                                    onNames={n => startSheet(workbook, sheetIndex, n)}
+                                />
+                            )}
+                        </>
                     )}
                     {sheet && sheet.rows.length === 0 && (
                         <p className={`${calloutCls.warning} text-sm p-3`}>
-                            {workbook && workbook.sheets.length > 1
+                            {sourceMode === 'file' && workbook && workbook.sheets.length > 1
                                 ? 'This sheet has no rows of answers. Choose another sheet above.'
                                 : 'This spreadsheet has column names but no rows of answers under them.'}
                         </p>

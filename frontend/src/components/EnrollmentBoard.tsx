@@ -533,6 +533,10 @@ export default function EnrollmentBoard({
         });
     }, [onQuickTodo]);
 
+    const handleCohortOpenDocuments = useCallback((courseId: string, date: string, status: 'confirmed' | 'completed') => {
+        onNavigate?.('documents', { courseId, courseDate: date, status, docTab: 'generate' });
+    }, [onNavigate]);
+
     const handleToggleGroupCompleted = useCallback(() => {
         setGroupCompletedByDate(prev => !prev);
     }, [setGroupCompletedByDate]);
@@ -1028,6 +1032,7 @@ export default function EnrollmentBoard({
                                         onCohortComplete={status === 'confirmed' ? handleCohortComplete : undefined}
                                         onCohortCopyLink={status === 'invited' || status === 'confirmed' ? handleCohortCopyLink : undefined}
                                         onCohortAddTodo={onQuickTodo ? handleCohortAddTodo : undefined}
+                                        onCohortOpenDocuments={onNavigate && (status === 'confirmed' || status === 'completed') ? handleCohortOpenDocuments : undefined}
                                     />
                                 </div>
                             );
@@ -1248,6 +1253,23 @@ export default function EnrollmentBoard({
                     setDocsFor(null);
                     if (done) bulkActions.clearSelection();
                 }}
+                onOpenStudio={onNavigate ? () => {
+                    const list = docsFor ?? [];
+                    const courseIds = [...new Set(list.map(e => e.course_id).filter(Boolean))];
+                    const singleCourseId = courseIds.length === 1 ? courseIds[0] : undefined;
+                    const dates = [...new Set(
+                        list.map(e => (e.completed_date || e.confirmed_date || e.invited_date || '').slice(0, 10)).filter(Boolean),
+                    )];
+                    const singleDate = dates.length === 1 ? dates[0] : undefined;
+                    const allCompleted = list.length > 0 && list.every(e => e.status === 'completed');
+                    setDocsFor(null);
+                    onNavigate('documents', {
+                        courseId: singleCourseId,
+                        courseDate: singleDate,
+                        status: allCompleted ? 'completed' : 'confirmed',
+                        docTab: 'generate',
+                    });
+                } : undefined}
             />
             <ConfirmDialog
                 open={bulkDeleteOpen}

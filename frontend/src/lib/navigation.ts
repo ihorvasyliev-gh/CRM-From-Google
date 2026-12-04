@@ -22,6 +22,8 @@ export interface NavState {
     studentSearch?: string;
     /** Cheque Requisitions: filter history by supplier name */
     chequeSupplier?: string;
+    /** Documents Studio: open a specific sub-tab */
+    docTab?: 'generate' | 'templates' | 'variables';
 }
 
 /** Opens an admin tab (a top-level route such as 'enrollments'), optionally with state. */

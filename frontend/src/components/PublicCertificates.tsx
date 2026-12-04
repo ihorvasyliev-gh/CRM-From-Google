@@ -17,13 +17,14 @@ import { showToast } from '../lib/toast';
 import { downloadBlob } from '../lib/download';
 import { describeDocxError, templateTags } from '../lib/documentRender';
 import {
-    fieldLabel, initialPerPerson, isBlankRow, newRow, personData, personFileBase, templateFields, uniqueNames, type PersonRow,
+    fieldLabel, initialPerPerson, isBlankRow, newRow, parsePeople, personData, personFileBase, templateFields, uniqueNames, type PersonRow,
 } from '../lib/certificates/fields';
 import { makePdf, makeWord, type Certificate } from '../lib/certificates/output';
 import { embeddedFonts } from '../lib/certificates/pages';
-import { formatCertMonth, isDateTag, isExpiryTag, isMonthTag, isNumberTag, parseCertDate, validityLabel } from '../lib/certificates/dates';
+import { formatCertDate, formatCertMonth, isDateTag, isExpiryTag, isMonthTag, isNumberTag, parseCertDate, validityLabel } from '../lib/certificates/dates';
 import { downloadPublicCertificateTemplate, fetchPublicCertificateTemplates, type CertificateTemplate } from '../lib/certificates/library';
 import { recentValues, rememberValues } from '../lib/certificates/recent';
+import { consumeCertificatesHandoff, type CertificatesHandoffPayload } from '../lib/certificates/handoff';
 
 interface Template {
     /** The kept template's name, or the chosen file's */
@@ -182,6 +183,8 @@ export default function PublicCertificates() {
     /** The people in a table rather than the plain list of names */
     const [useTable, setUseTable] = useState(false);
     const [making, setMaking] = useState<{ kind: 'word' | 'pdf'; done: number; total: number } | null>(null);
+    const [crmHandoff, setCrmHandoff] = useState<CertificatesHandoffPayload | null>(() => consumeCertificatesHandoff());
+    const handoffAppliedRef = useRef(false);
     const abortRef = useRef<AbortController | null>(null);
     const library = useQuery({ queryKey: ['certificate_templates', 'public'], queryFn: fetchPublicCertificateTemplates, retry: 1, staleTime: 60_000 });
     const libraryTemplates = library.data?.templates ?? [];
@@ -190,6 +193,16 @@ export default function PublicCertificates() {
 
     useEffect(() => {
         document.title = 'Certificates · Cork City Partnership';
+        // Strip the transient ?from=crm marker without losing ?template=...
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('from')) {
+                url.searchParams.delete('from');
+                window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+            }
+        } catch {
+            // ignore URL errors in restricted environments
+        }
     }, []);
 
     const fields = useMemo(() => templateFields(template?.tags ?? [], perPerson, validity), [template, perPerson, validity]);
@@ -220,17 +233,37 @@ export default function PublicCertificates() {
     /** A template is ready: its fields, and the tutor (and the like) typed last time */
     const applyTemplate = async (name: string, bytes: ArrayBuffer, validityMonths: number | null) => {
         const [tags, fonts] = await Promise.all([templateTags(bytes), embeddedFonts(bytes).catch(() => [])]);
+        const nextPerPerson = new Set([...initialPerPerson(tags), ...tags.filter(t => perPerson.has(t))]);
+        const nextFields = templateFields(tags, nextPerPerson, validityMonths);
         setTemplate({ name, bytes, tags, fonts, validityMonths });
         setValidity(validityMonths);
         // A field kept from the last template keeps its place; a new one starts as the template's
-        setPerPerson(prev => new Set([...initialPerPerson(tags), ...tags.filter(t => prev.has(t))]));
+        setPerPerson(nextPerPerson);
         setShared(prev => {
             const next = { ...prev };
             for (const tag of tags.filter(isRemembered)) {
                 if (!(next[tag] ?? '').trim() && recentValues(tag)[0]) next[tag] = recentValues(tag)[0];
             }
+            if (crmHandoff) {
+                if (crmHandoff.courseDate && nextFields.courseDate && !(next[nextFields.courseDate] ?? '').trim()) {
+                    next[nextFields.courseDate] = formatCertDate(crmHandoff.courseDate);
+                }
+                if (crmHandoff.courseName) {
+                    const courseTag = nextFields.shared.find(t => /^(course|courseName|courseTitle)$/i.test(t));
+                    if (courseTag && !(next[courseTag] ?? '').trim()) {
+                        next[courseTag] = crmHandoff.courseName;
+                    }
+                }
+            }
             return next;
         });
+        if (crmHandoff && !handoffAppliedRef.current && nextFields.columns.length > 0) {
+            const parsed = parsePeople(crmHandoff.names.join('\n'), nextFields.columns);
+            if (parsed.length > 0) {
+                setRows(parsed.map(newRow));
+                handoffAppliedRef.current = true;
+            }
+        }
     };
 
     const openTemplate = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -358,6 +391,24 @@ export default function PublicCertificates() {
                                 title="Make certificates"
                                 description="Fill in a certificate for everyone on a course at once, and download them as Word or PDF."
                             />
+                            {crmHandoff && (
+                                <div className={`${calloutCls.info} text-sm p-3.5 flex items-start gap-2.5`} role="status">
+                                    <Users size={16} className="shrink-0 mt-0.5 text-status-invited" aria-hidden="true" />
+                                    <div className="min-w-0 flex-1">
+                                        <p className="font-semibold text-primary">
+                                            Loaded {crmHandoff.names.length} {crmHandoff.names.length === 1 ? 'name' : 'names'} from CRM
+                                            {crmHandoff.courseName ? ` · ${crmHandoff.courseName}` : ''}
+                                            {crmHandoff.courseDate ? ` (${formatCertDate(crmHandoff.courseDate)})` : ''}
+                                        </p>
+                                        <p className="text-xs text-muted mt-0.5">
+                                            Pick a certificate below or drop your own .docx template to pre-fill these names automatically.
+                                        </p>
+                                    </div>
+                                    <Button size="sm" variant="ghost" onClick={() => setCrmHandoff(null)}>
+                                        Clear
+                                    </Button>
+                                </div>
+                            )}
                             <ol className="grid gap-3 sm:grid-cols-3">
                                 {STEPS.map(({ icon: Icon, title, text }, i) => (
                                     <li key={title} className={`${panelCls} p-4 flex gap-3`}>
@@ -390,6 +441,34 @@ export default function PublicCertificates() {
                     ) : (
                         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start">
                             <div className="space-y-5 min-w-0">
+                                {crmHandoff && (
+                                    <div className={`${calloutCls.info} text-xs px-3.5 py-2.5 flex items-center gap-2`} role="status">
+                                        <Users size={14} className="shrink-0 text-status-invited" aria-hidden="true" />
+                                        <span className="min-w-0 flex-1 truncate">
+                                            Loaded <strong>{crmHandoff.names.length}</strong> {crmHandoff.names.length === 1 ? 'name' : 'names'} from CRM
+                                            {crmHandoff.courseName ? ` (${crmHandoff.courseName}${crmHandoff.courseDate ? ` · ${formatCertDate(crmHandoff.courseDate)}` : ''})` : ''}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setCrmHandoff(null);
+                                                setRows([newRow()]);
+                                                handoffAppliedRef.current = false;
+                                            }}
+                                            className="font-semibold text-brand-600 dark:text-brand-400 hover:underline shrink-0 cursor-pointer"
+                                        >
+                                            Clear
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setCrmHandoff(null)}
+                                            aria-label="Dismiss CRM banner"
+                                            className="p-0.5 text-muted hover:text-primary rounded-md cursor-pointer shrink-0"
+                                        >
+                                            <X size={13} />
+                                        </button>
+                                    </div>
+                                )}
                                 <Card
                                     title={`1. Certificate: ${template.name}`}
                                     icon={FileText}

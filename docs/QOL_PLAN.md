@@ -589,9 +589,9 @@
   4. Добавить переключатель формата вывода **`Word (.docx)` / `PDF (.pdf)`** (клиентская генерация с переиспользованием движка из `lib/certificates/output.ts`) в `GenerateTab` и `GenerateDocsModal`, включить `multiple` в `WordTemplatesPanel` и добавить «Copy preset from…» в `CoursePresetsPanel`.
 - **Файлы:** `frontend/src/components/DocumentGenerator.tsx`, `frontend/src/components/DocumentGenerator/GenerateTab.tsx`, `frontend/src/components/DocumentGenerator/RecentRunsPanel.tsx`, `frontend/src/components/DocumentGenerator/WordTemplatesPanel.tsx`, `frontend/src/components/DocumentGenerator/CoursePresetsPanel.tsx`, `frontend/src/components/DocumentGenerator/useArchiveRunner.ts`, `frontend/src/components/EnrollmentBoard/GenerateDocsModal.tsx`, `frontend/src/components/StudentDetail.tsx`, `frontend/src/lib/navigation.ts`
 - **Чек-лист готовности:**
-  - [ ] Переход из Доски в Documents Studio сразу предвыбирает курс, дату и статус.
-  - [ ] Опечатку, увиденную в Live Preview, можно исправить в `StudentDetail` в 1 клик без ухода со страницы.
-  - [ ] В `Documents` работает генерация как в `.docx`, так и в `.pdf`.
+  - [x] Переход из Доски в Documents Studio сразу предвыбирает курс, дату и статус.
+  - [x] Опечатку, увиденную в Live Preview, можно исправить в `StudentDetail` в 1 клик без ухода со страницы.
+  - [x] В `Documents` работает генерация как в `.docx`, так и в `.pdf`.
 
 ### `P3-2` · Мост «CRM-ростер → PDF Forms» (заполнение PDF-форм напрямую без Excel-экспорта)
 - **Размер:** `L` · **Миграция БД:** Нет
@@ -602,8 +602,8 @@
   - Автоматически собирать виртуальную таблицу (`SheetData`) с теми же стандартными заголовками колонок, что в `Participants.xlsx` (имя, фамилия, email, телефон, адрес, eircode, DOB, курс, дата курса, язык, дата регистрации) и передавать в существующий пайплайн маппинга/превью/редактирования/генерации PDF Forms!
 - **Файлы:** `frontend/src/components/PdfForms/FillView.tsx`, `frontend/src/components/PdfForms/CrmRosterSource.tsx` (новый), `frontend/src/lib/pdfForms/crmSource.ts` (новый), `frontend/src/components/PdfForms.tsx`
 - **Чек-лист готовности:**
-  - [ ] Админы и Viewer-ы могут выбрать когорту курса прямо в PDF Forms без промежуточного Excel.
-  - [ ] Авто-маппинг полей и сохранённые `column_aliases` срабатывают на CRM-ростере так же, как на загруженном файле.
+  - [x] Админы и Viewer-ы могут выбрать когорту курса прямо в PDF Forms без промежуточного Excel.
+  - [x] Авто-маппинг полей и сохранённые `column_aliases` срабатывают на CRM-ростере так же, как на загруженном файле.
 
 ### `P3-3` · Мост «PDF → Word → Documents Templates» (сохранение в 1 клик)
 - **Размер:** `S` · **Миграция БД:** Нет
@@ -611,7 +611,7 @@
 - **Решение:** При `admin={true}` добавить рядом с `Download Word (.docx)` кнопку **«Save to Documents templates»** (выбор названия, опционально привязка к пресету курса, сохранение напрямую через `createTemplate('document_templates', ...)` и ссылка-переход в Documents).
 - **Файлы:** `frontend/src/components/PdfForms/WordConverter.tsx`, `frontend/src/components/DocumentGenerator/useDocumentSetup.ts`
 - **Чек-лист готовности:**
-  - [ ] Сконвертированный из PDF шаблон сохраняется в `Documents → Word templates` в 1 клик и сразу проходит валидацию тегов.
+  - [x] Сконвертированный из PDF шаблон сохраняется в `Documents → Word templates` в 1 клик и сразу проходит валидацию тегов.
 
 ### `P3-4` · Мост «Доска / Viewer Roster / Documents → Public `/certificates`»
 - **Размер:** `S` · **Миграция БД:** Нет
@@ -620,7 +620,7 @@
   - В `EnrollmentBoard/BulkActionBar`, `ViewerCourseRoster` (bulk bar) и `DocumentGenerator/GenerateTab` (режим `Completed`) добавить действие **«Copy names (for Certificates)»** (копирует `First Last` по одному на строку) и кнопку **«Open in Certificates»** (открывает `/certificates` в новой вкладке, передавая через `sessionStorage` или безопасный hash-payload имена + дату курса, с возможностью очистить).
 - **Файлы:** `frontend/src/components/EnrollmentBoard/BulkActionBar.tsx`, `frontend/src/components/Viewer/ViewerCourseRoster.tsx`, `frontend/src/components/DocumentGenerator/GenerateTab.tsx`, `frontend/src/components/PublicCertificates.tsx`
 - **Чек-лист готовности:**
-  - [ ] Список подтверждённых/завершивших участников переносится в `/certificates` в 1 клик без ручного копирования.
+  - [x] Список подтверждённых/завершивших участников переносится в `/certificates` в 1 клик без ручного копирования.
 
 ### `P3-5` · Надёжность Google Apps Script (`Code.gs`), обновлённый `CRM Mirror` и Sync Health в CRM
 - **Размер:** `L` · **Миграция БД:** Миграция 107 (`sync_runs`)
@@ -641,10 +641,10 @@
   3. **Наблюдаемость в CRM:** таблица `sync_runs` (миграция 107) + запись итогов каждого запуска из `Code.gs` → блок **«Google Form & Mirror Sync»** в `Settings → Data & Hygiene` (последние запуски, статус, пропущенные строки, новые курсы) + жёлтый/красный алерт на **Dashboard**, если последний синк был > 3 часов назад или завершился с ошибкой.
 - **Файлы:** `supabase/107_sync_runs_observability.sql`, `google-apps-script/Code.gs`, `frontend/src/components/Settings/SyncHealthPanel.tsx` (новый), `frontend/src/components/Settings/DataHygieneTab.tsx`, `frontend/src/components/Dashboard.tsx`
 - **Чек-лист готовности:**
-  - [ ] Коллизия лока во время часового Mirror больше не теряет заявки с Google Form.
-  - [ ] В CRM виден живой статус синхронизации Google Form и CRM Mirror, а при сбое на Dashboard появляется предупреждение.
-  - [ ] Опечатка в заголовке формы не создаёт незамеченный дубликат курса.
-  - [ ] `CRM Mirror` показывает `Unsubscribed`, `Invite Expiry` и `Session Time & Venue`.
+  - [x] Коллизия лока во время часового Mirror больше не теряет заявки с Google Form.
+  - [x] В CRM виден живой статус синхронизации Google Form и CRM Mirror, а при сбое на Dashboard появляется предупреждение.
+  - [x] Опечатка в заголовке формы не создаёт незамеченный дубликат курса.
+  - [x] `CRM Mirror` показывает `Unsubscribed`, `Invite Expiry` и `Session Time & Venue`.
 
 ---
 
