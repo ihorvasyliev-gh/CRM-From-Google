@@ -1,8 +1,8 @@
 import { useMemo, useState, useEffect, useRef, useDeferredValue, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, UserPlus, BookOpen, KanbanSquare, Clock, RefreshCw, ArrowRight, type LucideIcon } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { Plus, UserPlus, BookOpen, KanbanSquare, Clock, RefreshCw, ArrowRight, AlertCircle, AlertTriangle, type LucideIcon } from 'lucide-react';
 import { fetchDashboardStats, type DashboardStats } from '../lib/queries';
+import { evaluateSyncHealth, fetchRecentSyncRuns, SYNC_RUNS_QUERY_KEY } from '../lib/syncHealth';
 import { useEnrollmentList, type EnrollmentRow } from '../hooks/useEnrollments';
 import { ENROLLMENTS_KEY, syncCachedEnrollments } from '../lib/enrollmentCache';
 import DashboardKPIs, { type KpiHint, type KpiKey } from './Dashboard/DashboardKPIs';
@@ -13,8 +13,11 @@ import DashboardActivityFeed, { type ActivityFilter } from './Dashboard/Dashboar
 import StatusBreakdownCard from './Dashboard/StatusBreakdownCard';
 import SendRemindersBanner from './Dashboard/SendRemindersBanner';
 import TodoSummaryCard from './Dashboard/TodoSummaryCard';
-import { TODOS_KEY } from '../hooks/useTodos';
+import { TODOS_KEY, useAdminTodos } from '../hooks/useTodos';
 import { sendReminderEmail } from '../hooks/useInviteFlow';
+import { useCourseSessions } from '../hooks/useCourseSessions';
+import { courseDateKey } from '../lib/courseSessions';
+import { SENT_REMINDER_QUERY_KEYS, setReminderSentStatus, useSentReminders } from '../lib/reminders';
 import { todayISO } from '../lib/dateUtils';
 import { toast } from '../lib/toast';
 import {
@@ -25,30 +28,11 @@ import {
     dueReminders,
     groupUpcomingCohorts,
     localDateKey,
-    sessionKey,
     type ReminderItem,
     type UpcomingCohortItem,
 } from './Dashboard/dashboardUtils';
 import { useIsMobile } from '../hooks/useScreenSize';
 import type { NavigateFn } from '../lib/navigation';
-
-/** invite_dates columns holding "reminder sent" for the 7-day and the day-before reminder */
-const SENT_COLUMN = { week: 'reminder_sent_at', dayBefore: 'reminder_tomorrow_sent_at' } as const;
-const SENT_QUERY_KEY = { week: ['reminders_sent'], dayBefore: ['reminders_tomorrow_sent'] } as const;
-
-/** Keys (course + date) of upcoming dates whose reminder was marked as sent; none if the column is missing. */
-async function fetchSentReminderKeys(column: (typeof SENT_COLUMN)[keyof typeof SENT_COLUMN], migration: number): Promise<string[]> {
-    const { data, error } = await supabase
-        .from('invite_dates')
-        .select('course_id, invite_date')
-        .not(column, 'is', null)
-        .gte('invite_date', todayISO());
-    if (error) {
-        console.warn(`Sent reminders unavailable (is migration ${migration} applied?):`, error);
-        return [];
-    }
-    return (data || []).map((d: { course_id: string; invite_date: string }) => sessionKey(d.course_id, d.invite_date));
-}
 
 export interface DashboardProps {
     onNavigate?: NavigateFn;
@@ -59,6 +43,8 @@ export interface DashboardProps {
     onAddStudent?: () => void;
     /** Opens the global "New Enrollment" modal (falls back to navigating to Enrollments). */
     onAddEnrollment?: () => void;
+    /** Opens the global Quick To-Do modal (optionally pre-linked to a course/date). */
+    onQuickTodo?: (seed?: { courseId?: string; courseDate?: string }) => void;
 }
 
 const VALID_FILTERS: ActivityFilter[] = ['all', 'requested', 'invited', 'confirmed', 'completed'];
@@ -143,6 +129,7 @@ export default function Dashboard({
     onOpenApprovals,
     onAddStudent,
     onAddEnrollment,
+    onQuickTodo,
 }: DashboardProps) {
     const isMobile = useIsMobile();
     const queryClient = useQueryClient();
@@ -203,12 +190,28 @@ export default function Dashboard({
     const loading = statsLoading || enrollmentsLoading;
     const refreshing = !loading && (statsFetching || enrollmentsFetching);
 
+    const [syncNowMs, setSyncNowMs] = useState(() => Date.now());
+    const { data: syncRunsData, dataUpdatedAt: syncRunsUpdatedAt } = useQuery({
+        queryKey: SYNC_RUNS_QUERY_KEY,
+        queryFn: () => fetchRecentSyncRuns(10),
+        staleTime: 60_000,
+    });
+    useEffect(() => {
+        if (syncRunsUpdatedAt) setSyncNowMs(syncRunsUpdatedAt);
+    }, [syncRunsUpdatedAt]);
+
+    const syncHealth = useMemo(
+        () => (syncRunsData?.available ? evaluateSyncHealth(syncRunsData.runs, syncNowMs) : null),
+        [syncRunsData, syncNowMs],
+    );
+
     const handleRefresh = () => {
         queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
         queryClient.invalidateQueries({ queryKey: ['enrollments'] });
-        queryClient.invalidateQueries({ queryKey: SENT_QUERY_KEY.week });
-        queryClient.invalidateQueries({ queryKey: SENT_QUERY_KEY.dayBefore });
+        queryClient.invalidateQueries({ queryKey: SENT_REMINDER_QUERY_KEYS.week });
+        queryClient.invalidateQueries({ queryKey: SENT_REMINDER_QUERY_KEYS.dayBefore });
         queryClient.invalidateQueries({ queryKey: TODOS_KEY });
+        queryClient.invalidateQueries({ queryKey: SYNC_RUNS_QUERY_KEY });
     };
 
     // From the loaded list once it is whole (it shows this tab's changes at once), else the counts
@@ -237,44 +240,53 @@ export default function Dashboard({
     }, [complete, enrollmentsFetching, statsFetching, stats.enrollments, allEnrollments.length, queryClient]);
 
     const expiredInvites = useMemo(() => calculateExpiredInvites(allEnrollments), [allEnrollments]);
-    const upcomingCohorts = useMemo(() => groupUpcomingCohorts(allEnrollments), [allEnrollments]);
+    const upcomingCohorts = useMemo(() => groupUpcomingCohorts(allEnrollments, todayISO(), undefined, 30), [allEnrollments]);
     const staleRequests = useMemo(() => countStaleRequests(allEnrollments), [allEnrollments]);
+    const sessions = useCourseSessions();
+    const { data: todosData } = useAdminTodos();
+    const openTodosByCohort = useMemo(() => {
+        const map = new Map<string, number>();
+        for (const todo of todosData?.rows ?? []) {
+            if (todo.status === 'done' || !todo.course_id || !todo.course_date) continue;
+            const key = courseDateKey(todo.course_id, todo.course_date);
+            map.set(key, (map.get(key) ?? 0) + 1);
+        }
+        return map;
+    }, [todosData?.rows]);
 
     // Course dates whose attendance reminders were marked as sent ("I've sent it"): the
     // 7-day one and the day-before one are kept (and fail, if a migration is missing) apart.
-    const { data: sentReminderKeys = [] } = useQuery({
-        queryKey: SENT_QUERY_KEY.week,
-        queryFn: () => fetchSentReminderKeys(SENT_COLUMN.week, 70),
-        staleTime: 30_000,
-    });
-    const { data: sentDayBeforeKeys = [] } = useQuery({
-        queryKey: SENT_QUERY_KEY.dayBefore,
-        queryFn: () => fetchSentReminderKeys(SENT_COLUMN.dayBefore, 76),
-        staleTime: 30_000,
-    });
+    const { weekSet: sentReminderSet, dayBeforeSet: sentDayBeforeSet } = useSentReminders();
     const reminders = useMemo(
-        () => dueReminders(allEnrollments, new Set(sentReminderKeys), 7, todayISO(), new Set(sentDayBeforeKeys)),
-        [allEnrollments, sentReminderKeys, sentDayBeforeKeys],
+        () => dueReminders(allEnrollments, sentReminderSet, 7, todayISO(), sentDayBeforeSet),
+        [allEnrollments, sentReminderSet, sentDayBeforeSet],
     );
 
     const sendReminder = (item: UpcomingCohortItem) => {
         const people = allEnrollments.filter(e =>
             e.status === 'confirmed' && e.course_id === item.courseId && e.confirmed_date?.split('T')[0] === item.date);
-        void sendReminderEmail(people, (message, type) => toast[type](message));
+        void sendReminderEmail(people, (message, type, opts) => toast[type](message, opts));
     };
 
     const markReminderSent = async (item: ReminderItem) => {
-        const kind = item.dayBefore ? 'dayBefore' : 'week';
-        const key = sessionKey(item.courseId, item.date);
-        queryClient.setQueryData<string[]>(SENT_QUERY_KEY[kind], (old = []) => [...old, key]);
-        const { error } = await supabase
-            .from('invite_dates')
-            .upsert({ course_id: item.courseId, invite_date: item.date, [SENT_COLUMN[kind]]: new Date().toISOString() }, { onConflict: 'course_id,invite_date' });
-        if (error) {
-            console.error('Failed to mark reminder as sent:', error);
-            toast.error(`Could not save "sent". Is migration ${item.dayBefore ? 76 : 70} applied?`);
-            queryClient.invalidateQueries({ queryKey: SENT_QUERY_KEY[kind] });
+        const res = await setReminderSentStatus(queryClient, item.courseId, item.date, item.dayBefore, true);
+        if (!res.ok) {
+            toast.error(`Could not save "sent". Is migration ${res.migration} applied?`);
+            return;
         }
+        toast.success(`Marked ${item.courseName} reminder as sent`, {
+            duration: 8000,
+            action: {
+                label: 'Undo',
+                kind: 'undo',
+                onClick: () => {
+                    void setReminderSentStatus(queryClient, item.courseId, item.date, item.dayBefore, false).then(r => {
+                        if (r.ok) toast.info('Reminder restored to pending');
+                        else toast.error('Could not undo reminder status');
+                    });
+                },
+            },
+        });
     };
 
     const { groups: groupedActivity, total: totalActivityGroups } = useMemo(
@@ -358,10 +370,67 @@ export default function Dashboard({
         </div>
     ) : null;
 
+    const syncAlertBanner: ReactNode =
+        syncHealth && (syncHealth.state === 'error' || syncHealth.state === 'stale') ? (
+            <div
+                role="alert"
+                className={`flex items-center justify-between gap-3 p-3 pl-4 rounded-2xl border ${
+                    syncHealth.state === 'error'
+                        ? 'bg-red-500/10 border-red-500/30'
+                        : 'bg-amber-500/10 border-amber-500/30'
+                }`}
+            >
+                <div className="flex items-center gap-3 min-w-0">
+                    <span
+                        className={`flex items-center justify-center w-8 h-8 rounded-xl shrink-0 ${
+                            syncHealth.state === 'error'
+                                ? 'bg-red-500/20 text-status-rejected'
+                                : 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                        }`}
+                    >
+                        {syncHealth.state === 'error' ? <AlertCircle size={16} /> : <AlertTriangle size={16} />}
+                    </span>
+                    <div className="min-w-0">
+                        <p className="text-[13px] font-semibold text-primary">
+                            {syncHealth.state === 'error'
+                                ? 'Google Sheets / Form sync reported an error'
+                                : `Google Sheets sync has not run for ${syncHealth.staleHours ?? 3}+ hours`}
+                        </p>
+                        <p className="text-xs text-muted truncate">
+                            {syncHealth.state === 'error'
+                                ? syncHealth.latestErrorRun?.error_message || 'Check Sync Health for details.'
+                                : 'Verify Google Apps Script triggers in the Form spreadsheet.'}
+                        </p>
+                    </div>
+                </div>
+                {onNavigate && (
+                    <button
+                        type="button"
+                        onClick={() => onNavigate('settings?tab=data&sub=sync')}
+                        className={`flex items-center gap-1 h-8 px-3 text-xs font-semibold text-white rounded-lg transition-colors cursor-pointer shrink-0 ${
+                            syncHealth.state === 'error'
+                                ? 'bg-red-600 hover:bg-red-700'
+                                : 'bg-amber-500 hover:bg-amber-600'
+                        }`}
+                    >
+                        View sync health <ArrowRight size={13} />
+                    </button>
+                )}
+            </div>
+        ) : null;
+
     const kpis = (
         <DashboardKPIs stats={stats} statusCounts={statusCounts} onNavigate={onNavigate} loading={countsLoading} hints={kpiHints} />
     );
-    const cohorts = <UpcomingCohortsCard cohorts={upcomingCohorts} onNavigate={onNavigate} />;
+    const cohorts = (
+        <UpcomingCohortsCard
+            cohorts={upcomingCohorts}
+            onNavigate={onNavigate}
+            sessions={sessions}
+            openTodosByCohort={openTodosByCohort}
+            onQuickTodo={onQuickTodo ? (c => onQuickTodo(c)) : undefined}
+        />
+    );
     const expired = (
         <ExpiredInvitesCard items={expiredInvites} onNavigate={onNavigate} onOpenStudentDetail={onOpenStudentDetail} />
     );
@@ -382,16 +451,22 @@ export default function Dashboard({
         />
     );
 
-    const todoSummary = <TodoSummaryCard onNavigate={onNavigate} />;
+    const todoSummary = <TodoSummaryCard onNavigate={onNavigate} onQuickAdd={onQuickTodo ? () => onQuickTodo() : undefined} />;
 
     return (
         <div className="w-full space-y-4 sm:space-y-6">
             {header}
+            {syncAlertBanner}
             {approvalsBanner}
             {kpis}
             {/* Under the numbers: it appears once the enrollments load, and above them it pushed
                 the numbers down just as they could be clicked */}
-            <SendRemindersBanner items={reminders} onSend={sendReminder} onMarkSent={markReminderSent} />
+            <SendRemindersBanner
+                items={reminders}
+                onSend={sendReminder}
+                onMarkSent={markReminderSent}
+                onOpenCohort={item => onNavigate?.('enrollments', { courseId: item.courseId, courseDate: item.date })}
+            />
 
             {/* Only one layout is mounted to avoid rendering everything twice. */}
             {isMobile ? (

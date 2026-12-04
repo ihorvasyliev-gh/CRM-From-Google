@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback, useRef, startTransition } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Archive, GraduationCap, RotateCcw } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Archive, Calendar, Globe, GraduationCap, Mail, RotateCcw, X } from 'lucide-react';
 import { DndContext, DragEndEvent, DragStartEvent, DragOverlay, closestCenter, KeyboardSensor, MouseSensor, useSensor, useSensors, MeasuringStrategy, defaultDropAnimationSideEffects } from '@dnd-kit/core';
 import { supabase } from '../lib/supabase';
 import { usePersistentState } from '../hooks/usePersistentState';
@@ -9,16 +9,20 @@ import { useEnrollments, type EnrollmentRow } from '../hooks/useEnrollments';
 import { isAnyModalOpen } from '../hooks/useModalBehavior';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import { useBulkActions } from '../hooks/useBulkActions';
-import { useInviteFlow } from '../hooks/useInviteFlow';
-import { useCourseSessions } from '../hooks/useCourseSessions';
-import { sessionForEnrollment } from '../lib/courseSessions';
+import { sendRescheduleNoticeEmail, useInviteFlow } from '../hooks/useInviteFlow';
+import { COURSE_SESSIONS_QUERY_KEY, useCourseSessions } from '../hooks/useCourseSessions';
+import { courseDateKey, sessionForEnrollment, sessionHasSchedule, sessionToRow } from '../lib/courseSessions';
+import { useSentReminders } from '../lib/reminders';
+import { triggerBoardUndo } from '../lib/statusUndo';
 import { useStudentFlags } from '../hooks/useStudentFlags';
-import { fullName, isEnrollmentStatus, PIPELINE_STATUSES, SECONDARY_STATUSES, Student, type EnrollmentStatus } from '../lib/types';
+import { cleanVariant, fullName, getCoursePill, isEnrollmentStatus, PIPELINE_STATUSES, SECONDARY_STATUSES, Student, type EnrollmentStatus } from '../lib/types';
 import StudentDetail from './StudentDetail';
-import { todayISO } from '../lib/dateUtils';
+import { formatDayDateShort, todayISO } from '../lib/dateUtils';
 import { STATUS_CONFIG } from '../lib/statusConfig';
 import { listEmailOptOutsSafe, normalizeEmail } from '../lib/emailOptOut';
+import { formatWhatsAppInviteMessage, formatWhatsAppReminderMessage } from '../lib/contactUtils';
 import type { NavigateFn, NavState } from '../lib/navigation';
+import type { TodoDraftSeed } from './Todos/TodoQuickAdd';
 
 import FilterBar from './EnrollmentBoard/FilterBar';
 import StatusColumn from './EnrollmentBoard/StatusColumn';
@@ -31,7 +35,11 @@ import InviteDateModal from './EnrollmentBoard/InviteDateModal';
 import ConfirmDateModal from './EnrollmentBoard/ConfirmDateModal';
 import EditNoteModal from './EnrollmentBoard/EditNoteModal';
 import StudentFlagModal from './EnrollmentBoard/StudentFlagModal';
+import SessionManagerModal from './EnrollmentBoard/SessionManagerModal';
 import ConfirmDialog from './ConfirmDialog';
+import Modal from './ui/Modal';
+import { Button } from './ui/Button';
+import { DateInput } from './ui/DatePicker';
 import { showToast } from '../lib/toast';
 import type { InviteFilter } from '../lib/inviteDeadline';
 import { computeQueuePositions } from '../lib/queuePositions';
@@ -52,27 +60,35 @@ export default function EnrollmentBoard({
     initialCourseDate,
     initialInviteFilter,
     initialStatus,
+    navKey,
     onOpenApprovals,
     onNavigate,
     onOpenStudentDetail,
+    onQuickTodo,
 }: {
     initialCourseFilter?: string;
     initialCourseDate?: string;
     initialInviteFilter?: InviteFilter;
     /** Status to bring into view (dashboard status links) */
     initialStatus?: EnrollmentStatus;
+    /** Bumped by App when navigating with fresh navState while Board is kept mounted */
+    navKey?: string | number;
     /** Opens the app-wide Pending Approvals modal when clicking a card's completion-requested banner */
     onOpenApprovals?: () => void;
     /** App-wide navigator (used by StudentDetail when jumping to another page) */
     onNavigate?: NavigateFn;
     /** Opens the app-wide URL-driven StudentDetail drawer when provided */
     onOpenStudentDetail?: (studentId: string) => void;
+    /** Opens the global Quick To-Do modal seeded with course/date context */
+    onQuickTodo?: (seed?: Omit<TodoDraftSeed, 'key'>) => void;
 }) {
+    const queryClient = useQueryClient();
 
     // Modals
     const [enrollModalOpen, setEnrollModalOpen] = useState(false);
     // Time, place and days of the course dates, shown on the cards
     const courseSessions = useCourseSessions();
+    const { weekSet: remindedWeekKeys, dayBeforeSet: remindedDayBeforeKeys } = useSentReminders();
     const [detailStudent, setDetailStudent] = useState<Student | null>(null);
     const [enrollStudentId, setEnrollStudentId] = useState<string | undefined>();
 
@@ -91,14 +107,26 @@ export default function EnrollmentBoard({
     const [bulkConfirmMoveTarget, setBulkConfirmMoveTarget] = useState<{ newStatus: EnrollmentStatus; confirmedCount: number; totalCount: number } | null>(null);
     const [confirmDateTarget, setConfirmDateTarget] = useState<{ ids: string[]; bulk: boolean; people: EnrollmentRow[] } | null>(null);
     const [confirmDate, setConfirmDate] = useState(todayISO());
+    const [carrySchedule, setCarrySchedule] = useState(true);
     const [confirmingDate, setConfirmingDate] = useState(false);
     const [editNoteTarget, setEditNoteTarget] = useState<{ id: string; note: string } | null>(null);
     const [editNoteText, setEditNoteText] = useState('');
+    const [sessionManagerTarget, setSessionManagerTarget] = useState<{ courseId: string; courseName: string; date: string; maxCapacity?: number | null } | null>(null);
+    const [editCompletedTarget, setEditCompletedTarget] = useState<EnrollmentRow | null>(null);
+    const [editCompletedDateVal, setEditCompletedDateVal] = useState(todayISO());
+    const [savingCompletedDate, setSavingCompletedDate] = useState(false);
+    const [changeVariantTarget, setChangeVariantTarget] = useState<EnrollmentRow | null>(null);
+    const [changeVariantVal, setChangeVariantVal] = useState('');
+    const [savingVariant, setSavingVariant] = useState(false);
+    const [groupCompletedByDate, setGroupCompletedByDate] = usePersistentState<boolean>('board.groupCompletedByDate', false, {
+        storage: 'local',
+        validate: (v): v is boolean => typeof v === 'boolean',
+    });
     const [activeId, setActiveId] = useState<string | null>(null);
     const columnRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
     // Student Flags
-    const [flagModalTarget, setFlagModalTarget] = useState<{ studentId: string; studentName: string } | null>(null);
+    const [flagModalTarget, setFlagModalTarget] = useState<{ studentId: string; studentName: string; initialCourseId?: string } | null>(null);
 
     // Email opt-outs (shared cache with Outcomes & Settings)
     const { data: optOuts = [] } = useQuery({
@@ -143,6 +171,7 @@ export default function EnrollmentBoard({
         const people = enrollmentsRef.current.filter(e => ids.includes(e.id));
         setConfirmDateTarget({ ids, bulk, people });
         setConfirmDate(defDate);
+        setCarrySchedule(true);
         const first = people[0];
         if (first?.course_id) {
             inviteFlowRef.current?.fetchCourseDates(first.course_id);
@@ -154,7 +183,8 @@ export default function EnrollmentBoard({
     const enrollmentsHook = useEnrollments({
         showToast,
         openInviteModal: openInviteModalProxy,
-        openConfirmModal: openConfirmModalSingle
+        openConfirmModal: openConfirmModalSingle,
+        sessions: courseSessions,
     });
 
     const bulkActions = useBulkActions({
@@ -162,7 +192,8 @@ export default function EnrollmentBoard({
         setEnrollments: enrollmentsHook.setEnrollments,
         showToast,
         openInviteModal: openInviteModalProxy,
-        openConfirmModal: openConfirmModalBulk
+        openConfirmModal: openConfirmModalBulk,
+        sessions: courseSessions,
     });
 
     const inviteFlow = useInviteFlow({
@@ -181,7 +212,7 @@ export default function EnrollmentBoard({
     const enrollments = enrollmentsHook.enrollments;
     // The hook returns a new object on every render, but these callbacks are stable: depend on them,
     // not on the object, or every card and column re-renders whenever the board does
-    const { updateNote, updateStatus } = enrollmentsHook;
+    const { updateNote, updateStatus, updateCompletedDate, updateVariant } = enrollmentsHook;
 
     useEffect(() => {
         enrollmentsRef.current = enrollments;
@@ -245,6 +276,7 @@ export default function EnrollmentBoard({
         initialCourseFilter,
         initialCourseDate,
         initialInviteFilter,
+        navKey,
     });
 
     // The selection never holds a card the filters hide (or one that is gone): the bulk bar acts on
@@ -304,34 +336,210 @@ export default function EnrollmentBoard({
 
     const openFlagModal = useCallback((enrollment: EnrollmentRow) => {
         const name = fullName(enrollment.students);
-        setFlagModalTarget({ studentId: enrollment.student_id, studentName: name });
+        setFlagModalTarget({ studentId: enrollment.student_id, studentName: name, initialCourseId: enrollment.course_id });
     }, []);
+
+    const confirmSourceDate = useMemo(() => {
+        if (!confirmDateTarget) return null;
+        const people = confirmDateTarget.people;
+        if (people.length === 0 || !people.every(e => e.status === 'confirmed')) return null;
+        const dates = [...new Set(people.map(e => e.confirmed_date?.slice(0, 10)).filter((d): d is string => !!d))];
+        return dates.length === 1 ? dates[0] : null;
+    }, [confirmDateTarget]);
+
+    const canCarryConfirmSchedule = useMemo(() => {
+        if (!confirmDateTarget || !confirmSourceDate || !confirmDate) return false;
+        const cleanNew = confirmDate.slice(0, 10);
+        if (cleanNew === confirmSourceDate) return false;
+        const courseId = confirmDateTarget.people[0]?.course_id;
+        if (!courseId) return false;
+        const sourceSession = courseSessions.get(courseDateKey(courseId, confirmSourceDate));
+        const targetSession = courseSessions.get(courseDateKey(courseId, cleanNew));
+        return sessionHasSchedule(sourceSession) && !sessionHasSchedule(targetSession);
+    }, [confirmDateTarget, confirmSourceDate, confirmDate, courseSessions]);
 
     async function handleConfirmWithDate() {
         if (!confirmDateTarget || !confirmDate || confirmingDate) return;
         setConfirmingDate(true);
         try {
-            const firstId = confirmDateTarget.ids[0];
-            const first = enrollments.find(e => e.id === firstId);
-            if (first) {
-                // Remember the date for this course (non-critical — don't block confirmation on failure)
-                const { error } = await supabase.from('invite_dates').upsert(
-                    { course_id: first.course_id, invite_date: confirmDate },
-                    { onConflict: 'course_id,invite_date' }
-                );
-                if (error) console.warn('Failed to save course date:', error.message);
+            const targetPeople = confirmDateTarget.people;
+            const isReschedule = targetPeople.length > 0 && targetPeople.every(e => e.status === 'confirmed');
+            const first = targetPeople[0] ?? enrollments.find(e => e.id === confirmDateTarget.ids[0]);
+            const cleanNew = confirmDate.slice(0, 10);
+
+            if (first?.course_id) {
+                if (isReschedule && canCarryConfirmSchedule && carrySchedule && confirmSourceDate) {
+                    // Carry over schedule via migration 106 RPC with client fallback
+                    const { error: rpcErr } = await supabase.rpc('reschedule_cohort_session', {
+                        p_course_id: first.course_id,
+                        p_from_date: confirmSourceDate,
+                        p_to_date: cleanNew,
+                    });
+                    if (rpcErr) {
+                        const sourceSession = courseSessions.get(courseDateKey(first.course_id, confirmSourceDate));
+                        if (sourceSession) {
+                            const carried = { ...sourceSession, date: cleanNew, days: null };
+                            await supabase.from('invite_dates').upsert(
+                                sessionToRow(first.course_id, carried),
+                                { onConflict: 'course_id,invite_date' },
+                            );
+                        }
+                    }
+                    queryClient.invalidateQueries({ queryKey: COURSE_SESSIONS_QUERY_KEY });
+                } else {
+                    // Remember the date for this course (non-critical — don't block confirmation on failure)
+                    const { error } = await supabase.from('invite_dates').upsert(
+                        { course_id: first.course_id, invite_date: cleanNew },
+                        { onConflict: 'course_id,invite_date' }
+                    );
+                    if (error) console.warn('Failed to save course date:', error.message);
+                }
             }
 
             if (confirmDateTarget.bulk) {
-                await bulkActions.bulkUpdateStatus('confirmed', confirmDate);
+                await bulkActions.bulkUpdateStatus('confirmed', cleanNew);
             } else {
-                await enrollmentsHook.updateStatus(confirmDateTarget.ids[0], 'confirmed', confirmDate);
+                await enrollmentsHook.updateStatus(confirmDateTarget.ids[0], 'confirmed', cleanNew);
             }
+            const oldDateSnap = confirmSourceDate;
             setConfirmDateTarget(null);
+
+            if (isReschedule && oldDateSnap && oldDateSnap !== cleanNew) {
+                showToast(`Rescheduled ${targetPeople.length === 1 ? (fullName(targetPeople[0].students) || '1 student') : `${targetPeople.length} students`} to ${formatDayDateShort(cleanNew)}`, 'success', {
+                    duration: 9000,
+                    action: {
+                        label: 'Email reschedule notice',
+                        kind: 'default',
+                        onClick: () => { void sendRescheduleNoticeEmail(targetPeople, oldDateSnap, cleanNew, showToast); },
+                    },
+                });
+            }
         } finally {
             setConfirmingDate(false);
         }
     }
+
+    const openEditCompletedDate = useCallback((enrollment: EnrollmentRow) => {
+        setEditCompletedTarget(enrollment);
+        setEditCompletedDateVal((enrollment.completed_date || enrollment.confirmed_date || todayISO()).slice(0, 10));
+    }, []);
+
+    const handleSaveCompletedDate = async () => {
+        if (!editCompletedTarget || !editCompletedDateVal || savingCompletedDate) return;
+        setSavingCompletedDate(true);
+        try {
+            const ok = await updateCompletedDate(editCompletedTarget.id, editCompletedDateVal.slice(0, 10));
+            if (ok) setEditCompletedTarget(null);
+        } finally {
+            setSavingCompletedDate(false);
+        }
+    };
+
+    const openChangeVariant = useCallback((enrollment: EnrollmentRow) => {
+        setChangeVariantTarget(enrollment);
+        setChangeVariantVal(cleanVariant(enrollment.courses?.name || '', enrollment.course_variant));
+    }, []);
+
+    const changeVariantSuggestions = useMemo(() => {
+        if (!changeVariantTarget?.course_id) return [];
+        const courseName = changeVariantTarget.courses?.name || '';
+        const seen = new Map<string, string>();
+        for (const e of enrollments) {
+            if (e.course_id !== changeVariantTarget.course_id) continue;
+            const v = cleanVariant(courseName, e.course_variant);
+            if (v && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v);
+        }
+        return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+    }, [changeVariantTarget, enrollments]);
+
+    const handleSaveVariant = async () => {
+        if (!changeVariantTarget || savingVariant) return;
+        setSavingVariant(true);
+        try {
+            const cleaned = changeVariantVal.trim() || null;
+            const ok = await updateVariant(changeVariantTarget.id, cleaned);
+            if (ok) setChangeVariantTarget(null);
+        } finally {
+            setSavingVariant(false);
+        }
+    };
+
+    const handleCopyCardWhatsApp = useCallback(async (enrollment: EnrollmentRow) => {
+        const courseLabel = getCoursePill(enrollment);
+        const sess = sessionForEnrollment(enrollment, courseSessions);
+        try {
+            if (enrollment.status === 'invited') {
+                const dates = enrollment.invited_dates?.length
+                    ? enrollment.invited_dates.map(d => d.slice(0, 10))
+                    : enrollment.invited_date
+                        ? [enrollment.invited_date.slice(0, 10)]
+                        : [];
+                let confirmLink: string | null = null;
+                if (enrollment.course_id && dates.length > 0) {
+                    const { data: token } = dates.length > 1
+                        ? await supabase.rpc('create_confirmation_token_multi', { p_course_id: enrollment.course_id, p_course_dates: dates })
+                        : await supabase.rpc('create_confirmation_token', { p_course_id: enrollment.course_id, p_course_date: dates[0] });
+                    if (token) confirmLink = `${window.location.origin}/c/${token}`;
+                }
+                const msg = formatWhatsAppInviteMessage({
+                    courseName: courseLabel,
+                    dates,
+                    sessions: sess ? [sess] : null,
+                    responseDays: enrollment.response_days,
+                    confirmLink,
+                    isFollowUp: true,
+                });
+                await navigator.clipboard.writeText(msg);
+                showToast('WhatsApp/SMS invitation message copied!', 'success');
+            } else {
+                const msg = formatWhatsAppReminderMessage({
+                    courseName: courseLabel,
+                    date: enrollment.confirmed_date || enrollment.invited_date,
+                    session: sess,
+                });
+                await navigator.clipboard.writeText(msg);
+                showToast('WhatsApp/SMS reminder message copied!', 'success');
+            }
+        } catch {
+            showToast('Could not copy WhatsApp message', 'error');
+        }
+    }, [courseSessions]);
+
+    const handleEditSession = useCallback((courseId: string, courseName: string, date: string, maxCapacity?: number | null) => {
+        setSessionManagerTarget({ courseId, courseName, date, maxCapacity });
+    }, []);
+
+    const handleCohortRemind = useCallback((items: EnrollmentRow[]) => {
+        void inviteFlowRef.current?.handleSendReminder(items.map(e => e.id));
+    }, []);
+
+    const handleCohortFollowUp = useCallback((items: EnrollmentRow[]) => {
+        void inviteFlowRef.current?.handleSendFollowUp(items.map(e => e.id));
+    }, []);
+
+    const handleCohortComplete = useCallback((items: EnrollmentRow[]) => {
+        bulkActions.bulkCompleteIds(items.map(e => e.id));
+    }, [bulkActions]);
+
+    const handleCohortCopyLink = useCallback((courseId: string, date: string) => {
+        void inviteFlowRef.current?.handleCopyCohortConfirmLink(courseId, [date]);
+    }, []);
+
+    const handleCohortAddTodo = useCallback((courseId: string, courseName: string, date: string) => {
+        onQuickTodo?.({
+            title: `${courseName} (${formatDayDateShort(date)})`,
+            courseId,
+            courseDate: date,
+        });
+    }, [onQuickTodo]);
+
+    const handleCohortOpenDocuments = useCallback((courseId: string, date: string, status: 'confirmed' | 'completed') => {
+        onNavigate?.('documents', { courseId, courseDate: date, status, docTab: 'generate' });
+    }, [onNavigate]);
+
+    const handleToggleGroupCompleted = useCallback(() => {
+        setGroupCompletedByDate(prev => !prev);
+    }, [setGroupCompletedByDate]);
 
     async function handleSaveNote() {
         if (!editNoteTarget) return;
@@ -373,6 +581,23 @@ export default function EnrollmentBoard({
         document.addEventListener('keydown', onKeyDown);
         return () => document.removeEventListener('keydown', onKeyDown);
     }, [hasSelection, clearSelection]);
+
+    // Ctrl/Cmd+Z triggers the active 7-second board status Undo when no modal or input is focused
+    useEffect(() => {
+        const onUndoKey = (e: KeyboardEvent) => {
+            if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+            if (e.defaultPrevented || isAnyModalOpen()) return;
+            const target = e.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+                return;
+            }
+            if (triggerBoardUndo()) {
+                e.preventDefault();
+            }
+        };
+        document.addEventListener('keydown', onUndoKey);
+        return () => document.removeEventListener('keydown', onUndoKey);
+    }, []);
 
     const mouseSensor = useSensor(MouseSensor, MOUSE_SENSOR_OPTS);
     const keyboardSensor = useSensor(KeyboardSensor);
@@ -470,24 +695,50 @@ export default function EnrollmentBoard({
 
     const bulkActionBar = useMemo(() => {
         const selectedEnrollments = enrollments.filter(e => bulkActions.selectedIds.has(e.id));
+        const firstCourseId = selectedEnrollments[0]?.course_id;
+        const singleCourse = Boolean(firstCourseId && selectedEnrollments.every(e => e.course_id === firstCourseId));
+        const sharedDate = singleCourse
+            ? (selectedEnrollments[0]?.confirmed_date || selectedEnrollments[0]?.invited_date || '').slice(0, 10) || undefined
+            : undefined;
         return (
             <BulkActionBar
                 selectedCount={bulkActions.selectedIds.size}
                 selectedEnrollments={selectedEnrollments}
                 busy={bulkActions.busy}
                 reminding={inviteFlow.reminding}
+                followingUp={inviteFlow.followingUp}
                 handleCopySelectedEmails={() => bulkActions.handleCopySelectedEmails(filteredEnrollments)}
                 handleCopySelectedPhones={() => bulkActions.handleCopySelectedPhones(filteredEnrollments)}
                 bulkUpdateStatus={handleBulkUpdateStatus}
                 bulkSetPriority={bulkActions.bulkSetPriority}
+                bulkAddNote={bulkActions.bulkAddNote}
+                handleExportRoster={() => void bulkActions.handleExportRosterXlsx(selectedEnrollments)}
+                onAddTodo={onQuickTodo ? () => {
+                    const courseName = selectedEnrollments[0]?.courses?.name;
+                    onQuickTodo({
+                        title: singleCourse && courseName
+                            ? `${courseName}${sharedDate ? ` (${formatDayDateShort(sharedDate)})` : ''} — ${selectedEnrollments.length} student${selectedEnrollments.length === 1 ? '' : 's'}`
+                            : undefined,
+                        courseId: singleCourse ? firstCourseId : undefined,
+                        courseDate: sharedDate,
+                        student: selectedEnrollments.length === 1 && selectedEnrollments[0].students
+                            ? {
+                                id: selectedEnrollments[0].student_id,
+                                first_name: selectedEnrollments[0].students.first_name || '',
+                                last_name: selectedEnrollments[0].students.last_name || '',
+                            }
+                            : undefined,
+                    });
+                } : undefined}
                 handleGenerateDocuments={() => setDocsFor(selectedEnrollments)}
                 sendReminder={() => inviteFlow.handleSendReminder(Array.from(bulkActions.selectedIds))}
+                sendFollowUp={() => inviteFlow.handleSendFollowUp(Array.from(bulkActions.selectedIds))}
                 setBulkDeleteOpen={setBulkDeleteOpen}
                 clearSelection={bulkActions.clearSelection}
                 toggleSelect={bulkActions.toggleSelect}
             />
         );
-    }, [enrollments, filteredEnrollments, bulkActions, handleBulkUpdateStatus, inviteFlow]);
+    }, [enrollments, filteredEnrollments, bulkActions, handleBulkUpdateStatus, inviteFlow, onQuickTodo]);
 
     const boardContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -637,6 +888,35 @@ export default function EnrollmentBoard({
                 </div>
             )}
 
+            {/* Post-invite quick re-copy banner (does not re-mutate invited_at) */}
+            {inviteFlow.lastInviteEmail && (
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-info/10 border border-info/25 text-xs">
+                    <div className="flex items-center gap-2 min-w-0 text-primary">
+                        <Mail size={14} className="text-status-invited shrink-0" />
+                        <span className="truncate">
+                            Last invite draft ready: <strong>{inviteFlow.lastInviteEmail.courseName}</strong> ({inviteFlow.lastInviteEmail.emails.filter(Boolean).length} recipients)
+                        </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => void inviteFlow.reopenLastInviteEmail()}
+                            className="px-2.5 py-1 rounded-lg bg-brand-500 hover:bg-brand-600 text-white font-semibold transition-colors cursor-pointer"
+                        >
+                            Re-copy HTML &amp; open draft
+                        </button>
+                        <button
+                            type="button"
+                            onClick={inviteFlow.dismissLastInviteEmail}
+                            aria-label="Dismiss last invite email banner"
+                            className="p-1 rounded-lg text-muted hover:text-primary hover:bg-surface transition-colors cursor-pointer"
+                        >
+                            <X size={13} />
+                        </button>
+                    </div>
+                </div>
+            )}
+
             {/* When matches exist ONLY in Withdrawn & Rejected, point the user right there instead of showing 4 silent empty columns */}
             {onlySecondaryMatches && (
                 <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-brand-500/10 border border-brand-500/25 text-sm">
@@ -721,6 +1001,9 @@ export default function EnrollmentBoard({
                                         totalCount={totalPipelineCount}
                                         onShowDetail={handleShowDetail}
                                         onMoveStatus={handleCardMoveStatus}
+                                        onEditCompletedDate={status === 'completed' ? openEditCompletedDate : undefined}
+                                        onChangeVariant={openChangeVariant}
+                                        onCopyWhatsAppMessage={status === 'invited' || status === 'confirmed' ? handleCopyCardWhatsApp : undefined}
                                         optedOutEmails={optedOutEmails}
                                         onOpenApprovals={onOpenApprovals}
                                         sessions={courseSessions}
@@ -733,12 +1016,23 @@ export default function EnrollmentBoard({
                                         onToggleInviteFilter={status === 'invited' ? handleToggleInviteFilter : undefined}
                                         priorityOnly={status === 'requested' ? priorityOnly : false}
                                         onTogglePriorityFilter={status === 'requested' ? handleTogglePriorityFilter : undefined}
+                                        groupCompletedByDate={status === 'completed' ? groupCompletedByDate : false}
+                                        onToggleGroupCompleted={status === 'completed' ? handleToggleGroupCompleted : undefined}
                                         cohortCapacity={status === 'confirmed' ? confirmedCohortCapacity : null}
                                         suggestedTopN={status === 'requested' ? selectedCourseMaxCapacity : null}
                                         collapsed={isCollapsed}
                                         canCollapse={expandedCount > 1 || isCollapsed}
                                         onToggleCollapse={() => toggleCollapseColumn(status)}
                                         hasSelection={hasSelection}
+                                        remindedWeekKeys={status === 'confirmed' ? remindedWeekKeys : undefined}
+                                        remindedDayBeforeKeys={status === 'confirmed' ? remindedDayBeforeKeys : undefined}
+                                        onEditSession={status === 'invited' || status === 'confirmed' ? handleEditSession : undefined}
+                                        onCohortRemind={status === 'confirmed' ? handleCohortRemind : undefined}
+                                        onCohortFollowUp={status === 'invited' ? handleCohortFollowUp : undefined}
+                                        onCohortComplete={status === 'confirmed' ? handleCohortComplete : undefined}
+                                        onCohortCopyLink={status === 'invited' || status === 'confirmed' ? handleCohortCopyLink : undefined}
+                                        onCohortAddTodo={onQuickTodo ? handleCohortAddTodo : undefined}
+                                        onCohortOpenDocuments={onNavigate && (status === 'confirmed' || status === 'completed') ? handleCohortOpenDocuments : undefined}
                                     />
                                 </div>
                             );
@@ -808,16 +1102,29 @@ export default function EnrollmentBoard({
             {/* Modals go here */}
             <InviteDateModal inviteFlow={inviteFlow} optedOutEmails={optedOutEmails} />
 
-            <ConfirmDateModal target={confirmDateTarget} date={confirmDate} onDateChange={setConfirmDate} busy={confirmingDate} onConfirm={handleConfirmWithDate} onClose={() => setConfirmDateTarget(null)} savedDates={inviteFlow.savedInviteDates} getDateStats={inviteFlow.getDateStats} />
+            <ConfirmDateModal
+                target={confirmDateTarget}
+                date={confirmDate}
+                onDateChange={setConfirmDate}
+                busy={confirmingDate}
+                onConfirm={handleConfirmWithDate}
+                onClose={() => setConfirmDateTarget(null)}
+                savedDates={inviteFlow.savedInviteDates}
+                getDateStats={inviteFlow.getDateStats}
+                canCarrySchedule={canCarryConfirmSchedule}
+                carrySchedule={carrySchedule}
+                onCarryScheduleChange={setCarrySchedule}
+            />
 
             {enrollModalMount.mounted && (
                 <EnrollmentModal
                     key={enrollModalMount.key}
                     open={enrollModalOpen}
                     preselectedStudentId={enrollStudentId}
-                    // "Add" on a board filtered to a course starts with that course (and language)
+                    // "Add" on a board filtered to a course starts with that course (and language/date)
                     preselectedCourseId={!enrollStudentId && selectedCourse !== 'all' ? selectedCourse : undefined}
                     preselectedVariant={!enrollStudentId && selectedCourse !== 'all' && selectedVariant !== 'all' ? selectedVariant : undefined}
+                    preselectedCourseDate={!enrollStudentId && selectedCourseDate !== 'all' ? selectedCourseDate : undefined}
                     onSave={() => {
                         // The modal itself reads the new enrollment into the cached list
                         showToast('Enrollment created', 'success');
@@ -829,6 +1136,106 @@ export default function EnrollmentBoard({
                     }}
                 />
             )}
+
+            <SessionManagerModal
+                open={!!sessionManagerTarget}
+                courseId={sessionManagerTarget?.courseId ?? null}
+                courseName={sessionManagerTarget?.courseName ?? ''}
+                maxCapacity={sessionManagerTarget?.maxCapacity ?? null}
+                initialDate={sessionManagerTarget?.date ?? null}
+                enrollments={enrollments}
+                onClose={() => setSessionManagerTarget(null)}
+            />
+
+            <Modal
+                open={!!editCompletedTarget}
+                onClose={() => !savingCompletedDate && setEditCompletedTarget(null)}
+                title="Edit completion date"
+                subtitle={editCompletedTarget ? `${fullName(editCompletedTarget.students)} · ${getCoursePill(editCompletedTarget)}` : undefined}
+                icon={Calendar}
+                tone="completed"
+                size="sm"
+                labelId="edit-completed-date-title"
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setEditCompletedTarget(null)} disabled={savingCompletedDate}>Cancel</Button>
+                        <Button variant="primary" loading={savingCompletedDate} disabled={!editCompletedDateVal} onClick={() => void handleSaveCompletedDate()}>
+                            Save date
+                        </Button>
+                    </>
+                }
+            >
+                <div className="space-y-2">
+                    <label htmlFor="board-edit-completed-date" className="block text-xs font-semibold text-muted">
+                        Completion date
+                    </label>
+                    <DateInput
+                        id="board-edit-completed-date"
+                        value={editCompletedDateVal}
+                        onChange={setEditCompletedDateVal}
+                        className="w-full px-3.5 py-2.5 bg-surface border border-border-subtle rounded-xl text-sm text-primary"
+                    />
+                </div>
+            </Modal>
+
+            <Modal
+                open={!!changeVariantTarget}
+                onClose={() => !savingVariant && setChangeVariantTarget(null)}
+                title="Change language"
+                subtitle={changeVariantTarget ? `${fullName(changeVariantTarget.students)} · ${changeVariantTarget.courses?.name || 'Course'}` : undefined}
+                icon={Globe}
+                tone="info"
+                size="sm"
+                labelId="change-variant-title"
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setChangeVariantTarget(null)} disabled={savingVariant}>Cancel</Button>
+                        <Button variant="primary" loading={savingVariant} onClick={() => void handleSaveVariant()}>
+                            Save language
+                        </Button>
+                    </>
+                }
+            >
+                <div className="space-y-3">
+                    {changeVariantSuggestions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                            {changeVariantSuggestions.map(v => {
+                                const active = changeVariantVal.trim().toLowerCase() === v.toLowerCase();
+                                return (
+                                    <button
+                                        key={v}
+                                        type="button"
+                                        onClick={() => setChangeVariantVal(v)}
+                                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                                            active
+                                                ? 'bg-violet-500 text-white border-violet-500'
+                                                : 'bg-surface-elevated text-muted border-border-strong hover:border-violet-500 hover:text-violet-500'
+                                        }`}
+                                    >
+                                        {v}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+                    <div>
+                        <label htmlFor="board-change-variant" className="block text-xs font-semibold text-muted mb-1">
+                            Course language / variant
+                        </label>
+                        <input
+                            id="board-change-variant"
+                            type="text"
+                            value={changeVariantVal}
+                            onChange={e => setChangeVariantVal(e.target.value)}
+                            placeholder="e.g. English, Ukrainian"
+                            className="w-full px-3.5 py-2.5 bg-surface border border-border-subtle rounded-xl text-sm text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
+                        />
+                    </div>
+                    <p className="text-xs text-muted">
+                        Updates the language in place without resetting the original registration date or queue position.
+                    </p>
+                </div>
+            </Modal>
 
             <ConfirmDialog
                 open={!!deleteTarget}
@@ -846,6 +1253,23 @@ export default function EnrollmentBoard({
                     setDocsFor(null);
                     if (done) bulkActions.clearSelection();
                 }}
+                onOpenStudio={onNavigate ? () => {
+                    const list = docsFor ?? [];
+                    const courseIds = [...new Set(list.map(e => e.course_id).filter(Boolean))];
+                    const singleCourseId = courseIds.length === 1 ? courseIds[0] : undefined;
+                    const dates = [...new Set(
+                        list.map(e => (e.completed_date || e.confirmed_date || e.invited_date || '').slice(0, 10)).filter(Boolean),
+                    )];
+                    const singleDate = dates.length === 1 ? dates[0] : undefined;
+                    const allCompleted = list.length > 0 && list.every(e => e.status === 'completed');
+                    setDocsFor(null);
+                    onNavigate('documents', {
+                        courseId: singleCourseId,
+                        courseDate: singleDate,
+                        status: allCompleted ? 'completed' : 'confirmed',
+                        docTab: 'generate',
+                    });
+                } : undefined}
             />
             <ConfirmDialog
                 open={bulkDeleteOpen}

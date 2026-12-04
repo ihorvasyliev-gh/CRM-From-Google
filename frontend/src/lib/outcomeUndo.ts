@@ -25,8 +25,32 @@ export function snapshotGraduatesForPending(rows: readonly GraduateRow[]): Gradu
     }));
 }
 
+function isMissingUndoRpc(error: { code?: string; message?: string } | null | undefined): boolean {
+    if (!error) return false;
+    if (error.code === 'PGRST202' || error.code === '42883') return true;
+    const msg = (error.message ?? '').toLowerCase();
+    return msg.includes('could not find the function')
+        || msg.includes('restore_graduate_outcomes')
+        || msg.includes('restore_outreach_contacts');
+}
+
 /** Restores graduates moved to Pending back to their previous tracking state. */
 export async function restoreGraduatesFromPending(snapshots: readonly GraduatePendingSnapshot[]): Promise<void> {
+    if (snapshots.length === 0) return;
+
+    if (typeof supabase.rpc === 'function') {
+        const res = await supabase.rpc('restore_graduate_outcomes', {
+            p_rows: snapshots.map(s => ({
+                student_id: s.student_id,
+                had_row: s.had_row,
+                status: s.tracking_status,
+                last_invited_at: s.last_sent_at,
+            })),
+        });
+        if (!res?.error) return;
+        if (!isMissingUndoRpc(res.error)) throw res.error;
+    }
+
     const toDelete = snapshots.filter(s => !s.had_row).map(s => s.student_id);
     const toUpdate = snapshots.filter(s => s.had_row);
 
@@ -66,6 +90,20 @@ export function snapshotOutreachForPending(rows: readonly OutreachContact[]): Ou
 
 /** Restores outreach contacts moved to Pending back to their previous status and invite timestamp. */
 export async function restoreOutreachFromPending(snapshots: readonly OutreachPendingSnapshot[]): Promise<void> {
+    if (snapshots.length === 0) return;
+
+    if (typeof supabase.rpc === 'function') {
+        const res = await supabase.rpc('restore_outreach_contacts', {
+            p_rows: snapshots.map(s => ({
+                id: s.id,
+                status: s.status,
+                last_invited_at: s.last_invited_at,
+            })),
+        });
+        if (!res?.error) return;
+        if (!isMissingUndoRpc(res.error)) throw res.error;
+    }
+
     for (const snap of snapshots) {
         const { error } = await supabase
             .from('outreach_contacts')

@@ -340,12 +340,19 @@ describe('useInviteFlow multi-date invitations', () => {
         expect(result.current.getDateStats('2026-10-16').pending).toBe(0);
     });
 
-    it('needs at least two dates before inviting', async () => {
+    it('preserves the already-chosen date when toggling multi-date and requires at least two dates', async () => {
         const { result } = renderInviteFlow();
         await act(async () => {
             result.current.openInviteModal(['en-1'], false);
         });
+        const initialDate = result.current.inviteDate;
         act(() => result.current.setMultiDate(true));
+        expect(result.current.inviteDates).toEqual(initialDate ? [initialDate] : []);
+        expect(result.current.canInvite).toBe(false);
+
+        // Remove the auto-carried date so we can test 0 -> 1 -> 2 transitions cleanly
+        if (initialDate) act(() => result.current.toggleInviteDate(initialDate));
+        expect(result.current.inviteDates).toEqual([]);
         expect(result.current.canInvite).toBe(false);
 
         act(() => result.current.toggleInviteDate('2026-10-16'));
@@ -367,8 +374,10 @@ describe('useInviteFlow multi-date invitations', () => {
             result.current.openInviteModal(['en-1'], false);
         });
         act(() => {
+            result.current.setInviteDate('2026-10-15');
+        });
+        act(() => {
             result.current.setMultiDate(true);
-            result.current.toggleInviteDate('2026-10-15');
             result.current.toggleInviteDate('2026-10-14');
         });
         await act(async () => {
@@ -413,8 +422,10 @@ describe('useInviteFlow multi-date invitations', () => {
             result.current.openInviteModal(['en-1'], false);
         });
         act(() => {
+            result.current.setInviteDate('2026-10-16');
+        });
+        act(() => {
             result.current.setMultiDate(true);
-            result.current.toggleInviteDate('2026-10-16');
             result.current.toggleInviteDate('2026-10-14');
             result.current.toggleInviteDate('2026-10-15');
         });

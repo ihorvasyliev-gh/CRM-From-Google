@@ -15,6 +15,7 @@ import { listEmailOptOutsSafe, type EmailOptOut } from '../../lib/emailOptOut';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../lib/toast';
 import { useCertificateTemplates } from '../../hooks/useCertificateTemplates';
+import type { NavigateFn } from '../../lib/navigation';
 import { UnderlineTabs, type UnderlineTab } from '../ui/Tabs';
 import type { AppUser } from '../UserRolesSection';
 import CertificatesTab from './CertificatesTab';
@@ -37,6 +38,8 @@ export interface SettingsPageProps {
     onDarkModeChange: (dark: boolean) => void;
     density: Density;
     onDensityChange: (density: Density) => void;
+    onOpenStudentDetail?: (studentId: string) => void;
+    onNavigate?: NavigateFn;
 }
 
 function pickEmailConfig(cfg: AppConfig): Partial<AppConfig> {
@@ -82,6 +85,8 @@ export default function SettingsPage({
     onDarkModeChange,
     density,
     onDensityChange,
+    onOpenStudentDetail,
+    onNavigate,
 }: SettingsPageProps) {
     const [searchParams, setSearchParams] = useSearchParams();
 
@@ -396,6 +401,8 @@ export default function SettingsPage({
                         activeSubTab={activeDataSubTab}
                         onSubTabChange={handleDataSubTabChange}
                         onDuplicatesCountChange={setDuplicatesCount}
+                        onOpenStudentDetail={onOpenStudentDetail}
+                        onNavigate={onNavigate}
                     />
                 )}
                 {activeTab === 'users' && <UsersRolesTab />}

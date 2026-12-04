@@ -32,6 +32,8 @@ export default function SessionScheduleEditor({ session, onChange, title, locati
     const [ownTimeOpen, setOwnTimeOpen] = useState<Set<string>>(new Set());
     const [weeks, setWeeks] = useState(8);
     const [weeksText, setWeeksText] = useState('8');
+    const [consecutiveDays, setConsecutiveDays] = useState(3);
+    const [consecutiveText, setConsecutiveText] = useState('3');
 
     const setDays = (next: SessionDay[]) => {
         const byDate = new Map<string, SessionDay>();
@@ -178,54 +180,94 @@ export default function SessionScheduleEditor({ session, onChange, title, locati
                         );
                     })}
                 </ul>
-                <div className="flex flex-wrap items-center gap-2 mt-2">
-                    <button
-                        type="button"
-                        onClick={() => setDays([...days, { date: addDays(last, 7) }])}
-                        className={`${smallBtn} text-status-invited bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/20`}
-                    >
-                        <Plus size={13} /> Add day
-                    </button>
-                    <span className="inline-flex items-center gap-1.5 text-xs text-muted">
-                        <span>or every week ×</span>
-                        <input
-                            type="number"
-                            aria-label="Number of weeks"
-                            min={2}
-                            max={52}
-                            value={weeksText}
-                            onChange={e => {
-                                const raw = e.target.value;
-                                setWeeksText(raw);
-                                const parsed = parseInt(raw, 10);
-                                if (!Number.isNaN(parsed) && parsed >= 2 && parsed <= 52) setWeeks(parsed);
-                            }}
-                            onBlur={() => {
-                                const parsed = parseInt(weeksText, 10);
-                                const clamped = Number.isNaN(parsed) ? 8 : Math.min(52, Math.max(2, parsed));
-                                setWeeks(clamped);
-                                setWeeksText(String(clamped));
-                            }}
-                            className="w-14 px-2 py-1.5 border border-border-subtle rounded-lg text-xs bg-surface text-center tabular-nums"
-                        />
-                        <button
-                            type="button"
-                            onClick={() => { setOwnTimeOpen(new Set()); setDays(weeklyDates(session.date, weeks).map(date => ({ date }))); }}
-                            className={`${smallBtn} text-primary bg-surface hover:bg-surface-elevated border-border-subtle`}
-                        >
-                            <Repeat size={13} /> Fill
-                        </button>
-                    </span>
-                    {days.length > 1 && (
-                        <button
-                            type="button"
-                            onClick={() => { setOwnTimeOpen(new Set()); setDays(days.slice(0, 1)); }}
-                            className="ml-auto text-xs text-muted hover:text-primary underline"
-                        >
-                            One day only
-                        </button>
-                    )}
-                </div>
+                {(() => {
+                    // Preserve weekly cadence if the user already has a 7-day cadence; otherwise default to consecutive (+1 day)
+                    const nextStepDays = days.length >= 2 && addDays(days[days.length - 2].date, 7) === last ? 7 : 1;
+                    return (
+                        <div className="flex flex-wrap items-center gap-2 mt-2">
+                            <button
+                                type="button"
+                                onClick={() => setDays([...days, { date: addDays(last, nextStepDays) }])}
+                                title={nextStepDays === 7 ? 'Add next weekly day (+7 days)' : 'Add next consecutive day (+1 day)'}
+                                className={`${smallBtn} text-status-invited bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/20`}
+                            >
+                                <Plus size={13} /> Add day
+                            </button>
+                            <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                                <span>consecutive ×</span>
+                                <input
+                                    type="number"
+                                    aria-label="Number of consecutive days"
+                                    min={2}
+                                    max={30}
+                                    value={consecutiveText}
+                                    onChange={e => {
+                                        const raw = e.target.value;
+                                        setConsecutiveText(raw);
+                                        const parsed = parseInt(raw, 10);
+                                        if (!Number.isNaN(parsed) && parsed >= 2 && parsed <= 30) setConsecutiveDays(parsed);
+                                    }}
+                                    onBlur={() => {
+                                        const parsed = parseInt(consecutiveText, 10);
+                                        const clamped = Number.isNaN(parsed) ? 3 : Math.min(30, Math.max(2, parsed));
+                                        setConsecutiveDays(clamped);
+                                        setConsecutiveText(String(clamped));
+                                    }}
+                                    className="w-12 px-1.5 py-1.5 border border-border-subtle rounded-lg text-xs bg-surface text-center tabular-nums"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setOwnTimeOpen(new Set());
+                                        setDays(Array.from({ length: consecutiveDays }, (_, i) => ({ date: addDays(session.date, i) })));
+                                    }}
+                                    className={`${smallBtn} text-primary bg-surface hover:bg-surface-elevated border-border-subtle`}
+                                >
+                                    Fill days
+                                </button>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                                <span>weekly ×</span>
+                                <input
+                                    type="number"
+                                    aria-label="Number of weeks"
+                                    min={2}
+                                    max={52}
+                                    value={weeksText}
+                                    onChange={e => {
+                                        const raw = e.target.value;
+                                        setWeeksText(raw);
+                                        const parsed = parseInt(raw, 10);
+                                        if (!Number.isNaN(parsed) && parsed >= 2 && parsed <= 52) setWeeks(parsed);
+                                    }}
+                                    onBlur={() => {
+                                        const parsed = parseInt(weeksText, 10);
+                                        const clamped = Number.isNaN(parsed) ? 8 : Math.min(52, Math.max(2, parsed));
+                                        setWeeks(clamped);
+                                        setWeeksText(String(clamped));
+                                    }}
+                                    className="w-12 px-1.5 py-1.5 border border-border-subtle rounded-lg text-xs bg-surface text-center tabular-nums"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => { setOwnTimeOpen(new Set()); setDays(weeklyDates(session.date, weeks).map(date => ({ date }))); }}
+                                    className={`${smallBtn} text-primary bg-surface hover:bg-surface-elevated border-border-subtle`}
+                                >
+                                    <Repeat size={13} /> Fill
+                                </button>
+                            </span>
+                            {days.length > 1 && (
+                                <button
+                                    type="button"
+                                    onClick={() => { setOwnTimeOpen(new Set()); setDays(days.slice(0, 1)); }}
+                                    className="ml-auto text-xs text-muted hover:text-primary underline"
+                                >
+                                    One day only
+                                </button>
+                            )}
+                        </div>
+                    );
+                })()}
             </div>
         </div>
     );

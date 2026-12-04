@@ -453,14 +453,47 @@ export function normalizeCorkAddress(address: string | null, eircode: string | n
     };
 }
 
+// ─── District Classification Helper ──────────────────────────
+
+const UNKNOWN_DISTRICTS = new Set([
+    'Unknown / Not Provided',
+    'Unspecified Address',
+    'Other Cork Location',
+]);
+
+export function isUnknownDistrict(district: string | null | undefined): boolean {
+    if (!district) return true;
+    return UNKNOWN_DISTRICTS.has(district) || district.startsWith('Outside Cork');
+}
+
 // ─── Export Helpers ───────────────────────────────────────────
 
-export function copyEmailsToClipboard(emails: string[]): number {
-    const validEmails = Array.from(new Set(emails.map(e => e.trim().toLowerCase()).filter(e => Boolean(e) && e.includes('@'))));
-    if (validEmails.length === 0) return 0;
-    const text = validEmails.join(', ');
-    navigator.clipboard.writeText(text);
-    return validEmails.length;
+export interface CopyEmailsResult {
+    copied: number;
+    skippedOptOut: number;
+}
+
+export async function copyEmailsToClipboard(
+    emails: string[],
+    optedOut?: ReadonlySet<string>,
+): Promise<CopyEmailsResult> {
+    const uniqueValid = Array.from(
+        new Set(emails.map(e => e.trim().toLowerCase()).filter(e => Boolean(e) && e.includes('@'))),
+    );
+    const allowed: string[] = [];
+    let skippedOptOut = 0;
+    for (const email of uniqueValid) {
+        if (optedOut?.has(email)) {
+            skippedOptOut++;
+        } else {
+            allowed.push(email);
+        }
+    }
+    if (allowed.length === 0) {
+        return { copied: 0, skippedOptOut };
+    }
+    await navigator.clipboard.writeText(allowed.join('; '));
+    return { copied: allowed.length, skippedOptOut };
 }
 
 export function exportCustomCSV(enrollments: EnrollmentWithRelations[], filename = 'crm_export.csv') {

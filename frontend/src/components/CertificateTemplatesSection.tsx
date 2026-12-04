@@ -6,9 +6,11 @@ import {
     Award,
     Download,
     ExternalLink,
+    Eye,
     FileText,
     Info,
     Link2,
+    Loader2,
     Plus,
     RefreshCw,
     Trash2,
@@ -16,23 +18,25 @@ import {
 import Card from './ui/Card';
 import Badge from './ui/Badge';
 import { Button, IconButton } from './ui/Button';
+import Modal from './ui/Modal';
 import Switch from './ui/Switch';
 import FileDropzone from './ui/FileDropzone';
 import { EmptyState, ErrorState } from './ui/States';
 import { calloutCls, fieldCls, inputCls } from './ui/styles';
 import ConfirmDialog from './ConfirmDialog';
+import CertificatePreview from './Certificates/CertificatePreview';
 import { copyText } from './Viewer/viewerUtils';
 import { toast } from '../lib/toast';
 import { downloadBlob } from '../lib/download';
 import { describeDocxError } from '../lib/documentRender';
 import { fieldLabel } from '../lib/certificates/fields';
-import { isExpiryTag, validityLabel } from '../lib/certificates/dates';
+import { isDateTag, isExpiryTag, isMonthTag, validityLabel } from '../lib/certificates/dates';
 import { certificateTemplateLink, type CertificateTemplate } from '../lib/certificates/library';
 import { downloadCertificateTemplate, useCertificateTemplateMutations, useCertificateTemplates } from '../hooks/useCertificateTemplates';
 
 const DOCX_ACCEPT = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-/** The lengths an admin can give a certificate: none, or 1 to 5 years */
-const VALIDITY_OPTIONS = [12, 24, 36, 48, 60];
+/** Preset validity lengths in months (plus Custom 1–600 months) */
+const VALIDITY_OPTIONS = [6, 12, 18, 24, 36, 48, 60];
 
 const errorText = (err: unknown) => describeDocxError(err);
 
@@ -43,12 +47,30 @@ function formatFileSize(bytes: number | null | undefined): string | null {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function sampleValuesForTemplate(tags: string[]): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const tag of tags) {
+        const lower = tag.toLowerCase();
+        if (lower.includes('first')) out[tag] = 'Mary';
+        else if (lower.includes('last') || lower.includes('surname')) out[tag] = "O'Brien";
+        else if (lower.includes('name') || lower.includes('student') || lower.includes('participant')) out[tag] = "Mary O'Brien";
+        else if (isExpiryTag(tag)) out[tag] = '15 October 2029';
+        else if (isMonthTag(tag)) out[tag] = 'October 2026';
+        else if (isDateTag(tag)) out[tag] = '15 October 2026';
+        else if (lower.includes('tutor') || lower.includes('trainer') || lower.includes('instructor')) out[tag] = 'Jane Murphy';
+        else if (lower.includes('number') || lower.includes('cert')) out[tag] = 'CCP-2026-001';
+        else out[tag] = fieldLabel(tag);
+    }
+    return out;
+}
+
 /** One template: its name, how long it is valid, whether the page offers it */
 function TemplateRow({
     template,
     first,
     last,
     isReplacing,
+    onPreview,
     onReplace,
     onDelete,
 }: {
@@ -56,12 +78,15 @@ function TemplateRow({
     first: boolean;
     last: boolean;
     isReplacing: boolean;
+    onPreview: (t: CertificateTemplate) => void;
     onReplace: (t: CertificateTemplate) => void;
     onDelete: (t: CertificateTemplate) => void;
 }) {
     const { update, move } = useCertificateTemplateMutations();
     const [name, setName] = useState(template.name);
     const [downloading, setDownloading] = useState(false);
+    const [customValidityOpen, setCustomValidityOpen] = useState(false);
+    const [customMonths, setCustomMonths] = useState(template.validity_months ? String(template.validity_months) : '');
 
     // Keep local draft name synced when props refresh (e.g. after server update or realtime sync)
     useEffect(() => {
@@ -83,6 +108,18 @@ function TemplateRow({
         const next = name.trim().replace(/\s+/g, ' ');
         if (!next) return setName(template.name);
         if (next !== template.name) save({ name: next }, 'Name saved');
+    };
+
+    const applyCustomValidity = () => {
+        const parsed = Number.parseInt(customMonths.trim(), 10);
+        if (!Number.isFinite(parsed) || parsed < 1 || parsed > 600) {
+            toast.error('Enter a number of months between 1 and 600');
+            return;
+        }
+        setCustomValidityOpen(false);
+        if (parsed !== template.validity_months) {
+            save({ validity_months: parsed }, `Saved (${validityLabel(parsed)})`);
+        }
     };
 
     const handleMove = (dir: -1 | 1) =>
@@ -164,6 +201,15 @@ function TemplateRow({
                     <span aria-hidden="true" className="w-px h-4 bg-border-subtle mx-1" />
                     <IconButton
                         size="sm"
+                        label="Preview certificate"
+                        title="Preview with sample values"
+                        disabled={isReplacing}
+                        onClick={() => onPreview(template)}
+                    >
+                        <Eye size={14} />
+                    </IconButton>
+                    <IconButton
+                        size="sm"
                         tone="brand"
                         label="Copy the link that opens this certificate"
                         disabled={!template.is_active}
@@ -227,22 +273,57 @@ function TemplateRow({
 
             {/* Controls strip: validity length & visibility toggle */}
             <div className="mt-3 pt-2.5 border-t border-border-subtle/70 flex flex-wrap items-center gap-x-5 gap-y-2.5">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-muted whitespace-nowrap">
-                    Valid for
-                    <select
-                        value={template.validity_months ?? ''}
-                        onChange={e => save({ validity_months: e.target.value ? Number(e.target.value) : null }, 'Saved')}
-                        disabled={isReplacing}
-                        className={`${inputCls} h-8 w-auto pr-8 text-xs`}
-                    >
-                        <option value="">No set length</option>
-                        {options.map(m => (
-                            <option key={m} value={m}>
-                                {validityLabel(m)}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                <div className="inline-flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-muted whitespace-nowrap">
+                        Valid for
+                        <select
+                            value={customValidityOpen ? 'custom' : (template.validity_months ?? '')}
+                            onChange={e => {
+                                if (e.target.value === 'custom') {
+                                    setCustomMonths(template.validity_months ? String(template.validity_months) : '18');
+                                    setCustomValidityOpen(true);
+                                    return;
+                                }
+                                setCustomValidityOpen(false);
+                                save({ validity_months: e.target.value ? Number(e.target.value) : null }, 'Saved');
+                            }}
+                            disabled={isReplacing}
+                            className={`${inputCls} h-8 w-auto pr-8 text-xs`}
+                        >
+                            <option value="">No set length</option>
+                            {options.map(m => (
+                                <option key={m} value={m}>
+                                    {validityLabel(m)}
+                                </option>
+                            ))}
+                            <option value="custom">Custom months…</option>
+                        </select>
+                    </label>
+                    {customValidityOpen && (
+                        <div className="inline-flex items-center gap-1.5">
+                            <input
+                                type="number"
+                                min={1}
+                                max={600}
+                                value={customMonths}
+                                onChange={e => setCustomMonths(e.target.value)}
+                                onKeyDown={e => {
+                                    if (e.key === 'Enter') { e.preventDefault(); applyCustomValidity(); }
+                                    if (e.key === 'Escape') setCustomValidityOpen(false);
+                                }}
+                                aria-label="Custom validity in months"
+                                className={`${inputCls} h-8 w-20 text-xs tabular-nums`}
+                            />
+                            <span className="text-xs text-muted">months</span>
+                            <Button size="xs" variant="primary" onClick={applyCustomValidity}>
+                                Apply
+                            </Button>
+                            <Button size="xs" variant="ghost" onClick={() => setCustomValidityOpen(false)}>
+                                Cancel
+                            </Button>
+                        </div>
+                    )}
+                </div>
 
                 <Switch
                     size="sm"
@@ -281,6 +362,32 @@ export default function CertificateTemplatesSection({ id }: { id?: string }) {
     const replaceRef = useRef<HTMLInputElement>(null);
     const [replacing, setReplacing] = useState<CertificateTemplate | null>(null);
     const [deleting, setDeleting] = useState<CertificateTemplate | null>(null);
+    const [preview, setPreview] = useState<{
+        template: CertificateTemplate;
+        bytes: ArrayBuffer | null;
+        loading: boolean;
+        error: string | null;
+    } | null>(null);
+    const previewReqRef = useRef(0);
+
+    const openPreview = async (tpl: CertificateTemplate) => {
+        const reqId = ++previewReqRef.current;
+        setPreview({ template: tpl, bytes: null, loading: true, error: null });
+        try {
+            const blob = await downloadCertificateTemplate(tpl);
+            const bytes = await blob.arrayBuffer();
+            if (previewReqRef.current !== reqId) return;
+            setPreview({ template: tpl, bytes, loading: false, error: null });
+        } catch (err) {
+            if (previewReqRef.current !== reqId) return;
+            setPreview({ template: tpl, bytes: null, loading: false, error: errorText(err) });
+        }
+    };
+
+    const closePreview = () => {
+        previewReqRef.current += 1;
+        setPreview(null);
+    };
 
     const templates = data?.templates ?? [];
     const available = data?.available ?? true;
@@ -425,6 +532,7 @@ export default function CertificateTemplatesSection({ id }: { id?: string }) {
                                     first={i === 0}
                                     last={i === templates.length - 1}
                                     isReplacing={replacingId === t.id}
+                                    onPreview={openPreview}
                                     onReplace={tpl => {
                                         setReplacing(tpl);
                                         replaceRef.current?.click();
@@ -436,6 +544,30 @@ export default function CertificateTemplatesSection({ id }: { id?: string }) {
                     )}
                 </>
             )}
+
+            <Modal
+                open={!!preview}
+                onClose={closePreview}
+                title={preview ? `Preview: ${preview.template.name}` : 'Preview'}
+                subtitle={preview?.template.file_name}
+                icon={Eye}
+                size="2xl"
+            >
+                {preview?.loading ? (
+                    <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted">
+                        <Loader2 size={18} className="animate-spin" /> Loading template preview…
+                    </div>
+                ) : preview?.error ? (
+                    <div className={`${calloutCls.danger} p-3.5 text-sm`}>
+                        Could not load template preview: {preview.error}
+                    </div>
+                ) : preview?.bytes ? (
+                    <CertificatePreview
+                        template={preview.bytes}
+                        people={[{ label: 'Sample preview', data: sampleValuesForTemplate(preview.template.tags) }]}
+                    />
+                ) : null}
+            </Modal>
 
             <ConfirmDialog
                 open={!!deleting}

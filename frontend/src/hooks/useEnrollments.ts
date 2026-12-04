@@ -7,8 +7,9 @@ import { fullName, type EnrollmentStatus } from '../lib/types';
 import type { ShowToast } from '../lib/toast';
 import { todayISO } from '../lib/dateUtils';
 import { changeEnrollmentStatus, linkedRows, statusUpdate } from '../lib/enrollmentStatus';
-import { undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
+import { registerBoardUndo, undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
 import { STATUS_CONFIG } from '../lib/statusConfig';
+import type { CourseSession } from '../lib/courseSessions';
 import {
     ENROLLMENTS_KEY, cancelListReload, isPartialList, markListPartial, noteFullLoad,
     restoreCachedRows, subscribePartialList, withHistory,
@@ -21,13 +22,15 @@ interface StatusChange {
     all: EnrollmentRow[];
     row: EnrollmentRow;
     status: EnrollmentStatus;
-    dates: { confirmedDate?: string; invitedDate?: string };
+    dates: { confirmedDate?: string; invitedDate?: string; sessions?: ReadonlyMap<string, CourseSession> };
 }
 
 interface UseEnrollmentsProps {
     showToast: ShowToast;
     openInviteModal: (ids: string[], bulk: boolean) => void;
     openConfirmModal: (id: string, defaultDate: string, courseId: string) => void;
+    /** Course date schedules so completing a multi-day course computes its final day */
+    sessions?: ReadonlyMap<string, CourseSession>;
 }
 
 
@@ -139,7 +142,7 @@ export function useEnrollmentList() {
     return { ...query, complete: query.data !== undefined && !partial };
 }
 
-export function useEnrollments({ showToast, openInviteModal, openConfirmModal }: UseEnrollmentsProps) {
+export function useEnrollments({ showToast, openInviteModal, openConfirmModal, sessions }: UseEnrollmentsProps) {
     const queryClient = useQueryClient();
 
     // Ref to access current enrollments without re-creating callbacks
@@ -194,9 +197,11 @@ export function useEnrollments({ showToast, openInviteModal, openConfirmModal }:
                 showToast('Completed, but the other request(s) for this course could not be removed', 'error');
                 return;
             }
-            // Every move can be taken back for a few seconds, whatever the column
+            // Every move can be taken back for a few seconds, whatever the column (button or Ctrl/Cmd+Z)
+            const runUndo = () => { void undoStatusChange({ queryClient, setEnrollments, undo, removedRows: removed, showToast }); };
+            registerBoardUndo(runUndo, UNDO_TOAST_MS);
             showToast(statusChangeMessage(fullName(row.students) || 'Student', status, updated.length - 1, removed.length), 'success', {
-                action: { label: 'Undo', onClick: () => { void undoStatusChange({ queryClient, setEnrollments, undo, removedRows: removed, showToast }); } },
+                action: { label: 'Undo', kind: 'undo', onClick: runUndo },
                 duration: UNDO_TOAST_MS,
             });
         },
@@ -224,8 +229,8 @@ export function useEnrollments({ showToast, openInviteModal, openConfirmModal }:
             return;
         }
         if (!current) return;
-        mutateStatus({ all, row: current, status: newStatus, dates: { confirmedDate, invitedDate } });
-    }, [openInviteModal, openConfirmModal, mutateStatus]);
+        mutateStatus({ all, row: current, status: newStatus, dates: { confirmedDate, invitedDate, sessions } });
+    }, [openInviteModal, openConfirmModal, mutateStatus, sessions]);
 
     // ─── Toggle Priority Mutation ────────────────────────────────
     const { mutate: mutatePriority } = useMutation({
@@ -281,6 +286,70 @@ export function useEnrollments({ showToast, openInviteModal, openConfirmModal }:
         }
     }, [saveNote]);
 
+    // ─── Update Completed Date Mutation ──────────────────────────
+    const { mutateAsync: saveCompletedDate } = useMutation({
+        mutationFn: async ({ id, completedDate }: { id: string; completedDate: string }) => {
+            const { error } = await supabase.from('enrollments').update({ completed_date: completedDate }).eq('id', id);
+            if (error) throw error;
+            return { id, completedDate };
+        },
+        onMutate: async ({ id, completedDate }) => {
+            cancelListReload(queryClient);
+            const previousEnrollments = queryClient.getQueryData<EnrollmentRow[]>(['enrollments']);
+            setEnrollments(prev => prev.map(e => e.id === id ? { ...e, completed_date: completedDate } : e));
+            return { previousEnrollments };
+        },
+        onSuccess: () => showToast('Completion date updated', 'success'),
+        onError: (_err, variables, context) => {
+            if (context?.previousEnrollments) restoreCachedRows(queryClient, context.previousEnrollments, [variables.id]);
+            showToast('Failed to update completion date', 'error');
+        }
+    });
+
+    const updateCompletedDate = useCallback(async (id: string, completedDate: string): Promise<boolean> => {
+        try {
+            await saveCompletedDate({ id, completedDate });
+            return true;
+        } catch {
+            return false;
+        }
+    }, [saveCompletedDate]);
+
+    // ─── Update Language / Variant Mutation (preserves created_at) ──
+    const { mutateAsync: saveVariant } = useMutation({
+        mutationFn: async ({ id, courseVariant }: { id: string; courseVariant: string | null }) => {
+            const { error } = await supabase.from('enrollments').update({ course_variant: courseVariant }).eq('id', id);
+            if (error) throw error;
+            return { id, courseVariant };
+        },
+        onMutate: async ({ id, courseVariant }) => {
+            cancelListReload(queryClient);
+            const previousEnrollments = queryClient.getQueryData<EnrollmentRow[]>(['enrollments']);
+            setEnrollments(prev => prev.map(e => e.id === id ? { ...e, course_variant: courseVariant } : e));
+            return { previousEnrollments };
+        },
+        onSuccess: () => showToast('Language updated (queue position preserved)', 'success'),
+        onError: (err: unknown, variables, context) => {
+            if (context?.previousEnrollments) restoreCachedRows(queryClient, context.previousEnrollments, [variables.id]);
+            const code = (err as { code?: string; message?: string })?.code;
+            const msg = (err as { message?: string })?.message || '';
+            if (code === '23505' || /duplicate|already/i.test(msg)) {
+                showToast('Student already has an active enrollment in that language for this course', 'error');
+            } else {
+                showToast('Failed to update language', 'error');
+            }
+        }
+    });
+
+    const updateVariant = useCallback(async (id: string, courseVariant: string | null): Promise<boolean> => {
+        try {
+            await saveVariant({ id, courseVariant });
+            return true;
+        } catch {
+            return false;
+        }
+    }, [saveVariant]);
+
     // ─── Delete Enrollment Mutation ──────────────────────────────
     const { mutateAsync: removeEnrollment } = useMutation({
         mutationFn: async (id: string) => {
@@ -320,6 +389,8 @@ export function useEnrollments({ showToast, openInviteModal, openConfirmModal }:
         updateStatus,
         togglePriority,
         updateNote,
+        updateCompletedDate,
+        updateVariant,
         deleteEnrollment,
     };
 }

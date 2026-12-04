@@ -24,6 +24,10 @@ export interface GraduateRow {
     last_completed_date: string | null;
     /** Latest completion day (YYYY-MM-DD) per completed course name (migration 97) */
     course_completed_dates: Record<string, string | null>;
+    /** Number of unanswered call attempts (migration 104) */
+    call_attempts?: number;
+    /** Optional call / coordinator notes (migration 104) */
+    notes?: string | null;
 }
 
 /** A completed enrollment with the student, course, and date fields the outcomes list needs. */
@@ -85,7 +89,7 @@ const byName = (a: GraduateRow, b: GraduateRow) =>
 
 /** Every student who completed a course, with their employment answer, A–Z by last name. */
 export async function fetchGraduatesFn(): Promise<GraduateRow[]> {
-    // Built by the database in paged RPC calls (migration 85, extended in 90, 97, 99)
+    // Built by the database in paged RPC calls (migration 85, extended in 90, 97, 99, 104)
     try {
         const rows = await fetchAllPages<Record<string, unknown>>((from, to) => {
             const req = supabase.rpc('get_outcome_graduates') as unknown as {
@@ -102,6 +106,8 @@ export async function fetchGraduatesFn(): Promise<GraduateRow[]> {
                     called_no_answer_at: g.called_no_answer_at ?? null,
                     last_completed_date: dateOnly(g.last_completed_date),
                     course_completed_dates: normalizeCourseCompletedDates(g.course_completed_dates),
+                    call_attempts: typeof g.call_attempts === 'number' ? g.call_attempts : 0,
+                    notes: g.notes ?? null,
                 }))
                 .sort(byName);
         }
@@ -173,6 +179,8 @@ async function buildGraduates(): Promise<GraduateRow[]> {
                 called_no_answer_at: empStatus?.called_no_answer_at ?? null,
                 last_completed_date: compDay,
                 course_completed_dates: { [courseName]: compDay },
+                call_attempts: empStatus?.call_attempts ?? 0,
+                notes: empStatus?.notes ?? null,
             });
         } else {
             // Add course and update latest completion dates for existing student

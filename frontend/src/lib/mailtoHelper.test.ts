@@ -154,24 +154,28 @@ describe('mailtoHelper', () => {
             expect(writeText).toHaveBeenCalledWith(emails.join('; '));
         });
 
-        // Copy Subject
+        // Copy Subject overwrites clipboard — footer offers Re-copy HTML body
         fireEvent.click(screen.getByRole('button', { name: /Copy Subject/i }));
         await waitFor(() => {
             expect(writeText).toHaveBeenCalledWith(subject);
         });
+        expect(screen.getByRole('button', { name: /Re-copy HTML body/i })).toBeInTheDocument();
 
-        // Copy HTML body
-        fireEvent.click(screen.getByRole('button', { name: /Copy HTML body/i }));
+        // Copy HTML body restores clipboard state
+        fireEvent.click(screen.getByRole('button', { name: /^Copy HTML body$/i }));
         await waitFor(() => {
             expect(write).toHaveBeenCalledTimes(1);
         });
+        expect(screen.queryByRole('button', { name: /Re-copy HTML body/i })).not.toBeInTheDocument();
 
         // Open Batch 1 in Email App
         const openButtons = screen.getAllByRole('button', { name: /Open in Email App/i });
         expect(openButtons.length).toBeGreaterThan(1);
         fireEvent.click(openButtons[0]);
 
-        expect(hrefSpy).toHaveBeenCalledTimes(1);
+        await waitFor(() => {
+            expect(hrefSpy).toHaveBeenCalledTimes(1);
+        });
         const openedUrl = hrefSpy.mock.calls[0][0] as string;
         expect(openedUrl.startsWith('mailto:?bcc=')).toBe(true);
         expect(openedUrl.length).toBeLessThanOrEqual(MAX_SAFE_MAILTO_LENGTH);

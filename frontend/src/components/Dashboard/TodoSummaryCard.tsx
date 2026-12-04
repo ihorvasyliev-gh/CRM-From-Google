@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowRight, Calendar, Check, CheckCircle2, CheckSquare, Pin, Plus } from 'lucide-react';
 import type { NavigateFn } from '../../lib/navigation';
 import { todayISO } from '../../lib/dateUtils';
@@ -10,6 +10,7 @@ import {
     type AdminTodo,
 } from '../../lib/todos';
 import { useAdminTodos, useUpdateTodo } from '../../hooks/useTodos';
+import { useOptionalAuth } from '../../contexts/AuthContext';
 import { toast } from '../../lib/toast';
 import { errorMessage } from '../../lib/errors';
 import DashboardCard from '../ui/Card';
@@ -18,23 +19,39 @@ import { CATEGORY_META } from '../Todos/todoMeta';
 
 export interface TodoSummaryCardProps {
     onNavigate?: NavigateFn;
+    /** Opens the global Quick To-Do modal without leaving Dashboard */
+    onQuickAdd?: () => void;
     className?: string;
 }
 
 const MAX_VISIBLE = 5;
 
-export default function TodoSummaryCard({ onNavigate, className = '' }: TodoSummaryCardProps) {
+export default function TodoSummaryCard({ onNavigate, onQuickAdd, className = '' }: TodoSummaryCardProps) {
+    const user = useOptionalAuth()?.user ?? null;
     const { data, isLoading } = useAdminTodos();
     const updateTodo = useUpdateTodo();
+    const [scope, setScope] = useState<'all' | 'mine'>('all');
     const today = todayISO();
 
-    const todos = useMemo(() => data?.rows ?? [], [data?.rows]);
+    const userId = user?.id;
+    const allTodos = useMemo(() => data?.rows ?? [], [data?.rows]);
+    const todos = useMemo(() => {
+        if (scope === 'mine' && userId) {
+            return allTodos.filter(t => t.assignee_id === userId || (!t.assignee_id && t.created_by === userId));
+        }
+        return allTodos;
+    }, [allTodos, scope, userId]);
     const available = data?.available ?? true;
     const stats = useMemo(() => computeTodoStats(todos, today), [todos, today]);
     const topItems = useMemo(() => selectDashboardTodos(todos, today, MAX_VISIBLE), [todos, today]);
 
     // Stay invisible while migration 96 isn't applied yet so the dashboard isn't cluttered
     if (!available) return null;
+
+    const handleAdd = () => {
+        if (onQuickAdd) onQuickAdd();
+        else onNavigate?.('todos', { newTodo: true });
+    };
 
     const handleComplete = async (todo: AdminTodo) => {
         const previousStatus = todo.status;
@@ -43,6 +60,7 @@ export default function TodoSummaryCard({ onNavigate, className = '' }: TodoSumm
             toast.success(`Completed "${todo.title}"`, {
                 action: {
                     label: 'Undo',
+                    kind: 'undo',
                     onClick: () => {
                         void updateTodo.mutateAsync({ id: todo.id, patch: { status: previousStatus } });
                     },
@@ -53,7 +71,7 @@ export default function TodoSummaryCard({ onNavigate, className = '' }: TodoSumm
         }
     };
 
-    if (!isLoading && topItems.length === 0) {
+    if (!isLoading && allTodos.filter(t => t.status !== 'done').length === 0) {
         return (
             <div className={`flex items-center justify-between gap-3 p-4 rounded-2xl bg-surface border border-border-subtle shadow-card ${className}`}>
                 <div className="flex items-center gap-3 min-w-0">
@@ -67,7 +85,7 @@ export default function TodoSummaryCard({ onNavigate, className = '' }: TodoSumm
                 </div>
                 <button
                     type="button"
-                    onClick={() => onNavigate?.('todos', { newTodo: true })}
+                    onClick={handleAdd}
                     className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl bg-brand-500/10 hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 text-xs font-semibold transition-colors cursor-pointer shrink-0"
                 >
                     <Plus size={13} />
@@ -86,16 +104,41 @@ export default function TodoSummaryCard({ onNavigate, className = '' }: TodoSumm
             className={className}
             action={
                 <div className="flex items-center gap-1.5">
+                    {user?.id && (
+                        <div className="inline-flex rounded-lg bg-surface-elevated border border-border-subtle p-0.5 text-[11px] font-semibold" role="group" aria-label="Filter To-Do scope">
+                            <button
+                                type="button"
+                                onClick={() => setScope('all')}
+                                aria-pressed={scope === 'all'}
+                                className={`px-1.5 py-0.5 rounded-md transition-colors cursor-pointer ${scope === 'all' ? 'bg-surface text-primary shadow-2xs' : 'text-muted hover:text-primary'}`}
+                            >
+                                All
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setScope('mine')}
+                                aria-pressed={scope === 'mine'}
+                                className={`px-1.5 py-0.5 rounded-md transition-colors cursor-pointer ${scope === 'mine' ? 'bg-surface text-primary shadow-2xs' : 'text-muted hover:text-primary'}`}
+                            >
+                                My
+                            </button>
+                        </div>
+                    )}
                     {stats.overdueCount > 0 && (
-                        <span className="px-2 py-0.5 text-xs font-bold rounded-full bg-danger/10 text-status-rejected border border-danger/20 tabular-nums">
+                        <button
+                            type="button"
+                            onClick={() => onNavigate?.('todos', { todoFilter: 'overdue' })}
+                            className="px-2 py-0.5 text-xs font-bold rounded-full bg-danger/10 text-status-rejected border border-danger/20 hover:bg-danger/20 transition-colors tabular-nums cursor-pointer"
+                            title="View overdue To-Do items"
+                        >
                             {stats.overdueCount} overdue
-                        </span>
+                        </button>
                     )}
                     <button
                         type="button"
-                        onClick={() => onNavigate?.('todos', { newTodo: true })}
+                        onClick={handleAdd}
                         aria-label="Add team to-do"
-                        title="Add team to-do"
+                        title="Add team to-do (T)"
                         className="hit-area inline-flex items-center justify-center w-7 h-7 rounded-lg bg-brand-500/10 hover:bg-brand-500/20 text-brand-600 dark:text-brand-400 transition-colors cursor-pointer"
                     >
                         <Plus size={14} />
@@ -107,6 +150,13 @@ export default function TodoSummaryCard({ onNavigate, className = '' }: TodoSumm
                 <div className="space-y-2 py-1">
                     <div className="h-9 rounded-xl bg-surface-elevated animate-pulse" />
                     <div className="h-9 rounded-xl bg-surface-elevated animate-pulse" />
+                </div>
+            ) : topItems.length === 0 ? (
+                <div className="py-4 text-center text-xs text-muted">
+                    No open tasks assigned to you.{' '}
+                    <button type="button" onClick={() => setScope('all')} className="text-brand-500 font-semibold hover:underline cursor-pointer">
+                        Show all team tasks
+                    </button>
                 </div>
             ) : (
                 <>

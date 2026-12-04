@@ -88,8 +88,8 @@ export async function fetchChequeReqHistory(): Promise<ChequeReqHistory> {
     }
 }
 
-export function useChequeReqHistory() {
-    return useQuery({ queryKey: CHEQUE_REQ_KEY, queryFn: fetchChequeReqHistory });
+export function useChequeReqHistory(enabled = true) {
+    return useQuery({ queryKey: CHEQUE_REQ_KEY, queryFn: fetchChequeReqHistory, enabled });
 }
 
 export interface SaveChequeReqInput {

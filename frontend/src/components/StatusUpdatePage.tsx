@@ -1,17 +1,21 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
     ArrowLeft,
     Briefcase,
     CheckCircle,
     ChevronDown,
+    Link2Off,
     Loader2,
+    Mail,
     ShieldCheck,
     User,
+    UserPlus,
     XCircle,
 } from 'lucide-react';
 import { todayISO } from '../lib/dateUtils';
 import { emailProblem } from '../lib/emailValidation';
+import { useOrgContact } from '../lib/orgContact';
 import FieldError from './ui/FieldError';
 import {
     ContactFooter,
@@ -19,6 +23,7 @@ import {
     PublicCardHeader,
     PublicEmailField,
     PublicLayout,
+    PublicMessage,
     primaryButtonCls,
     publicInputCls,
     publicLabelCls,
@@ -30,7 +35,7 @@ import {
     type EmploymentType,
 } from '../lib/employmentTypes';
 
-type PageState = 'form' | 'pick' | 'success';
+type PageState = 'form' | 'pick' | 'success' | 'invalid';
 type Field = 'email' | 'working' | 'started' | 'field' | 'hours';
 
 interface StudentMatch {
@@ -65,19 +70,22 @@ function formatStartedMonth(value: string) {
 }
 
 export default function StatusUpdatePage() {
+    const orgContact = useOrgContact();
     // /status?list=<id> is the link sent to an external outreach list (e.g. Action 11);
     // answers then go to that list only, never to CRM graduates.
     const [listId] = useState(() => new URLSearchParams(window.location.search).get('list'));
     const [state, setState] = useState<PageState>('form');
-    const [email, setEmail] = useState('');
+    const [email, setEmail] = useState(() => (new URLSearchParams(window.location.search).get('email') || '').trim().toLowerCase());
     const [isWorking, setIsWorking] = useState<boolean | null>(null);
     const [startedMonth, setStartedMonth] = useState('');
     const [startedYear, setStartedYear] = useState('');
     const [fieldOfWork, setFieldOfWork] = useState('');
     const [employmentType, setEmploymentType] = useState<EmploymentType | ''>('');
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [submittingStudentId, setSubmittingStudentId] = useState<string | null>(null);
     const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
     const [inlineError, setInlineError] = useState('');
+    const [showEmailFallback, setShowEmailFallback] = useState(false);
     const [matchingStudents, setMatchingStudents] = useState<StudentMatch[]>([]);
     const [submittedName, setSubmittedName] = useState('');
 
@@ -86,14 +94,33 @@ export default function StatusUpdatePage() {
     // Where to move focus when a field needs fixing
     const fieldRefs = useRef<Partial<Record<Field, HTMLElement | null>>>({});
 
+    // Check ?list= validity on mount so broken/deleted links fail fast before filling out the form
+    useEffect(() => {
+        if (!listId) return;
+        let cancelled = false;
+        void (async () => {
+            try {
+                const res = await supabase.rpc('check_outreach_list_exists', { p_list_id: listId });
+                if (!cancelled && res && !res.error && res.data === false) {
+                    setState('invalid');
+                }
+            } catch {
+                // Ignore if RPC is not deployed yet
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [listId]);
+
     // Don't allow a start month in the future
     const thisMonth = todayISO().slice(0, 7);
     const thisYear = Number(thisMonth.slice(0, 4));
+    const currentMonthNum = Number(thisMonth.slice(5, 7));
     const years = Array.from({ length: YEARS_BACK + 1 }, (_, i) => String(thisYear - i));
     const startedMonthValue = startedYear && startedMonth ? `${startedYear}-${startedMonth.padStart(2, '0')}` : '';
 
     function clearError(field: Field) {
         setInlineError('');
+        setShowEmailFallback(false);
         setErrors(prev => {
             if (!prev[field]) return prev;
             const rest = { ...prev };
@@ -110,10 +137,26 @@ export default function StatusUpdatePage() {
         if (isWorking) {
             if (!startedMonthValue) found.started = 'Choose the month and year you started working';
             else if (startedMonthValue > thisMonth) found.started = "That month hasn't started yet";
-            if (!fieldOfWork.trim()) found.field = 'Tell us where you work (company or sector)';
             if (!employmentType) found.hours = 'Choose your type of work';
         }
         return found;
+    }
+
+    function buildAnswersMailto(): string {
+        const lines = [
+            `Hello ${orgContact.organizerName},`,
+            '',
+            'Here is my participant status update:',
+            `Email used: ${email.trim() || '(not entered)'}`,
+            `Currently working: ${isWorking === true ? 'Yes' : isWorking === false ? 'Not yet' : 'Not answered'}`,
+        ];
+        if (isWorking) {
+            if (startedMonthValue) lines.push(`Started: ${formatStartedMonth(startedMonthValue)}`);
+            if (fieldOfWork.trim()) lines.push(`Where: ${fieldOfWork.trim()}`);
+            if (employmentType) lines.push(`Type of work: ${employmentTypeLabel(employmentType)}`);
+        }
+        lines.push('', 'Thank you!');
+        return `mailto:${orgContact.organizerEmail}?subject=${encodeURIComponent('Participant status update')}&body=${encodeURIComponent(lines.join('\n'))}`;
     }
 
     async function executeSubmission(targetStudentId: string | null) {
@@ -131,10 +174,13 @@ export default function StatusUpdatePage() {
         if (error) {
             console.error('submit_employment_status error:', error);
             setInlineError('Something went wrong on our side. Please try again in a moment.');
+            setShowEmailFallback(false);
             return false;
         }
         if (!data?.success) {
             setInlineError(data?.message || 'We could not save your answer. Please try again.');
+            setShowEmailFallback(true);
+            setTimeout(() => fieldRefs.current.email?.focus(), 0);
             return false;
         }
         if (listId) setSubmittedName(data.first_name || '');
@@ -156,6 +202,7 @@ export default function StatusUpdatePage() {
         submittingRef.current = true;
         setIsSubmitting(true);
         setInlineError('');
+        setShowEmailFallback(false);
 
         try {
             if (listId) {
@@ -193,7 +240,9 @@ export default function StatusUpdatePage() {
         if (submittingRef.current) return;
         submittingRef.current = true;
         setIsSubmitting(true);
+        setSubmittingStudentId(student.student_id);
         setInlineError('');
+        setShowEmailFallback(false);
         try {
             const ok = await executeSubmission(student.student_id);
             if (ok) {
@@ -206,6 +255,7 @@ export default function StatusUpdatePage() {
         } finally {
             submittingRef.current = false;
             setIsSubmitting(false);
+            setSubmittingStudentId(null);
         }
     }
 
@@ -213,6 +263,21 @@ export default function StatusUpdatePage() {
         setState('form');
         setMatchingStudents([]);
         setInlineError('');
+        setShowEmailFallback(false);
+    }
+
+    function submitForAnotherPerson() {
+        setIsWorking(null);
+        setStartedMonth('');
+        setStartedYear('');
+        setFieldOfWork('');
+        setEmploymentType('');
+        setSubmittedName('');
+        setErrors({});
+        setMatchingStudents([]);
+        setInlineError('');
+        setShowEmailFallback(false);
+        setState('form');
     }
 
     const errorProps = (field: Field, id: string) => errors[field]
@@ -221,6 +286,16 @@ export default function StatusUpdatePage() {
 
     return (
         <PublicLayout title="Participant update" footer="Cork City Partnership · Participant update">
+            {/* ─── Invalid List Link ─── */}
+            {state === 'invalid' && (
+                <PublicMessage icon={Link2Off} tone="danger" title="This survey link is no longer active">
+                    <p className="text-muted text-sm leading-relaxed max-w-xs -mt-1">
+                        This update link has expired or been removed. Please contact us if you would like to share your update.
+                    </p>
+                    <ContactFooter prompt="Need a new link or want to reply by email?" subject="Participant status update link" />
+                </PublicMessage>
+            )}
+
             {/* ─── Form ─── */}
             {state === 'form' && (
                 <form onSubmit={handleSubmit} noValidate className="flex flex-col">
@@ -286,7 +361,11 @@ export default function StatusUpdatePage() {
                                             disabled={isSubmitting}
                                             onChange={v => { setStartedMonth(v); clearError('started'); }}
                                             placeholder="Month"
-                                            options={MONTHS.map((m, i) => ({ value: String(i + 1), label: m }))}
+                                            options={MONTHS.map((m, i) => ({
+                                                value: String(i + 1),
+                                                label: m,
+                                                disabled: startedYear === String(thisYear) && i + 1 > currentMonthNum,
+                                            }))}
                                             {...errorProps('started', 'status-started')}
                                         />
                                         <SelectBox
@@ -303,7 +382,9 @@ export default function StatusUpdatePage() {
                                 </fieldset>
 
                                 <div>
-                                    <label htmlFor="status-field" className={publicLabelCls}>Where do you work?</label>
+                                    <label htmlFor="status-field" className={publicLabelCls}>
+                                        Where do you work? <span className="font-normal text-muted">(optional)</span>
+                                    </label>
                                     <input
                                         id="status-field"
                                         ref={el => { fieldRefs.current.field = el; }}
@@ -313,7 +394,7 @@ export default function StatusUpdatePage() {
                                         value={fieldOfWork}
                                         disabled={isSubmitting}
                                         onChange={e => { setFieldOfWork(e.target.value); clearError('field'); }}
-                                        placeholder="Company or sector, e.g. Retail, IT"
+                                        placeholder="Company or sector, e.g. Retail, IT (optional)"
                                         className={publicInputCls}
                                         {...errorProps('field', 'status-field')}
                                     />
@@ -344,7 +425,17 @@ export default function StatusUpdatePage() {
                         )}
 
                         <div className="space-y-3">
-                            {inlineError && <PublicAlert>{inlineError}</PublicAlert>}
+                            {inlineError && (
+                                <div className="space-y-2">
+                                    <PublicAlert>{inlineError}</PublicAlert>
+                                    {showEmailFallback && (
+                                        <a href={buildAnswersMailto()} className={secondaryButtonCls}>
+                                            <Mail size={15} aria-hidden="true" />
+                                            <span>Email us your answers instead</span>
+                                        </a>
+                                    )}
+                                </div>
+                            )}
 
                             <button type="submit" disabled={isSubmitting} className={primaryButtonCls}>
                                 {isSubmitting ? (
@@ -381,22 +472,25 @@ export default function StatusUpdatePage() {
                     </PublicCardHeader>
 
                     <div className="p-5 sm:p-6 space-y-3">
-                        {matchingStudents.map((student) => (
-                            <button
-                                key={student.student_id}
-                                type="button"
-                                disabled={isSubmitting}
-                                onClick={() => handlePickStudent(student)}
-                                className="w-full text-left p-4 rounded-xl bg-surface hover:bg-brand-500/8 border border-border-strong hover:border-brand-500/50 transition-colors flex items-center justify-between gap-3 touch-manipulation disabled:opacity-60 disabled:cursor-not-allowed"
-                            >
-                                <span className="font-semibold text-base text-primary">
-                                    {student.first_name} {student.last_name}
-                                </span>
-                                {isSubmitting
-                                    ? <Loader2 size={16} className="animate-spin text-brand-600 dark:text-brand-400" aria-hidden="true" />
-                                    : <span className="text-sm text-brand-700 dark:text-brand-300 font-semibold" aria-hidden="true">Select</span>}
-                            </button>
-                        ))}
+                        {matchingStudents.map((student) => {
+                            const isRowBusy = submittingStudentId === student.student_id;
+                            return (
+                                <button
+                                    key={student.student_id}
+                                    type="button"
+                                    disabled={isSubmitting}
+                                    onClick={() => handlePickStudent(student)}
+                                    className="w-full text-left p-4 rounded-xl bg-surface hover:bg-brand-500/8 border border-border-strong hover:border-brand-500/50 transition-colors flex items-center justify-between gap-3 touch-manipulation disabled:opacity-60 disabled:cursor-not-allowed"
+                                >
+                                    <span className="font-semibold text-base text-primary">
+                                        {student.first_name} {student.last_name}
+                                    </span>
+                                    {isRowBusy
+                                        ? <Loader2 size={16} className="animate-spin text-brand-600 dark:text-brand-400" aria-hidden="true" />
+                                        : <span className="text-sm text-brand-700 dark:text-brand-300 font-semibold" aria-hidden="true">Select</span>}
+                                </button>
+                            );
+                        })}
 
                         {inlineError && <PublicAlert>{inlineError}</PublicAlert>}
 
@@ -427,7 +521,7 @@ export default function StatusUpdatePage() {
                         {isWorking && (
                             <>
                                 <SummaryRow label="Started" value={formatStartedMonth(startedMonthValue)} />
-                                <SummaryRow label="Where" value={fieldOfWork.trim()} />
+                                {fieldOfWork.trim() && <SummaryRow label="Where" value={fieldOfWork.trim()} />}
                                 <SummaryRow label="Type of work" value={employmentTypeLabel(employmentType)} />
                             </>
                         )}
@@ -439,13 +533,25 @@ export default function StatusUpdatePage() {
                         </p>
                     )}
 
-                    <button
-                        type="button"
-                        onClick={resetForm}
-                        className="hit-area text-sm text-muted hover:text-primary underline underline-offset-2 transition-colors touch-manipulation py-1"
-                    >
-                        Made a mistake? Submit again
-                    </button>
+                    <div className="w-full space-y-2">
+                        {!listId && (
+                            <button
+                                type="button"
+                                onClick={submitForAnotherPerson}
+                                className={secondaryButtonCls}
+                            >
+                                <UserPlus size={15} aria-hidden="true" />
+                                <span>Submit for another person with this email</span>
+                            </button>
+                        )}
+                        <button
+                            type="button"
+                            onClick={resetForm}
+                            className="hit-area text-sm text-muted hover:text-primary underline underline-offset-2 transition-colors touch-manipulation py-1"
+                        >
+                            Made a mistake? Submit again
+                        </button>
+                    </div>
 
                     <ContactFooter prompt="Anything else you would like to tell us?" subject="Status update follow-up" />
                 </div>
@@ -459,7 +565,7 @@ function SelectBox({ label, value, onChange, options, placeholder, disabled, sel
     label: string;
     value: string;
     onChange: (value: string) => void;
-    options: { value: string; label: string }[];
+    options: { value: string; label: string; disabled?: boolean }[];
     placeholder: string;
     disabled?: boolean;
     selectRef?: (el: HTMLSelectElement | null) => void;
@@ -478,7 +584,7 @@ function SelectBox({ label, value, onChange, options, placeholder, disabled, sel
                 {...aria}
             >
                 <option value="" disabled>{placeholder}</option>
-                {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                {options.map(o => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
             </select>
             <ChevronDown size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" aria-hidden="true" />
         </div>

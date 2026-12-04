@@ -137,13 +137,14 @@ export function useRequisitionExport<T extends ExportableRequisition>({
                 return;
             }
             rememberDefaults(item.form, item.meta, defaultsKey);
+            const nextStatus: ChequeReqStatus = item.status === 'draft' ? 'ready' : item.status;
             try {
                 const id = keep
                     ? await keep({
                         id: item.savedId,
                         form: item.form,
                         meta: item.meta,
-                        status: item.status,
+                        status: nextStatus,
                         chequeNumber: item.chequeNumber,
                         notes: item.notes,
                     })
@@ -151,7 +152,14 @@ export function useRequisitionExport<T extends ExportableRequisition>({
                 setItems(prev =>
                     prev.map(cur =>
                         cur.key === targetKey
-                            ? { ...cur, savedId: id ?? cur.savedId, downloaded: true, touched: false }
+                            ? {
+                                ...cur,
+                                savedId: id ?? cur.savedId,
+                                status: nextStatus,
+                                meta: { ...cur.meta, status: nextStatus },
+                                downloaded: true,
+                                touched: false,
+                            }
                             : cur,
                     ),
                 );
@@ -202,27 +210,36 @@ export function useRequisitionExport<T extends ExportableRequisition>({
                 if (keep) {
                     const savedIds: (string | null)[] = [];
                     for (const item of snapshot) {
+                        const nextStatus: ChequeReqStatus = item.status === 'draft' ? 'ready' : item.status;
                         const id = await keep({
                             id: item.savedId,
                             form: item.form,
                             meta: item.meta,
-                            status: item.status,
+                            status: nextStatus,
                             chequeNumber: item.chequeNumber,
                             notes: item.notes,
                         });
                         savedIds.push(id);
                     }
                     setItems(prev =>
-                        prev.map((item, idx) => ({
-                            ...item,
-                            savedId: savedIds[idx] ?? item.savedId,
-                            downloaded: true,
-                            touched: false,
-                        })),
+                        prev.map((item, idx) => {
+                            const nextStatus: ChequeReqStatus = item.status === 'draft' ? 'ready' : item.status;
+                            return {
+                                ...item,
+                                savedId: savedIds[idx] ?? item.savedId,
+                                status: nextStatus,
+                                meta: { ...item.meta, status: nextStatus },
+                                downloaded: true,
+                                touched: false,
+                            };
+                        }),
                     );
                     toast.success(`Downloaded ${snapshot.length} requisitions (.zip) and kept in history`);
                 } else {
-                    setItems(prev => prev.map(item => ({ ...item, downloaded: true, touched: false })));
+                    setItems(prev => prev.map(item => {
+                        const nextStatus: ChequeReqStatus = item.status === 'draft' ? 'ready' : item.status;
+                        return { ...item, status: nextStatus, meta: { ...item.meta, status: nextStatus }, downloaded: true, touched: false };
+                    }));
                     toast.success(`Downloaded ${snapshot.length} requisitions (.zip)`);
                 }
             } catch (err) {

@@ -61,8 +61,23 @@ describe('contactImport', () => {
             expect(result.missingEmail).toBe(2);
         });
 
-        it('throws a clear error when there is no email column', () => {
-            expect(() => tableToContacts([['Name', 'Phone'], ['Anna', '087']])).toThrow(/Email/);
+        it('imports phone-only rows when email is missing and phone has at least 5 digits', () => {
+            const result = tableToContacts([
+                ['First Name', 'Last Name', 'Email', 'Phone'],
+                ['Anna', 'Smith', '', '087 123 4567'],
+                ['Bob', 'Short', '', '087'],
+                ['Anna Dup', 'Smith', '', '087-123-4567'],
+            ]);
+            expect(result.rows).toEqual([
+                { first_name: 'Anna', last_name: 'Smith', email: '', phone: '087 123 4567', external_ref: null },
+            ]);
+            expect(result.phoneOnlyCount).toBe(1);
+            expect(result.duplicatesInFile).toBe(1);
+            expect(result.missingEmail).toBe(1);
+        });
+
+        it('throws a clear error when there is neither an email nor a phone column', () => {
+            expect(() => tableToContacts([['Name', 'IRIS ID'], ['Anna', '1001']])).toThrow(/Email.*Phone/i);
         });
     });
 

@@ -91,6 +91,10 @@ vi.mock('../hooks/useTodos', () => ({
         mutateAsync: mockDeleteComment,
         isPending: false,
     }),
+    useUpdateTodoComment: () => ({
+        mutateAsync: vi.fn(),
+        isPending: false,
+    }),
 }));
 
 function makeTodo(overrides: Partial<AdminTodo> = {}): AdminTodo {

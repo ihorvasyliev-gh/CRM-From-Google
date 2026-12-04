@@ -1,12 +1,15 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, keepPreviousData, type InfiniteData } from '@tanstack/react-query';
-import { Plus, Edit2, Trash2, ChevronRight, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Users, Phone, MessageSquare, X } from 'lucide-react';
+import { Plus, Edit2, Trash2, ChevronRight, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Users, Phone, MessageSquare, X, Copy } from 'lucide-react';
 import StudentModal from './StudentModal';
 import StudentDetail from './StudentDetail';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
+import { usePersistentState } from '../hooks/usePersistentState';
+import { isAnyModalOpen } from '../hooks/useModalBehavior';
+import { useStudentFlags } from '../hooks/useStudentFlags';
 import EnrollmentModal from './EnrollmentModal';
 import ConfirmDialog from './ConfirmDialog';
-import { notify } from '../lib/toast';
+import { notify, showToast } from '../lib/toast';
 import { Student, StudentFormData, StudentPayload, fullName, getAvatarGradient } from '../lib/types';
 import { useDebounce } from '../hooks/useDebounce';
 import SearchInput from './ui/SearchInput';
@@ -16,6 +19,7 @@ import { Button, IconButton } from './ui/Button';
 import { EmptyState, SkeletonRows } from './ui/States';
 import { tableCls, theadCls, thCls, tbodyCls, tdCls } from './ui/styles';
 import { formatPhoneForWhatsApp, formatPhoneForCall, formatPhoneDisplay } from '../lib/contactUtils';
+import { fetchOptedOutEmails, partitionByOptOut, skippedNote } from '../lib/emailOptOut';
 import { formatDisplayDate } from '../lib/dateUtils';
 import { fetchCourses, type StudentsPage } from '../lib/queries';
 import { useEnrollmentList, type EnrollmentRow } from '../hooks/useEnrollments';
@@ -24,7 +28,7 @@ import { CustomTooltip } from './ui/Tooltip';
 import { createStudent, deleteStudent, fetchStudent, updateStudent } from '../lib/students';
 import { removeCachedEnrollments } from '../lib/enrollmentCache';
 import { applyStudentChange } from '../lib/studentCache';
-import type { NavigateFn } from '../lib/navigation';
+import type { NavigateFn, NavState } from '../lib/navigation';
 import { errorMessage } from '../lib/errors';
 import { useProgressiveList } from '../hooks/useProgressiveList';
 import MergeModal from './MergeModal';
@@ -123,21 +127,40 @@ const mapStudentPages = (update: (students: Student[]) => Student[]) =>
         pages: oldData.pages.map(page => ({ ...page, data: update(page.data) })),
     };
 
+const isListSort = (v: unknown): v is ListSort =>
+    !!v && typeof v === 'object' && 'key' in v && 'dir' in v
+    && ['created_at', 'name', 'phone', 'courses', 'eircode'].includes((v as ListSort).key)
+    && ((v as ListSort).dir === 'asc' || (v as ListSort).dir === 'desc');
+
+const isStudentFilters = (v: unknown): v is StudentFilters =>
+    !!v && typeof v === 'object' && 'noCourses' in v && typeof (v as StudentFilters).noCourses === 'boolean';
+
 interface StudentListProps {
     onNavigate?: NavigateFn;
-    onOpenStudentDetail?: (student: Student, actions?: { onEdit?: (s: Student) => void; onDelete?: (s: Student) => void }) => void;
+    onOpenStudentDetail?: (student: Student, actions?: { onEdit?: (s: Student) => void; onDelete?: (s: Student) => void; studentList?: Student[] }) => void;
+    navState?: NavState | null;
+    navKey?: string;
 }
 
 
-/** A row's tick box; clicks on it never open the student */
-function SelectBox({ checked, onToggle, label, indeterminate = false }: { checked: boolean; onToggle: () => void; label: string; indeterminate?: boolean }) {
+/** A row's tick box; clicks on it never open the student (supports Shift+Click range selection) */
+function SelectBox({ checked, onToggle, label, indeterminate = false }: { checked: boolean; onToggle: (shiftKey?: boolean) => void; label: string; indeterminate?: boolean }) {
+    const lastShiftRef = useRef(false);
     return (
         <input
             type="checkbox"
             checked={checked}
             ref={el => { if (el) el.indeterminate = indeterminate && !checked; }}
-            onChange={onToggle}
-            onClick={e => e.stopPropagation()}
+            onClick={e => {
+                e.stopPropagation();
+                lastShiftRef.current = e.shiftKey;
+                if (e.shiftKey) window.getSelection?.()?.removeAllRanges();
+            }}
+            onChange={() => {
+                const shift = lastShiftRef.current;
+                lastShiftRef.current = false;
+                onToggle(shift);
+            }}
             onKeyDown={e => e.stopPropagation()}
             aria-label={label}
             className="w-4 h-4 rounded-sm border-border-strong accent-brand-500 cursor-pointer shrink-0"
@@ -145,12 +168,20 @@ function SelectBox({ checked, onToggle, label, indeterminate = false }: { checke
     );
 }
 
-export default function StudentList({ onNavigate, onOpenStudentDetail }: StudentListProps) {
+export default function StudentList({ onNavigate, onOpenStudentDetail, navState, navKey }: StudentListProps) {
     const queryClient = useQueryClient();
     const [search, setSearch] = useState('');
+    const handledNavKeyRef = useRef<string | undefined>(undefined);
+    useEffect(() => {
+        if (!navState || !navKey || handledNavKeyRef.current === navKey) return;
+        handledNavKeyRef.current = navKey;
+        if (typeof navState.studentSearch === 'string') {
+            setSearch(navState.studentSearch);
+        }
+    }, [navState, navKey]);
     const debouncedSearch = useDebounce(search, 300);
-    const [sort, setSort] = useState<ListSort>(DEFAULT_LIST_SORT);
-    const [filters, setFilters] = useState<StudentFilters>(NO_FILTERS);
+    const [sort, setSort] = usePersistentState<ListSort>('students.sort', DEFAULT_LIST_SORT, { validate: isListSort });
+    const [filters, setFilters] = usePersistentState<StudentFilters>('students.filters', NO_FILTERS, { validate: isStudentFilters });
     const filtering = hasFilters(filters);
     // Filters and the Courses sort work on the whole list; otherwise it loads page by page
     const allMode = needsAllStudents(filters, sort);
@@ -160,6 +191,14 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
         : ['students', debouncedSearch, sort.key, sort.dir], [debouncedSearch, sort]);
     // Each student's courses, from the enrollment list the board and dashboard share
     const { data: allEnrollments, isLoading: enrollmentsLoading, complete: enrollmentsComplete } = useEnrollmentList();
+    const studentFlagsHook = useStudentFlags(showToast);
+    const flaggedStudentIds = useMemo(() => {
+        const set = new Set<string>();
+        studentFlagsHook.flagsByStudentId.forEach((flags, id) => {
+            if (flags.length > 0) set.add(id);
+        });
+        return set;
+    }, [studentFlagsHook.flagsByStudentId]);
     const enrollmentsByStudent = useMemo(() => {
         const map = new Map<string, EnrollmentRow[]>();
         for (const e of allEnrollments ?? []) {
@@ -191,9 +230,9 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
         placeholderData: keepPreviousData,
     });
 
-    // Server-side filtered & sorted pagination (migration 101); returns null if RPC not yet applied
+    // Server-side filtered & sorted pagination (migrations 101 & 106); returns null if RPC not yet applied
     const rpcFilteredQuery = useInfiniteQuery({
-        queryKey: ['students', 'rpc_filtered', debouncedSearch, filters.courseId, filters.status, filters.noCourses, sort.key, sort.dir],
+        queryKey: ['students', 'rpc_filtered', debouncedSearch, filters.courseId, filters.status, filters.noCourses, filters.missingField ?? null, !!filters.hasFlags, sort.key, sort.dir],
         queryFn: ({ pageParam = 0 }) => fetchAdminStudentsRpcPage({ pageParam, search: debouncedSearch, filters, sort }),
         getNextPageParam: (lastPage) => lastPage?.nextPage,
         initialPageParam: 0,
@@ -213,9 +252,9 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
 
     const filteredStudents = useMemo(() => {
         if (!useClientFallback || !allQuery.data) return [];
-        const matching = allQuery.data.filter(s => matchesFilters(enrollmentsByStudent.get(s.id), filters));
+        const matching = allQuery.data.filter(s => matchesFilters(enrollmentsByStudent.get(s.id), filters, s, flaggedStudentIds));
         return sortStudents(matching, sort, id => enrollmentsByStudent.get(id)?.length ?? 0);
-    }, [useClientFallback, allQuery.data, enrollmentsByStudent, filters, sort]);
+    }, [useClientFallback, allQuery.data, enrollmentsByStudent, filters, sort, flaggedStudentIds]);
     const { visible: progressiveRows, hasMore: progressiveHasMore, sentinelRef: progressiveSentinelRef } = useProgressiveList(filteredStudents, `${debouncedSearch}|${JSON.stringify(filters)}|${sort.key}|${sort.dir}`);
 
     const rpcStudents = useMemo(
@@ -263,18 +302,50 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
 
     // Ticked students, kept with their records so a new search or filter doesn't lose them
     const [selected, setSelected] = useState<Map<string, Student>>(() => new Map());
+    const lastSelectedAnchorRef = useRef<string | null>(null);
     const [bulkEnrollOpen, setBulkEnrollOpen] = useState(false);
     const bulkEnrollMount = useDialogMount(bulkEnrollOpen);
     const [exporting, setExporting] = useState(false);
+    const [selectingAll, setSelectingAll] = useState(false);
     const selectedStudents = useMemo(() => [...selected.values()], [selected]);
-    const toggleSelected = useCallback((student: Student) => {
+
+    // Esc clears selection when no dialog is open
+    useEffect(() => {
+        if (selected.size === 0) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.defaultPrevented || isAnyModalOpen()) return;
+            const tag = (e.target as HTMLElement | null)?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            setSelected(new Map());
+        };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [selected.size]);
+
+    const toggleSelected = useCallback((student: Student, shiftKey = false) => {
+        const anchor = lastSelectedAnchorRef.current;
+        lastSelectedAnchorRef.current = student.id;
+        if (shiftKey && anchor && anchor !== student.id) {
+            const from = displayedStudents.findIndex(s => s.id === anchor);
+            const to = displayedStudents.findIndex(s => s.id === student.id);
+            if (from !== -1 && to !== -1) {
+                const slice = displayedStudents.slice(Math.min(from, to), Math.max(from, to) + 1);
+                setSelected(prev => {
+                    const next = new Map(prev);
+                    slice.forEach(s => next.set(s.id, s));
+                    return next;
+                });
+                return;
+            }
+        }
         setSelected(prev => {
             const next = new Map(prev);
             if (next.has(student.id)) next.delete(student.id);
             else next.set(student.id, student);
             return next;
         });
-    }, []);
+    }, [displayedStudents]);
+
     const allShownSelected = shownStudents.length > 0 && shownStudents.every(s => selected.has(s.id));
     const someShownSelected = shownStudents.some(s => selected.has(s.id));
     const toggleAllShown = () => {
@@ -286,6 +357,68 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
         });
     };
     const selectAllLabel = allShownSelected ? 'Unselect all shown students' : `Select all ${shownStudents.length} shown students`;
+
+    const handleCopyCell = useCallback((value: string, label: string) => {
+        if (!value) return;
+        navigator.clipboard?.writeText(value)
+            .then(() => notify({ message: `${label} copied`, type: 'success' }))
+            .catch(() => notify({ message: `Could not copy ${label.toLowerCase()}`, type: 'error' }));
+    }, []);
+
+    const handleCopySelectedEmails = useCallback(async () => {
+        if (selectedStudents.length === 0) return;
+        try {
+            const optedOut = await fetchOptedOutEmails(selectedStudents.map(s => s.email));
+            const { allowed, skipped } = partitionByOptOut(selectedStudents, s => s.email, optedOut);
+            const emails = [...new Set(allowed.map(s => s.email?.trim()).filter((e): e is string => !!e))];
+            if (emails.length === 0) {
+                notify({ message: skipped.length > 0 ? 'All selected students have unsubscribed or have no email' : 'No email addresses to copy', type: 'error' });
+                return;
+            }
+            await navigator.clipboard.writeText(emails.join('; '));
+            notify({ message: `Copied ${emails.length} email${emails.length === 1 ? '' : 's'}${skippedNote(skipped.length)}`, type: 'success' });
+        } catch {
+            notify({ message: 'Failed to copy emails', type: 'error' });
+        }
+    }, [selectedStudents]);
+
+    const handleCopySelectedPhones = useCallback(async () => {
+        if (selectedStudents.length === 0) return;
+        const phones = [...new Set(selectedStudents.map(s => s.phone?.trim()).filter((p): p is string => !!p).map(formatPhoneDisplay))];
+        if (phones.length === 0) {
+            notify({ message: 'No phone numbers to copy', type: 'error' });
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(phones.join('\n'));
+            notify({ message: `Copied ${phones.length} phone number${phones.length === 1 ? '' : 's'}`, type: 'success' });
+        } catch {
+            notify({ message: 'Failed to copy phone numbers', type: 'error' });
+        }
+    }, [selectedStudents]);
+
+    const handleSelectAllMatching = useCallback(async () => {
+        if (selectingAll) return;
+        setSelectingAll(true);
+        try {
+            let matching: Student[] = [];
+            if (useClientFallback) {
+                matching = filteredStudents.slice(0, 500);
+            } else if (allMode) {
+                const res = await fetchAdminStudentsRpcPage({ pageParam: 0, search: debouncedSearch, filters, sort, pageSize: 500 });
+                matching = res?.data ?? shownStudents;
+            } else {
+                const all = await fetchAllStudents(debouncedSearch);
+                matching = all.slice(0, 500);
+            }
+            setSelected(new Map(matching.map(s => [s.id, s])));
+            notify({ message: `Selected ${matching.length} matching student${matching.length === 1 ? '' : 's'}`, type: 'success' });
+        } catch {
+            notify({ message: 'Could not select all matching students', type: 'error' });
+        } finally {
+            setSelectingAll(false);
+        }
+    }, [selectingAll, useClientFallback, filteredStudents, allMode, debouncedSearch, filters, sort, shownStudents]);
 
     async function handleExport() {
         if (exporting || selectedStudents.length === 0) return;
@@ -386,7 +519,15 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
     async function openExistingStudent(id: string) {
         setStudentModalOpen(false);
         try {
-            setDetailStudent(await fetchStudent(id));
+            const existing = await fetchStudent(id);
+            if (onOpenStudentDetail) {
+                onOpenStudentDetail(existing, {
+                    onEdit: openEdit,
+                    onDelete: target => setDeleteTarget(target),
+                });
+            } else {
+                setDetailStudent(existing);
+            }
         } catch (err) {
             notify({ message: errorMessage(err, 'Could not open that student'), type: 'error' });
         }
@@ -425,6 +566,22 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
             setEnrollModalOpen(true);
         }
     }
+
+    const openStudent = (student: Student) => {
+        if (onOpenStudentDetail) {
+            onOpenStudentDetail(student, { onEdit: openEdit, onDelete: setDeleteTarget, studentList: displayedStudents });
+        } else {
+            setDetailStudent(student);
+        }
+    };
+
+    const standaloneDetailIndex = !onOpenStudentDetail && detailStudent
+        ? displayedStudents.findIndex(s => s.id === detailStudent.id)
+        : -1;
+    const standalonePrevStudent = standaloneDetailIndex > 0 ? displayedStudents[standaloneDetailIndex - 1] : undefined;
+    const standaloneNextStudent = standaloneDetailIndex >= 0 && standaloneDetailIndex < displayedStudents.length - 1
+        ? displayedStudents[standaloneDetailIndex + 1]
+        : undefined;
 
     const initialsOf = (s: Student) => `${(s.first_name?.[0] || '').toUpperCase()}${(s.last_name?.[0] || '').toUpperCase()}`;
     const openCreate = () => { setEditingStudent(null); setStudentModalOpen(true); };
@@ -532,18 +689,17 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
                                         <div
                                             role="button"
                                             tabIndex={0}
-                                            onClick={() => onOpenStudentDetail ? onOpenStudentDetail(student, { onEdit: openEdit, onDelete: setDeleteTarget }) : setDetailStudent(student)}
+                                            onClick={() => openStudent(student)}
                                             onKeyDown={e => {
                                                 if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
                                                     e.preventDefault();
-                                                    if (onOpenStudentDetail) onOpenStudentDetail(student, { onEdit: openEdit, onDelete: setDeleteTarget });
-                                                    else setDetailStudent(student);
+                                                    openStudent(student);
                                                 }
                                             }}
                                             className={`px-4 py-3.5 cursor-pointer transition-colors flex gap-3 outline-hidden focus-visible:bg-surface-elevated/60 ${isSelected ? 'bg-brand-500/5' : 'hover:bg-surface-elevated/50 active:bg-surface-elevated'}`}
                                         >
                                             <div className="pt-3">
-                                                <SelectBox checked={isSelected} onToggle={() => toggleSelected(student)} label={`Select ${fullName(student)}`} />
+                                                <SelectBox checked={isSelected} onToggle={shift => toggleSelected(student, shift)} label={`Select ${fullName(student)}`} />
                                             </div>
                                             <div className="flex-1 min-w-0 flex flex-col gap-2.5">
                                                 <div className="flex items-start justify-between gap-2.5">
@@ -637,17 +793,16 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
                                             <tr
                                                 key={student.id}
                                                 className={`cv-auto-row focus-visible:bg-surface-elevated/60 cursor-pointer transition-colors group outline-hidden ${isSelected ? 'bg-brand-500/5' : 'hover:bg-surface-elevated/50'}`}
-                                                onClick={() => onOpenStudentDetail ? onOpenStudentDetail(student, { onEdit: openEdit, onDelete: setDeleteTarget }) : setDetailStudent(student)}
+                                                onClick={() => openStudent(student)}
                                                 tabIndex={0}
                                                 onKeyDown={e => {
                                                     if (e.key === 'Enter' && e.target === e.currentTarget) {
-                                                        if (onOpenStudentDetail) onOpenStudentDetail(student, { onEdit: openEdit, onDelete: setDeleteTarget });
-                                                        else setDetailStudent(student);
+                                                        openStudent(student);
                                                     }
                                                 }}
                                             >
                                                 <td className={`${tdCls} w-10 pr-0`} onClick={e => e.stopPropagation()}>
-                                                    <SelectBox checked={isSelected} onToggle={() => toggleSelected(student)} label={`Select ${fullName(student)}`} />
+                                                    <SelectBox checked={isSelected} onToggle={shift => toggleSelected(student, shift)} label={`Select ${fullName(student)}`} />
                                                 </td>
                                                 <td className={tdCls}>
                                                     <div className="flex items-center gap-3 min-w-0">
@@ -658,17 +813,39 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
                                                             <p className="font-semibold text-primary truncate group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
                                                                 {student.first_name} {student.last_name}
                                                             </p>
-                                                            <p className="text-xs text-muted truncate max-w-[320px]">{student.email}</p>
+                                                            {student.email && (
+                                                                <div className="flex items-center gap-1 max-w-[320px] group/email">
+                                                                    <p className="text-xs text-muted truncate">{student.email}</p>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={e => { e.stopPropagation(); handleCopyCell(student.email, 'Email'); }}
+                                                                        aria-label={`Copy email for ${fullName(student)}`}
+                                                                        title="Copy email"
+                                                                        className="opacity-0 group-hover/email:opacity-100 group-hover:opacity-70 hover:opacity-100! focus-visible:opacity-100 p-0.5 text-muted hover:text-brand-500 rounded-sm transition-opacity shrink-0"
+                                                                    >
+                                                                        <Copy size={11} />
+                                                                    </button>
+                                                                </div>
+                                                            )}
                                                         </div>
                                                     </div>
                                                 </td>
                                                 <td className={tdCls}>
                                                     {student.phone ? (
                                                         // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested contact link clicks from opening the student row
-                                                        <div className="flex items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                                                        <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
                                                             <a href={formatPhoneForCall(student.phone) || undefined} className="text-[13px] text-primary tabular-nums whitespace-nowrap hover:text-brand-600 dark:hover:text-brand-400">
                                                                 {formatPhoneDisplay(student.phone)}
                                                             </a>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleCopyCell(formatPhoneDisplay(student.phone), 'Phone')}
+                                                                aria-label={`Copy phone for ${fullName(student)}`}
+                                                                title="Copy phone"
+                                                                className="opacity-0 group-hover:opacity-70 hover:opacity-100! focus-visible:opacity-100 p-1 text-muted hover:text-brand-500 rounded-md transition-opacity"
+                                                            >
+                                                                <Copy size={11} />
+                                                            </button>
                                                             {formatPhoneForWhatsApp(student.phone) && (
                                                                 <CustomTooltip content="Chat on WhatsApp">
                                                                     <a
@@ -691,7 +868,19 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
                                                     <StudentCourses enrollments={enrollmentsByStudent.get(student.id)} loading={enrollmentsLoading} />
                                                 </td>
                                                 <td className={`${tdCls} hidden lg:table-cell`}>
-                                                    {student.eircode ? <Badge className="font-mono">{student.eircode}</Badge> : <span className="text-muted">—</span>}
+                                                    {student.eircode ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={e => { e.stopPropagation(); handleCopyCell(student.eircode!, 'Eircode'); }}
+                                                            title="Copy eircode"
+                                                            className="inline-flex items-center gap-1 group/ec hover:opacity-80 transition-opacity"
+                                                        >
+                                                            <Badge className="font-mono">{student.eircode}</Badge>
+                                                            <Copy size={11} className="text-muted opacity-0 group-hover/ec:opacity-100 transition-opacity" />
+                                                        </button>
+                                                    ) : (
+                                                        <span className="text-muted">—</span>
+                                                    )}
                                                 </td>
                                                 <td className={`${tdCls} hidden xl:table-cell text-xs text-muted tabular-nums whitespace-nowrap`}>
                                                     {student.created_at ? formatDisplayDate(student.created_at) : '—'}
@@ -749,6 +938,12 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
                 exporting={exporting}
                 onEnroll={() => setBulkEnrollOpen(true)}
                 onExport={handleExport}
+                onCopyEmails={handleCopySelectedEmails}
+                onCopyPhones={handleCopySelectedPhones}
+                onMergeTwo={selectedStudents.length === 2 ? () => setMergePair({ student: selectedStudents[0], target: selectedStudents[1] }) : undefined}
+                selectAllMatchingCount={totalCount > selected.size && totalCount > displayedStudents.length ? Math.min(totalCount, 500) : undefined}
+                selectingAll={selectingAll}
+                onSelectAllMatching={handleSelectAllMatching}
                 onClear={() => setSelected(new Map())}
             />
 
@@ -762,6 +957,9 @@ export default function StudentList({ onNavigate, onOpenStudentDetail }: Student
                     onEnroll={openEnrollFromDetail}
                     onStudentUpdated={patchStudentRow}
                     onNavigate={onNavigate}
+                    onPrev={standalonePrevStudent ? () => setDetailStudent(standalonePrevStudent) : undefined}
+                    onNext={standaloneNextStudent ? () => setDetailStudent(standaloneNextStudent) : undefined}
+                    navLabel={standaloneDetailIndex >= 0 ? `${standaloneDetailIndex + 1} / ${displayedStudents.length}` : undefined}
                 />
             )}
 

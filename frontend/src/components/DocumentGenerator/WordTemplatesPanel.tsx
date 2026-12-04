@@ -20,7 +20,7 @@ import { EmptyState } from '../ui/States';
 import { CustomTooltip } from '../ui/Tooltip';
 import { fieldCls } from '../ui/styles';
 import { DownloadButton, ReplaceFileButton } from './shared';
-import { errorText, fileInputHandler, formatBytes, plural, type ConfirmDelete, type ShowToast } from './helpers';
+import { errorText, formatBytes, plural, type ConfirmDelete, type ShowToast } from './helpers';
 import { vetTemplateFile, type DocumentSetup } from './useDocumentSetup';
 import type { PreviewModalTarget } from './types';
 import { downloadTemplate, unknownTagsForKind } from '../../lib/documentUtils';
@@ -431,23 +431,42 @@ export function WordTemplatesPanel({
 
     const togglingId = setup.toggleActive.isPending ? setup.toggleActive.variables?.id ?? null : null;
 
-    const handleUploadNew = async (file: File) => {
+    const handleUploadNew = async (files: File[]) => {
+        if (files.length === 0) return;
         setBusy('new');
+        let uploaded = 0;
+        const notes: string[] = [];
         try {
-            const vet = await vetTemplateFile(file, 'document', setup.customVarMap);
-            if ('error' in vet) {
-                showToast(vet.error, 'error', { duration: 12000 });
-                return;
+            for (const file of files) {
+                try {
+                    const vet = await vetTemplateFile(file, 'document', setup.customVarMap);
+                    if ('error' in vet) {
+                        showToast(vet.error, 'error', { duration: 12000 });
+                        continue;
+                    }
+                    await setup.uploadTemplate.mutateAsync({ file, tags: vet.tags });
+                    uploaded += 1;
+                    if (vet.note) notes.push(files.length > 1 ? `${file.name}:${vet.note}` : vet.note);
+                } catch (err: unknown) {
+                    console.error('Upload error:', err);
+                    showToast(`Upload failed${files.length > 1 ? ` (${file.name})` : ''}: ${errorText(err)}`, 'error');
+                }
             }
-            await setup.uploadTemplate.mutateAsync({ file, tags: vet.tags });
-            showToast(
-                `Template uploaded.${vet.note}`,
-                vet.note ? 'info' : 'success',
-                vet.note ? { duration: 12000 } : undefined,
-            );
-        } catch (err: unknown) {
-            console.error('Upload error:', err);
-            showToast(`Upload failed: ${errorText(err)}`, 'error');
+            if (uploaded === 1 && files.length === 1) {
+                const note = notes[0] ?? '';
+                showToast(
+                    `Template uploaded.${note}`,
+                    note ? 'info' : 'success',
+                    note ? { duration: 12000 } : undefined,
+                );
+            } else if (uploaded > 0) {
+                const noteText = notes.length ? ` ${notes.join(' ')}` : '';
+                showToast(
+                    `Uploaded ${plural(uploaded, 'template')}.${noteText}`,
+                    notes.length ? 'info' : 'success',
+                    notes.length ? { duration: 12000 } : undefined,
+                );
+            }
         } finally {
             setBusy(null);
         }
@@ -541,12 +560,17 @@ export function WordTemplatesPanel({
             <div className={`px-4 sm:px-5 py-3.5 ${templates.length > 0 ? 'border-b border-border-subtle bg-surface-elevated/25' : ''}`}>
                 <FileDropzone
                     compact
+                    multiple
                     accept=".docx"
-                    onChange={fileInputHandler(file => void handleUploadNew(file))}
+                    onChange={e => {
+                        const files = Array.from(e.target.files ?? []);
+                        e.target.value = '';
+                        if (files.length > 0) void handleUploadNew(files);
+                    }}
                     uploading={busy === 'new'}
                     disabled={busy !== null}
                     title="Add new template"
-                    hint="Drop a .docx here or click to browse · max 5MB · placeholders are checked on upload"
+                    hint="Drop one or more .docx files here or click to browse · max 5MB each · placeholders are checked on upload"
                 />
             </div>
 

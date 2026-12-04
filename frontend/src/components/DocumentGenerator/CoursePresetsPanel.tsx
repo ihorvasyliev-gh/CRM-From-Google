@@ -26,9 +26,13 @@ export function CoursePresetsPanel({
 }: CoursePresetsPanelProps) {
     const { templates } = setup;
     const [query, setQuery] = useState('');
+    const [showArchived, setShowArchived] = useState(false);
+    const archivedCount = useMemo(() => courses.filter(c => Boolean(c.archived_at)).length, [courses]);
+    const activeFirstCourse = useMemo(() => courses.find(c => !c.archived_at) ?? courses[0], [courses]);
+
     const [selectedCourseId, setSelectedCourseId] = useState<string>(() => {
         if (initialCourseId && courses.some(c => c.id === initialCourseId)) return initialCourseId;
-        return courses[0]?.id ?? '';
+        return (courses.find(c => !c.archived_at) ?? courses[0])?.id ?? '';
     });
 
     // Select initialCourseId when navigated here from Generate tab
@@ -48,10 +52,10 @@ export function CoursePresetsPanel({
         if (!courses.some(c => c.id === selectedCourseId)) {
             const preferred = initialCourseId && courses.some(c => c.id === initialCourseId)
                 ? initialCourseId
-                : courses[0].id;
+                : (activeFirstCourse?.id ?? courses[0].id);
             setSelectedCourseId(preferred);
         }
-    }, [courses, selectedCourseId, initialCourseId]);
+    }, [courses, selectedCourseId, initialCourseId, activeFirstCourse]);
 
     const selectedCourse = useMemo(
         () => courses.find(c => c.id === selectedCourseId) ?? null,
@@ -77,10 +81,15 @@ export function CoursePresetsPanel({
 
     const isDirty = draftIds.length !== savedIds.length || draftIds.some((id, idx) => id !== savedIds[idx]);
 
+    const visibleCourses = useMemo(
+        () => (showArchived ? courses : courses.filter(c => !c.archived_at || c.id === selectedCourseId)),
+        [courses, showArchived, selectedCourseId],
+    );
+
     const filteredCourses = useMemo(() => {
         const q = query.trim().toLowerCase();
-        return q ? courses.filter(c => c.name.toLowerCase().includes(q)) : courses;
-    }, [courses, query]);
+        return q ? visibleCourses.filter(c => c.name.toLowerCase().includes(q)) : visibleCourses;
+    }, [visibleCourses, query]);
 
     const customPresetCount = useMemo(
         () => courses.filter(c => coursePreset(templates, c.template_ids).state !== 'all').length,
@@ -176,6 +185,17 @@ export function CoursePresetsPanel({
                             placeholder="Filter courses…"
                             aria-label="Filter courses"
                         />
+                        {archivedCount > 0 && (
+                            <label className="inline-flex items-center gap-2 text-xs text-muted hover:text-primary cursor-pointer select-none px-0.5">
+                                <input
+                                    type="checkbox"
+                                    checked={showArchived}
+                                    onChange={e => setShowArchived(e.target.checked)}
+                                    className="rounded-sm accent-brand-500"
+                                />
+                                Show archived ({archivedCount})
+                            </label>
+                        )}
 
                         <div
                             role="listbox"
@@ -204,11 +224,18 @@ export function CoursePresetsPanel({
                                                     : 'text-primary hover:bg-surface-elevated/60'
                                             }`}
                                         >
-                                            <span
-                                                className={`text-[13px] truncate ${isSelected ? 'font-semibold' : 'font-medium'}`}
-                                                title={course.name}
-                                            >
-                                                {course.name}
+                                            <span className="flex items-center gap-1.5 min-w-0">
+                                                <span
+                                                    className={`text-[13px] truncate ${isSelected ? 'font-semibold' : 'font-medium'}`}
+                                                    title={course.name}
+                                                >
+                                                    {course.name}
+                                                </span>
+                                                {course.archived_at && (
+                                                    <Badge tone="neutral" shape="pill" className="shrink-0">
+                                                        Archived
+                                                    </Badge>
+                                                )}
                                             </span>
                                             {preset.state === 'all' && (
                                                 <Badge tone="neutral" shape="pill" className="shrink-0">
@@ -242,11 +269,43 @@ export function CoursePresetsPanel({
                                         <h4 className="text-sm font-semibold text-primary truncate">
                                             {selectedCourse.name}
                                         </h4>
-                                        {isDirty && (
-                                            <Badge tone="brand" shape="pill">
-                                                Unsaved changes
-                                            </Badge>
-                                        )}
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            {(() => {
+                                                const copySources = courses.filter(
+                                                    c =>
+                                                        c.id !== selectedCourse.id &&
+                                                        (c.template_ids ?? []).some(id => existingIdSet.has(id)),
+                                                );
+                                                if (copySources.length === 0) return null;
+                                                return (
+                                                    <select
+                                                        aria-label="Copy preset from another course"
+                                                        value=""
+                                                        disabled={saving}
+                                                        onChange={e => {
+                                                            const source = copySources.find(c => c.id === e.target.value);
+                                                            if (!source) return;
+                                                            const copied = (source.template_ids ?? []).filter(id => existingIdSet.has(id));
+                                                            setDraftIds(copied);
+                                                            showToast(`Copied ${plural(copied.length, 'template')} from "${source.name}" — click Save preset to apply`, 'info');
+                                                        }}
+                                                        className="h-7 px-2 text-xs font-medium rounded-lg bg-surface border border-border-subtle text-primary hover:border-border-strong focus:outline-hidden focus:ring-2 focus:ring-brand-500/30 cursor-pointer max-w-[200px]"
+                                                    >
+                                                        <option value="">Copy preset from…</option>
+                                                        {copySources.map(c => (
+                                                            <option key={c.id} value={c.id}>
+                                                                {c.name} ({(c.template_ids ?? []).filter(id => existingIdSet.has(id)).length})
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                );
+                                            })()}
+                                            {isDirty && (
+                                                <Badge tone="brand" shape="pill">
+                                                    Unsaved changes
+                                                </Badge>
+                                            )}
+                                        </div>
                                     </div>
 
                                     {draftPreset.state === 'all' ? (

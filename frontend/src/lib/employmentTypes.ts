@@ -41,7 +41,7 @@ export function employmentTypeRank(type: string | null | undefined): number {
 }
 
 export interface OutcomeRowLike {
-    tracking_status: OutcomeTrackingStatus;
+    tracking_status: OutcomeTrackingStatus | null | undefined;
     is_working: boolean | null;
 }
 

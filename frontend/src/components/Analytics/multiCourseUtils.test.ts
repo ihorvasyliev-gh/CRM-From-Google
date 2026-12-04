@@ -210,4 +210,33 @@ describe('multiCourseUtils', () => {
         expect(results).toHaveLength(2);
         expect(results.map(r => r.studentId).sort()).toEqual(['s-1', 's-3']);
     });
+
+    it('keeps the latest completion date when a student completed the same course twice', () => {
+        const profiles = buildStudentMultiCourseProfiles([
+            {
+                id: 'e-old',
+                student_id: 's-1',
+                course_id: 'c-safe',
+                status: 'completed',
+                completed_date: '2025-01-10',
+                course_variant: null,
+                created_at: '2025-01-01',
+                students: mockStudentA,
+                courses: courseSafepass,
+            },
+            {
+                id: 'e-new',
+                student_id: 's-1',
+                course_id: 'c-safe',
+                status: 'completed',
+                completed_date: '2026-08-20',
+                course_variant: null,
+                created_at: '2026-08-01',
+                students: mockStudentA,
+                courses: courseSafepass,
+            },
+        ] as unknown as EnrollmentWithRelations[]);
+
+        expect(profiles[0].completedCourses.get('c-safe')?.completedDate).toBe('2026-08-20');
+    });
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-    AlertTriangle, ArrowLeft, CheckCircle2, CheckSquare, Eye, FileSpreadsheet, FileUp, Loader2, MousePointer2, Redo2, Save, Sparkles, Square, Type, Undo2, Upload, X,
+    AlertTriangle, AlignStartHorizontal, AlignStartVertical, ArrowLeft, CheckCircle2, CheckSquare, Copy, Eye, FileSpreadsheet, FileUp, Loader2, MousePointer2, Redo2, Save, Search, Sparkles, Square, Type, Undo2, Upload, X, ZoomIn,
 } from 'lucide-react';
 import Card from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -74,6 +74,8 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
     const [panel, setPanel] = useState<Panel>('fields');
     const [mode, setMode] = useState<'select' | 'draw'>('select');
     const [page, setPage] = useState(0);
+    const [zoom, setZoom] = useState<number>(100);
+    const [fieldSearch, setFieldSearch] = useState('');
     const [showBoxes, setShowBoxes] = useState(true);
     const [showValues, setShowValues] = useState(true);
     const [dirty, setDirty] = useState(false);
@@ -382,13 +384,72 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
         setDrag(null);
     };
 
-    // Delete / arrow keys for the selected field
+    const duplicateSelected = useCallback(() => {
+        if (!selected) return;
+        if (selected.kind === 'text') {
+            const copy: TextField = {
+                ...selected,
+                id: newId('f'),
+                name: `${selected.name} (copy)`,
+                rect: {
+                    ...selected.rect,
+                    x: selected.rect.x + 12,
+                    y: Math.max(0, selected.rect.y - 12),
+                },
+            };
+            change(prev => [...prev, copy]);
+            setSelectedId(copy.id);
+        } else {
+            const copy: ChoiceField = {
+                ...selected,
+                id: newId('f'),
+                name: `${selected.name} (copy)`,
+                options: selected.options.map(o => ({ ...o, id: newId('o') })),
+            };
+            change(prev => [...prev, copy]);
+            setSelectedId(copy.id);
+        }
+        toast.info(`Duplicated "${selected.name}"`);
+    }, [selected, change]);
+
+    const alignSelected = useCallback((edge: 'left' | 'top') => {
+        if (selected?.kind !== 'text') return;
+        const peers = fields.filter(
+            (f): f is TextField => f.kind === 'text' && f.id !== selected.id && f.rect.page === selected.rect.page,
+        );
+        if (peers.length === 0) {
+            toast.info('No other text fields on this page to align with.');
+            return;
+        }
+        if (edge === 'left') {
+            const candidates = peers
+                .filter(f => Math.abs(f.rect.x - selected.rect.x) > 0.5)
+                .sort((a, b) => Math.abs(a.rect.x - selected.rect.x) - Math.abs(b.rect.x - selected.rect.x));
+            const target = candidates[0] ?? peers[0];
+            updateField({ ...selected, rect: { ...selected.rect, x: target.rect.x } });
+            toast.info(`Aligned left with "${target.name}"`);
+        } else {
+            const selTop = selected.rect.y + selected.rect.h;
+            const candidates = peers
+                .filter(f => Math.abs((f.rect.y + f.rect.h) - selTop) > 0.5)
+                .sort((a, b) => Math.abs((a.rect.y + a.rect.h) - selTop) - Math.abs((b.rect.y + b.rect.h) - selTop));
+            const target = candidates[0] ?? peers[0];
+            const targetTop = target.rect.y + target.rect.h;
+            updateField({ ...selected, rect: { ...selected.rect, y: targetTop - selected.rect.h } });
+            toast.info(`Aligned top with "${target.name}"`);
+        }
+    }, [selected, fields, updateField]);
+
+    // Delete / arrow keys / Ctrl+D duplicate for the selected field
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             const t = e.target as HTMLElement;
             if (t.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
             if (!selected) return;
-            if (e.key === 'Delete' || e.key === 'Backspace') {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+                e.preventDefault();
+                duplicateSelected();
+            } else if (e.key === 'Delete' || e.key === 'Backspace') {
                 e.preventDefault();
                 change(prev => prev.filter(f => f.id !== selected.id));
                 setSelectedId(null);
@@ -404,7 +465,7 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [selected, change, updateField]);
+    }, [selected, change, updateField, duplicateSelected]);
 
     // Jump to the page of a field picked from the list
     const selectField = (f: FormField) => {
@@ -706,16 +767,49 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
                             <Button size="sm" variant="ghost" onClick={addChoiceField}>
                                 <CheckSquare size={13} /> Checkboxes
                             </Button>
-                            <label className="ml-auto flex items-center gap-1.5 text-xs text-muted cursor-pointer">
-                                <input type="checkbox" checked={showBoxes} onChange={e => setShowBoxes(e.target.checked)} className="accent-brand-500" />
-                                Show found boxes
-                            </label>
-                            {example && (
-                                <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer">
-                                    <input type="checkbox" checked={showValues} onChange={e => setShowValues(e.target.checked)} className="accent-brand-500" />
-                                    Show example answers
-                                </label>
+                            {selected && (
+                                <>
+                                    <span className="w-px h-5 bg-border-subtle mx-0.5" />
+                                    <Button size="sm" variant="ghost" onClick={duplicateSelected} title="Duplicate selected field (Ctrl+D)">
+                                        <Copy size={13} /> Duplicate
+                                    </Button>
+                                    {selected.kind === 'text' && (
+                                        <>
+                                            <Button size="sm" variant="ghost" onClick={() => alignSelected('left')} title="Align left edge with nearest text field">
+                                                <AlignStartVertical size={13} /> Align left
+                                            </Button>
+                                            <Button size="sm" variant="ghost" onClick={() => alignSelected('top')} title="Align top edge with nearest text field">
+                                                <AlignStartHorizontal size={13} /> Align top
+                                            </Button>
+                                        </>
+                                    )}
+                                </>
                             )}
+                            <div className="ml-auto flex flex-wrap items-center gap-2.5">
+                                <label className="inline-flex items-center gap-1 text-xs text-muted">
+                                    <ZoomIn size={13} aria-hidden="true" />
+                                    <select
+                                        aria-label="Page zoom"
+                                        value={zoom}
+                                        onChange={e => setZoom(Number(e.target.value))}
+                                        className="h-7 px-1.5 rounded-lg bg-surface border border-border-subtle text-xs font-semibold text-primary cursor-pointer"
+                                    >
+                                        {[75, 100, 125, 150, 200].map(pct => (
+                                            <option key={pct} value={pct}>{pct}%</option>
+                                        ))}
+                                    </select>
+                                </label>
+                                <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+                                    <input type="checkbox" checked={showBoxes} onChange={e => setShowBoxes(e.target.checked)} className="accent-brand-500" />
+                                    Show found boxes
+                                </label>
+                                {example && (
+                                    <label className="flex items-center gap-1.5 text-xs text-muted cursor-pointer">
+                                        <input type="checkbox" checked={showValues} onChange={e => setShowValues(e.target.checked)} className="accent-brand-500" />
+                                        Show example answers
+                                    </label>
+                                )}
+                            </div>
                         </div>
                         <div className="px-3 py-2 text-xs text-muted border-b border-border-subtle bg-surface-elevated/40 flex flex-wrap items-center gap-x-4 gap-y-1">
                             <span className="text-primary font-medium">
@@ -723,7 +817,7 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
                                     ? 'Click a table cell to put a text field in it, or drag to draw the box.'
                                     : selected?.kind === 'choice'
                                         ? `Click checkboxes to add them to “${selected.name}” or take them out.`
-                                        : 'Click a field to edit it. Drag to move, pull the corner to resize.'}
+                                        : 'Click a field to edit it. Drag to move, pull the corner to resize, Ctrl+D to duplicate.'}
                             </span>
                             <span className="flex flex-wrap items-center gap-3 ml-auto">
                                 <Legend cls="bg-sky-400/20 ring-1 ring-sky-500" label="text" />
@@ -732,16 +826,24 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
                                 <Legend cls="ring-1 ring-dashed ring-amber-500" label="free box" />
                             </span>
                         </div>
-                        <div ref={viewRef} className="p-3 sm:p-4 bg-surface-elevated/50 flex justify-center overflow-auto min-h-[300px]">
+                        <div ref={viewRef} className={`p-3 sm:p-4 bg-surface-elevated/50 flex ${zoom > 100 ? 'justify-start' : 'justify-center'} overflow-auto min-h-[300px]`}>
                             {pdfError || openError ? (
                                 <div className={`${calloutCls.danger} text-sm p-3 self-start`}>{pdfError || openError}</div>
                             ) : pdfLoading || !pdf || !layout ? (
-                                <div className="flex items-center gap-2 text-sm text-muted py-20">
+                                <div className="flex items-center gap-2 text-sm text-muted py-20 mx-auto">
                                     <Loader2 size={18} className="animate-spin" /> Reading the PDF…
                                 </div>
                             ) : (
                                 viewWidth > 0 && (
-                                    <PdfPage doc={pdf.doc} page={currentPage} size={layout.pages[currentPage]} width={viewWidth - 32} overlay={overlay} />
+                                    <div className="shrink-0 mx-auto">
+                                        <PdfPage
+                                            doc={pdf.doc}
+                                            page={currentPage}
+                                            size={layout.pages[currentPage]}
+                                            width={Math.max(240, Math.round((viewWidth - 32) * (zoom / 100)))}
+                                            overlay={overlay}
+                                        />
+                                    </div>
                                 )
                             )}
                         </div>
@@ -811,35 +913,60 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
                                             <p className="text-xs text-muted">
                                                 No fields yet. Load a sample spreadsheet and click “Set up fields automatically”, or use <b>Text field</b> and <b>Checkboxes</b> above the page.
                                             </p>
-                                        ) : (
-                                            <ul className="space-y-1 max-h-[50vh] overflow-y-auto -mx-1 px-1">
-                                                {fields.map(f => {
-                                                    const cols = sourceColumns(f.source);
-                                                    const missing = sample && cols.some(c => columnMatches.get(c)?.index === null);
-                                                    const page = f.kind === 'text' ? f.rect.page : f.options[0]?.rect.page;
-                                                    return (
-                                                        <li key={f.id}>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => selectField(f)}
-                                                                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-surface-elevated"
-                                                            >
-                                                                {f.kind === 'text' ? <Type size={13} className="text-sky-600 shrink-0" /> : <Square size={13} className="text-emerald-600 shrink-0" />}
-                                                                <span className="min-w-0 flex-1">
-                                                                    <span className="block text-xs font-medium text-primary truncate">{f.name}</span>
-                                                                    <span className="block text-xs text-muted truncate">← {summarizeSource(f.source)}</span>
-                                                                </span>
-                                                                {flagged.has(f.id) && <AlertTriangle size={13} className="text-status-requested shrink-0" aria-label="Check position" />}
-                                                                {!f.source.trim() && <Badge tone="warning">no column</Badge>}
-                                                        {missing && <Badge tone="warning">column?</Badge>}
-                                                                {f.kind === 'choice' && <Badge>{f.options.length}</Badge>}
-                                                                {page !== undefined && <span className="text-xs text-muted tabular-nums">p{page + 1}</span>}
-                                                            </button>
-                                                        </li>
-                                                    );
-                                                })}
-                                            </ul>
-                                        )}
+                                        ) : (() => {
+                                            const q = fieldSearch.trim().toLowerCase();
+                                            const visibleFields = q
+                                                ? fields.filter(f => f.name.toLowerCase().includes(q) || f.source.toLowerCase().includes(q) || summarizeSource(f.source).toLowerCase().includes(q))
+                                                : fields;
+                                            return (
+                                                <div className="space-y-2">
+                                                    {fields.length > 5 && (
+                                                        <div className="relative">
+                                                            <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+                                                            <input
+                                                                type="search"
+                                                                value={fieldSearch}
+                                                                onChange={e => setFieldSearch(e.target.value)}
+                                                                placeholder="Search fields or columns…"
+                                                                aria-label="Search fields"
+                                                                className={`${fieldCls} h-8 pl-8 text-xs`}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                    {visibleFields.length === 0 ? (
+                                                        <p className="text-xs text-muted py-3 text-center">No fields match “{fieldSearch.trim()}”.</p>
+                                                    ) : (
+                                                        <ul className="space-y-1 max-h-[50vh] overflow-y-auto -mx-1 px-1">
+                                                            {visibleFields.map(f => {
+                                                                const cols = sourceColumns(f.source);
+                                                                const missing = sample && cols.some(c => columnMatches.get(c)?.index === null);
+                                                                const fieldPage = f.kind === 'text' ? f.rect.page : f.options[0]?.rect.page;
+                                                                return (
+                                                                    <li key={f.id}>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => selectField(f)}
+                                                                            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-surface-elevated"
+                                                                        >
+                                                                            {f.kind === 'text' ? <Type size={13} className="text-sky-600 shrink-0" /> : <Square size={13} className="text-emerald-600 shrink-0" />}
+                                                                            <span className="min-w-0 flex-1">
+                                                                                <span className="block text-xs font-medium text-primary truncate">{f.name}</span>
+                                                                                <span className="block text-xs text-muted truncate">← {summarizeSource(f.source)}</span>
+                                                                            </span>
+                                                                            {flagged.has(f.id) && <AlertTriangle size={13} className="text-status-requested shrink-0" aria-label="Check position" />}
+                                                                            {!f.source.trim() && <Badge tone="warning">no column</Badge>}
+                                                                            {missing && <Badge tone="warning">column?</Badge>}
+                                                                            {f.kind === 'choice' && <Badge>{f.options.length}</Badge>}
+                                                                            {fieldPage !== undefined && <span className="text-xs text-muted tabular-nums">p{fieldPage + 1}</span>}
+                                                                        </button>
+                                                                    </li>
+                                                                );
+                                                            })}
+                                                        </ul>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                     </Card>
                                 )}
                                 {panel === 'sheet' && (

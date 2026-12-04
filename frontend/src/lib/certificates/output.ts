@@ -42,17 +42,36 @@ async function oneOrZip(files: { name: string; bytes: ArrayBuffer | Uint8Array }
     return { blob: await zipFiles(files), fileName: `${zipName}.zip` };
 }
 
+function checkAborted(signal?: AbortSignal) {
+    if (signal?.aborted) {
+        const err = new Error('Certificate generation cancelled');
+        err.name = 'AbortError';
+        throw err;
+    }
+}
+
 /** The Word certificates: everyone in one file, or a file each */
-export async function makeWord(template: ArrayBuffer, templateName: string, people: Certificate[], allInOne: boolean, onProgress?: Progress): Promise<MadeFile> {
+export async function makeWord(
+    template: ArrayBuffer,
+    templateName: string,
+    people: Certificate[],
+    allInOne: boolean,
+    onProgress?: Progress,
+    signal?: AbortSignal,
+): Promise<MadeFile> {
+    checkAborted(signal);
     const base = safeFileName(templateBase(templateName), 'Certificates').replace(/_/g, ' ');
     if (allInOne && people.length > 1) {
         const bytes = await fillTemplateForAll(template, people.map(p => p.data));
+        checkAborted(signal);
         onProgress?.(people.length, people.length);
         return { blob: new Blob([bytes], { type: DOCX }), fileName: `${base} - all.docx` };
     }
     const files = [];
     for (const [i, person] of people.entries()) {
+        checkAborted(signal);
         files.push({ name: `${person.fileBase}.docx`, bytes: await fillTemplate(template, person.data) });
+        checkAborted(signal);
         onProgress?.(i + 1, people.length);
     }
     return oneOrZip(files, DOCX, base);
@@ -68,15 +87,27 @@ function canvasJpeg(canvas: HTMLCanvasElement): Promise<Uint8Array> {
 }
 
 /** The PDF certificates: all pages in one file, or a file each */
-export async function makePdf(template: ArrayBuffer, templateName: string, people: Certificate[], allInOne: boolean, onProgress?: Progress): Promise<MadeFile> {
+export async function makePdf(
+    template: ArrayBuffer,
+    templateName: string,
+    people: Certificate[],
+    allInOne: boolean,
+    onProgress?: Progress,
+    signal?: AbortSignal,
+): Promise<MadeFile> {
+    checkAborted(signal);
     const lib = await loadChunk(() => import('pdf-lib'));
+    checkAborted(signal);
     const base = safeFileName(templateBase(templateName), 'Certificates').replace(/_/g, ' ');
     const together = allInOne && people.length > 1 ? await lib.PDFDocument.create() : null;
     const files: { name: string; bytes: Uint8Array }[] = [];
     for (const [i, person] of people.entries()) {
+        checkAborted(signal);
         const pdf = together ?? (await lib.PDFDocument.create());
         const pages = await drawDocxPages(await fillTemplate(template, person.data), PDF_DPI);
+        checkAborted(signal);
         for (const page of pages) {
+            checkAborted(signal);
             const image = await pdf.embedJpg(await canvasJpeg(page.canvas));
             pdf.addPage([page.width, page.height]).drawImage(image, { x: 0, y: 0, width: page.width, height: page.height });
             // Let go of the picture: a big group would hold every page in memory
@@ -88,6 +119,7 @@ export async function makePdf(template: ArrayBuffer, templateName: string, peopl
         }
         onProgress?.(i + 1, people.length);
     }
+    checkAborted(signal);
     if (together) {
         together.setTitle(base);
         return { blob: new Blob([(await together.save()) as BlobPart], { type: 'application/pdf' }), fileName: `${base} - all.pdf` };

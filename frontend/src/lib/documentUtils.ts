@@ -588,7 +588,8 @@ export async function fetchDocContext(people: EnrollmentWithRelations[]): Promis
 
 // ─── Archive ────────────────────────────────────────────────
 
-export type GenerationPhase = 'refreshing' | 'downloading' | 'rendering' | 'packing';
+export type GenerationPhase = 'refreshing' | 'downloading' | 'rendering' | 'converting' | 'packing';
+export type DocumentOutputFormat = 'docx' | 'pdf';
 
 export interface ArchiveOptions {
     enrollments: EnrollmentWithRelations[];
@@ -604,6 +605,8 @@ export interface ArchiveOptions {
     excelColumns?: ExcelColumn[];
     /** Also add one combined file per student with all their templates, for printing. */
     combined?: boolean;
+    /** Output format for Word documents inside the archive (Excel stays .xlsx). Defaults to 'docx'. */
+    outputFormat?: DocumentOutputFormat;
     /** Called after every generated file. */
     onProgress?: (done: number, total: number) => void;
     /** Called when moving between pipeline phases. */
@@ -618,7 +621,7 @@ export interface ArchiveOptions {
 export async function buildDocumentsArchive(options: ArchiveOptions): Promise<{ blob: Blob; result: GenerationResult }> {
     const {
         templates, attendanceTemplatePath, labelTemplatePath, sicapTemplatePath, excelColumns = [], combined = false,
-        customVariables = {}, dateVariables = [], onProgress, onPhase, signal,
+        outputFormat = 'docx', customVariables = {}, dateVariables = [], onProgress, onPhase, signal,
         fetchTemplate = fetchTemplateBuffer, today = todayISO(), context = {},
     } = options;
     if (signal?.aborted) throw abortError();
@@ -650,11 +653,26 @@ export async function buildDocumentsArchive(options: ArchiveOptions): Promise<{ 
         {
             onProgress: (done, total) => {
                 onProgress?.(done, total);
-                if (total > 0 && done >= total) onPhase?.('packing');
+                if (total > 0 && done >= total && outputFormat === 'docx') onPhase?.('packing');
             },
             signal,
         },
     );
+
+    if (outputFormat === 'pdf' && (result.totalDocs > 0 || result.extras.some(x => x.ok && x.label !== 'Participants.xlsx'))) {
+        if (signal?.aborted) throw abortError();
+        onPhase?.('converting');
+        const { convertZipDocxToPdf } = await import('./documentPdf');
+        const pdfZip = await convertZipDocxToPdf(zip, {
+            signal,
+            onProgress: (done, total) => {
+                onProgress?.(done, total);
+                if (total > 0 && done >= total) onPhase?.('packing');
+            },
+        });
+        return { blob: new Blob([pdfZip], { type: 'application/zip' }), result };
+    }
+
     return { blob: new Blob([zip], { type: 'application/zip' }), result };
 }
 
@@ -668,6 +686,8 @@ export async function generateDocumentsArchive(archiveName: string, options: Arc
 export interface SelectionOptions {
     /** Also add one combined file per student with all their templates, for printing. */
     combined?: boolean;
+    /** Output format for Word documents inside the archive (Excel stays .xlsx). Defaults to 'docx'. */
+    outputFormat?: DocumentOutputFormat;
     /** Optional subset of Word template IDs to include (undefined = course preset / all active). */
     templateIds?: string[];
     includeAttendance?: boolean;
@@ -688,6 +708,7 @@ export async function generateSelectionArchive(
     selected: EnrollmentWithRelations[],
     {
         combined = false,
+        outputFormat = 'docx',
         templateIds,
         includeAttendance = true,
         includeLabels = true,
@@ -744,7 +765,7 @@ export async function generateSelectionArchive(
         throw new Error('No active template found. Please upload and activate at least one template.');
     }
 
-    const fileName = archiveFileName(people);
+    const fileName = archiveFileName(people, outputFormat === 'pdf' ? 'PDF ' : '');
     const result = await generateDocumentsArchive(fileName, {
         enrollments: people,
         templates: wordTemplates.map(t => ({ name: templateLabel(t), storagePath: t.storage_path })),
@@ -755,6 +776,7 @@ export async function generateSelectionArchive(
         ...variablesForArchive(vars),
         excelColumns: activeExcelColumns,
         combined,
+        outputFormat,
         signal,
         onProgress,
         onPhase,

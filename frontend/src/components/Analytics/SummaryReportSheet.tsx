@@ -25,6 +25,8 @@ interface SummaryReportSheetProps {
     pages?: 1 | 2;
     /** Date shown as "Prepared …" */
     preparedOn?: Date;
+    /** Optional coordinator commentary printed below Key highlights */
+    coordinatorNote?: string;
 }
 
 interface CourseTableRow extends ReportCourseRow {
@@ -63,7 +65,7 @@ function trendBadge(before: number | undefined, now: number): BadgeInfo | null {
     return { label: '0%', tone: 'neutral' };
 }
 
-export default function SummaryReportSheet({ insights, narrative, courseName = null, pages = 2, preparedOn = new Date() }: SummaryReportSheetProps) {
+export default function SummaryReportSheet({ insights, narrative, courseName = null, pages = 2, preparedOn = new Date(), coordinatorNote }: SummaryReportSheetProps) {
     const { summary: report, period, outcomes, previous, queue } = insights;
     const isEmpty = report.registrations === 0 && report.completions === 0;
     const showChart = report.months.length >= 2 && !isEmpty;
@@ -149,11 +151,11 @@ export default function SummaryReportSheet({ insights, narrative, courseName = n
                     <KpiCard
                         accent="var(--rs-working)"
                         label="Working after course"
-                        value={outcomes.responded > 0 ? `${percent(outcomes.working, outcomes.asked)}%` : '—'}
+                        value={outcomes.responded > 0 ? `${percent(outcomes.working, outcomes.responded)}%` : '—'}
                         badge={surveyBadge}
                         hint={
                             outcomes.responded > 0
-                                ? `${count(outcomes.working)} of ${count(outcomes.asked)} surveyed (${count(outcomes.responded)} answered)`
+                                ? `${count(outcomes.working)} of ${count(outcomes.responded)} answered (${percent(outcomes.working, outcomes.asked)}% of ${count(outcomes.asked)} surveyed)`
                                 : 'no survey answers yet'
                         }
                     />
@@ -174,6 +176,12 @@ export default function SummaryReportSheet({ insights, narrative, courseName = n
                             </li>
                         ))}
                     </ul>
+                    {coordinatorNote && (
+                        <p className="mt-[1.5mm] pt-[1.2mm] border-t border-(--rs-rule) text-[7.6pt] leading-[1.35] text-(--rs-ink-2) whitespace-pre-line">
+                            <span className="font-semibold text-(--rs-ink)">Note: </span>
+                            {coordinatorNote}
+                        </p>
+                    )}
                 </section>
 
                 {showChart && (
@@ -338,7 +346,7 @@ export default function SummaryReportSheet({ insights, narrative, courseName = n
                             A person counts once per course, whatever the language. A course run is one course in one language on one date
                             with at least one graduate; runs marked "Ignore in reports" are left out. The queue reflects today's live status
                             across all periods. Employment is the outcome survey among graduates of the period; the working rate is the share
-                            of all surveyed graduates confirmed to be in employment. Area is derived from address and Eircode, and age from
+                            of survey respondents confirmed to be in employment (with the share of all surveyed shown alongside). Area is derived from address and Eircode, and age from
                             date of birth as of the report date.
                         </section>
                         {footer(2)}
@@ -589,7 +597,7 @@ function OutcomesBlock({ insights }: { insights: Insights }) {
         { label: 'Completed a course', value: o.graduates, of: 0, color: 'var(--rs-completed)', highlight: false },
         { label: 'Sent the survey', value: o.asked, of: o.graduates, color: 'var(--rs-registered)', highlight: false },
         { label: 'Answered', value: o.responded, of: o.asked, color: 'var(--rs-part-time)', highlight: false },
-        { label: 'Working', value: o.working, of: o.asked, color: 'var(--rs-working)', highlight: true },
+        { label: 'Working', value: o.working, of: o.responded, color: 'var(--rs-working)', highlight: true },
     ];
     const workTypeSlices = [
         { name: 'Full-time', count: o.fullTime, color: 'var(--rs-completed)' },
@@ -602,7 +610,7 @@ function OutcomesBlock({ insights }: { insights: Insights }) {
 
     return (
         <div className="grid grid-cols-[1.24fr_0.9fr_1.16fr] gap-[3.8mm] mt-[2.5mm]">
-            <PanelCard title="From course to work" badge={`${percent(o.working, o.asked)}% of surveyed`}>
+            <PanelCard title="From course to work" badge={o.responded > 0 ? `${percent(o.working, o.responded)}% of answered` : undefined}>
                 <ul className="space-y-[1.4mm] text-[7.8pt]">
                     {steps.map(s => (
                         <li key={s.label}>
@@ -625,6 +633,7 @@ function OutcomesBlock({ insights }: { insights: Insights }) {
                     ))}
                 </ul>
                 <p className="mt-auto pt-[1.8mm] text-[6.5pt] text-(--rs-muted) tabular-nums">
+                    {o.asked > 0 && <><span className="font-semibold text-(--rs-ink-2)">{percent(o.working, o.asked)}%</span> of surveyed{' · '}</>}
                     Not working: <span className="font-semibold text-(--rs-ink-2)">{count(o.notWorking)}</span>
                     {' · '}Awaiting reply: <span className="font-semibold text-(--rs-ink-2)">{count(awaiting)}</span>
                 </p>

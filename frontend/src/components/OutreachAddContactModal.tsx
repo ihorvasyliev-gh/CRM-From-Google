@@ -1,14 +1,13 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
-import { UserPlus, AlertCircle } from 'lucide-react';
+import { UserPlus, Save, AlertCircle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { extractEmail } from '../lib/contactImport';
+import { extractEmail, phoneDigits } from '../lib/contactImport';
+import type { OutreachContact } from '../hooks/useOutreach';
 import Modal from './ui/Modal';
 import { Button } from './ui/Button';
 import { fieldCls, labelCls } from './ui/styles';
 import { errorMessage } from '../lib/errors';
 import { fullName } from '../lib/types';
-import FieldError from './ui/FieldError';
-import { useFieldErrors } from '../hooks/useFieldErrors';
 
 interface OutreachAddContactModalProps {
     open: boolean;
@@ -16,45 +15,134 @@ interface OutreachAddContactModalProps {
     listName: string;
     /** Lower-cased emails already on the list */
     existingEmails: Set<string>;
+    /** When provided, edits this existing contact's details without touching status/answers. */
+    editingContact?: OutreachContact | null;
     onClose: () => void;
-    onAdded: (result: { name: string; alreadyOnList: boolean }) => void;
+    onAdded: (result: { name: string; alreadyOnList: boolean; edited?: boolean }) => void;
 }
 
-const EMPTY = { first_name: '', last_name: '', email: '', phone: '', external_ref: '' };
+const EMPTY = { first_name: '', last_name: '', email: '', phone: '', external_ref: '', notes: '' };
 
-/** Add one person to an external list by hand (same RPC as the file import, so no duplicates). */
-export default function OutreachAddContactModal({ open, listId, listName, existingEmails, onClose, onAdded }: OutreachAddContactModalProps) {
-    const [form, setForm] = useState(EMPTY);
+/** Add or edit one person on an external list (supports phone-only contacts once migration 104 is applied). */
+export default function OutreachAddContactModal({
+    open,
+    listId,
+    listName,
+    existingEmails,
+    editingContact,
+    onClose,
+    onAdded,
+}: OutreachAddContactModalProps) {
+    const isEditing = !!editingContact;
+    const [form, setForm] = useState(() => (editingContact ? {
+        first_name: editingContact.first_name || '',
+        last_name: editingContact.last_name || '',
+        email: editingContact.email || '',
+        phone: editingContact.phone || '',
+        external_ref: editingContact.external_ref || '',
+        notes: editingContact.notes || '',
+    } : EMPTY));
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
-    const { errors, check, formProps, fieldProps } = useFieldErrors();
 
-    const set = (key: keyof typeof EMPTY) => (e: ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [key]: e.target.value }));
+    const set = (key: keyof typeof EMPTY) => (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+        setForm(f => ({ ...f, [key]: e.target.value }));
 
     async function handleSubmit(e: FormEvent<HTMLFormElement>) {
         e.preventDefault();
-        if (!check(e.currentTarget)) return;
-        const email = extractEmail(form.email.trim());
-        if (!email || email !== form.email.trim().toLowerCase()) {
-            setError('Please enter a valid email address.');
+        const rawEmail = form.email.trim();
+        const rawPhone = form.phone.trim();
+        const email = rawEmail ? extractEmail(rawEmail) : null;
+        if (rawEmail && (!email || email !== rawEmail.toLowerCase())) {
+            setError('Please enter a valid email address (or leave it blank if adding by phone only).');
             return;
         }
+        const hasPhone = phoneDigits(rawPhone).length >= 5;
+        if (!email && !hasPhone) {
+            setError('Enter an email address or a phone number (at least 5 digits).');
+            return;
+        }
+
         setSaving(true);
         setError('');
         try {
-            const { error: rpcError } = await supabase.rpc('import_outreach_contacts', {
-                p_list_id: listId,
-                p_rows: [{ ...form, email }],
-            });
-            if (rpcError) throw rpcError;
+            if (isEditing && editingContact) {
+                const { error: updError } = await supabase
+                    .from('outreach_contacts')
+                    .update({
+                        first_name: form.first_name.trim(),
+                        last_name: form.last_name.trim(),
+                        email: email || null,
+                        phone: rawPhone || null,
+                        external_ref: form.external_ref.trim() || null,
+                        notes: form.notes.trim() || null,
+                    })
+                    .eq('id', editingContact.id);
+                if (updError) throw updError;
+                onAdded({
+                    name: fullName(form) || email || rawPhone,
+                    alreadyOnList: false,
+                    edited: true,
+                });
+                onClose();
+                return;
+            }
+
+            if (email) {
+                const { error: rpcError } = await supabase.rpc('import_outreach_contacts', {
+                    p_list_id: listId,
+                    p_rows: [{
+                        first_name: form.first_name.trim(),
+                        last_name: form.last_name.trim(),
+                        email,
+                        phone: rawPhone || null,
+                        external_ref: form.external_ref.trim() || null,
+                    }],
+                });
+                if (rpcError) throw rpcError;
+                if (form.notes.trim()) {
+                    await supabase
+                        .from('outreach_contacts')
+                        .update({ notes: form.notes.trim() })
+                        .eq('list_id', listId)
+                        .eq('email', email);
+                }
+            } else {
+                // Phone-only contact: try RPC first (migration 104), fall back to direct insert
+                const { error: rpcError } = await supabase.rpc('import_outreach_contacts', {
+                    p_list_id: listId,
+                    p_rows: [{
+                        first_name: form.first_name.trim(),
+                        last_name: form.last_name.trim(),
+                        email: '',
+                        phone: rawPhone,
+                        external_ref: form.external_ref.trim() || null,
+                    }],
+                });
+                if (rpcError) throw rpcError;
+                if (form.notes.trim()) {
+                    await supabase
+                        .from('outreach_contacts')
+                        .update({ notes: form.notes.trim() })
+                        .eq('list_id', listId)
+                        .is('email', null)
+                        .eq('phone', rawPhone);
+                }
+            }
+
             onAdded({
-                name: fullName(form) || email,
-                alreadyOnList: existingEmails.has(email),
+                name: fullName(form) || email || rawPhone,
+                alreadyOnList: !!email && existingEmails.has(email),
             });
             onClose();
         } catch (err) {
-            console.error('Add contact error:', err);
-            setError(errorMessage(err, 'Could not add the person.'));
+            console.error('Save contact error:', err);
+            const msg = errorMessage(err, isEditing ? 'Could not update the person.' : 'Could not add the person.');
+            if (!email && /null value in column "email"/i.test(msg)) {
+                setError('Phone-only contacts require migration 104 in Supabase. Run supabase/104_outcomes_calls_and_phone_only_outreach.sql first.');
+            } else {
+                setError(msg);
+            }
         } finally {
             setSaving(false);
         }
@@ -65,20 +153,20 @@ export default function OutreachAddContactModal({ open, listId, listName, existi
             open={open}
             onClose={onClose}
             dismissible={!saving}
-            title="Add person"
-            subtitle={<>To <span className="font-semibold text-brand-500">{listName}</span></>}
-            icon={UserPlus}
+            title={isEditing ? 'Edit contact details' : 'Add person'}
+            subtitle={<>{isEditing ? 'In ' : 'To '}<span className="font-semibold text-brand-500">{listName}</span></>}
+            icon={isEditing ? Save : UserPlus}
             size="md"
             footer={
                 <>
                     <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
                     <Button variant="primary" type="submit" form="outreach-add-contact" loading={saving}>
-                        {!saving && <UserPlus size={14} />} Add
+                        {!saving && (isEditing ? <Save size={14} /> : <UserPlus size={14} />)} {isEditing ? 'Save changes' : 'Add'}
                     </Button>
                 </>
             }
         >
-            <form id="outreach-add-contact" onSubmit={handleSubmit} {...formProps} className="space-y-3">
+            <form id="outreach-add-contact" onSubmit={handleSubmit} className="space-y-3" noValidate>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label htmlFor="oc-first" className={labelCls}>First name</label>
@@ -90,21 +178,35 @@ export default function OutreachAddContactModal({ open, listId, listName, existi
                     </div>
                 </div>
                 <div>
-                    <label htmlFor="oc-email" className={labelCls}>Email *</label>
-                    <input id="oc-email" type="email" required value={form.email} onChange={set('email')} className={fieldCls} {...fieldProps('oc-email')} />
-                    <FieldError id="oc-email" message={errors['oc-email']} />
+                    <label htmlFor="oc-email" className={labelCls}>Email <span className="text-muted font-normal">(or provide phone below)</span></label>
+                    <input id="oc-email" type="email" value={form.email} onChange={set('email')} placeholder="name@example.com" className={fieldCls} />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label htmlFor="oc-phone" className={labelCls}>Phone</label>
-                        <input id="oc-phone" value={form.phone} onChange={set('phone')} className={fieldCls} />
+                        <input id="oc-phone" value={form.phone} onChange={set('phone')} placeholder="087 123 4567" className={fieldCls} />
                     </div>
                     <div>
                         <label htmlFor="oc-ref" className={labelCls}>IRIS ID</label>
                         <input id="oc-ref" value={form.external_ref} onChange={set('external_ref')} className={fieldCls} />
                     </div>
                 </div>
-                <p className="text-xs text-muted">If this email is already on the list, only the name, phone and IRIS ID are refreshed — status and answers are kept.</p>
+                <div>
+                    <label htmlFor="oc-notes" className={labelCls}>Notes</label>
+                    <textarea
+                        id="oc-notes"
+                        rows={2}
+                        value={form.notes}
+                        onChange={set('notes')}
+                        placeholder="Optional call notes or context…"
+                        className={`${fieldCls} h-auto py-2`}
+                    />
+                </div>
+                {!isEditing && (
+                    <p className="text-xs text-muted">
+                        Provide at least an email or a phone number. If this email is already on the list, only the name, phone and IRIS ID are refreshed — status and answers are kept.
+                    </p>
+                )}
                 {error && (
                     <div role="alert" className="bg-danger/10 border border-danger/25 text-status-rejected text-sm px-4 py-3 rounded-xl flex items-center gap-3">
                         <AlertCircle size={16} className="shrink-0" />

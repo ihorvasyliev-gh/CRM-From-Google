@@ -106,7 +106,8 @@ export function buildStudentMultiCourseProfiles(enrollments: EnrollmentWithRelat
         const completedDate = e.completed_date || e.confirmed_date || e.created_at || null;
 
         // If student took the course multiple times, keep the latest completion
-        if (!entry.completedCourses.has(courseId)) {
+        const existing = entry.completedCourses.get(courseId);
+        if (!existing || (completedDate || '') > (existing.completedDate || '')) {
             entry.completedCourses.set(courseId, {
                 courseId,
                 courseName,

@@ -4,6 +4,7 @@ import { MonthPicker } from './ui/DatePicker';
 import DialogLayer from './ui/DialogLayer';
 import ConfirmDialog from './ConfirmDialog';
 import { errorMessage } from '../lib/errors';
+import { todayISO } from '../lib/dateUtils';
 import { EMPLOYMENT_TYPES } from '../lib/employmentTypes';
 
 /** Survey answer as stored for a graduate or an outreach list contact. */
@@ -13,6 +14,7 @@ export interface OutcomeValues {
     started_month: string | null;
     field_of_work: string | null;
     employment_type: string | null;
+    notes?: string | null;
 }
 
 interface OutcomeEditModalProps {
@@ -34,9 +36,12 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
     const [startedMonth, setStartedMonth] = useState('');
     const [fieldOfWork, setFieldOfWork] = useState('');
     const [employmentType, setEmploymentType] = useState<string>('');
+    const [notes, setNotes] = useState('');
+    const [notesTouched, setNotesTouched] = useState(false);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [confirmDelete, setConfirmDelete] = useState(false);
+    const currentMonth = todayISO().slice(0, 7);
 
     // Load initial data when graduate changes
     useEffect(() => {
@@ -46,6 +51,8 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
             setStartedMonth(graduate.started_month || '');
             setFieldOfWork(graduate.field_of_work || '');
             setEmploymentType(graduate.employment_type || '');
+            setNotes(graduate.notes || '');
+            setNotesTouched(false);
             setError('');
         }
     }, [graduate, isOpen]);
@@ -60,13 +67,17 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
         const responded = trackingStatus === 'responded';
         const working = responded && isWorking === true;
         try {
-            await onSave({
+            const payload: OutcomeValues = {
                 tracking_status: trackingStatus,
                 is_working: responded ? isWorking : null,
                 started_month: working ? (startedMonth || null) : null,
                 field_of_work: working ? (fieldOfWork.trim() || null) : null,
                 employment_type: working ? (employmentType || null) : null,
-            });
+            };
+            if (notesTouched) {
+                payload.notes = notes.trim() || null;
+            }
+            await onSave(payload);
 
             onSaved();
             onClose();
@@ -225,7 +236,7 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
                                     <p className="text-xs font-semibold text-muted mb-2 uppercase tracking-wider">
                                         Started Month
                                     </p>
-                                    <MonthPicker label="Started month" value={startedMonth} onChange={setStartedMonth} />
+                                    <MonthPicker label="Started month" value={startedMonth} max={currentMonth} onChange={setStartedMonth} />
                                 </div>
 
                                 <div>
@@ -252,7 +263,7 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
                                                 key={opt.value}
                                                 type="button"
                                                 aria-pressed={employmentType === opt.value}
-                                                onClick={() => setEmploymentType(opt.value)}
+                                                onClick={() => setEmploymentType(prev => (prev === opt.value ? '' : opt.value))}
                                                 className={`py-2 px-4 rounded-xl text-sm font-semibold border transition-all ${
                                                     employmentType === opt.value
                                                         ? 'bg-completed/15 text-status-completed border-completed/40 shadow-xs'
@@ -266,6 +277,24 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
                                 </div>
                             </div>
                         )}
+                    </div>
+
+                    {/* Call / Coordinator Notes */}
+                    <div className="pt-4 border-t border-border-subtle">
+                        <label htmlFor={`${idPrefix}-notes`} className="block text-xs font-semibold text-muted mb-2 uppercase tracking-wider">
+                            Notes (optional)
+                        </label>
+                        <textarea
+                            id={`${idPrefix}-notes`}
+                            rows={2}
+                            value={notes}
+                            onChange={e => {
+                                setNotes(e.target.value);
+                                setNotesTouched(true);
+                            }}
+                            placeholder="e.g. Call back after 4pm, voicemail left, starting work next month…"
+                            className="w-full bg-surface text-primary text-sm rounded-xl border border-border-subtle px-3.5 py-2 focus:outline-hidden focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all placeholder:text-muted/40"
+                        />
                     </div>
 
                     {error && (

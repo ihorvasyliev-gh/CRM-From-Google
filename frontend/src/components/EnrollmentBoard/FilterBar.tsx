@@ -1,5 +1,5 @@
 import { Children, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Archive, ChevronLeft, ChevronRight, Search, X, UserPlus, Globe, SlidersHorizontal, ArrowDownUp, Calendar, GraduationCap, Timer, Star, AlertTriangle, Clock, Pencil, MailX } from 'lucide-react';
+import { Archive, ChevronLeft, ChevronRight, Link2, Search, X, UserPlus, Globe, SlidersHorizontal, ArrowDownUp, Calendar, GraduationCap, Timer, Star, AlertTriangle, Clock, Pencil, MailX } from 'lucide-react';
 import { formatDayDateShort, formatShortDate } from '../../lib/dateUtils';
 import DateCalendarPicker from './DateCalendarPicker';
 import { useIsSmallScreen } from '../../hooks/useScreenSize';
@@ -10,6 +10,7 @@ import { buttonCls } from '../ui/buttonStyles';
 import type { InviteFilter } from '../../lib/inviteDeadline';
 import { SORT_HINT, type SortOrder } from './boardSort';
 import type { CourseDateChip, EmailStatusFilter, FlagFilter } from './boardFilters';
+import { showToast } from '../../lib/toast';
 
 export interface AttributeFilterCounts {
     priority: number;
@@ -607,6 +608,30 @@ export default function FilterBar({
                 )}
 
                 <div className="hidden md:flex items-center gap-2 ml-auto shrink-0">
+                    {(selectedCourse !== 'all' || selectedCourseDate !== 'all' || inviteFilter !== 'all') && (
+                        <CustomTooltip content="Copy link to this cohort view">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const params = new URLSearchParams();
+                                    if (selectedCourse !== 'all') params.set('course', selectedCourse);
+                                    if (selectedCourseDate !== 'all') params.set('date', selectedCourseDate);
+                                    if (inviteFilter !== 'all') params.set('invite', inviteFilter);
+                                    const url = `${window.location.origin}/enrollments?${params.toString()}`;
+                                    navigator.clipboard?.writeText(url).then(() => {
+                                        showToast('Cohort link copied!', 'success');
+                                    }).catch(() => {
+                                        showToast('Could not copy cohort link', 'error');
+                                    });
+                                }}
+                                aria-label="Copy cohort link"
+                                className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl border border-border-strong bg-surface-elevated text-xs font-semibold text-muted hover:text-primary hover:border-brand-500 transition-all active:scale-95 cursor-pointer"
+                            >
+                                <Link2 size={13} />
+                                <span className="hidden 2xl:inline">Copy link</span>
+                            </button>
+                        </CustomTooltip>
+                    )}
                     {secondaryCount > 0 && onOpenSecondary && (
                         <CustomTooltip content="Withdrawn & Rejected">
                             <button

@@ -1,22 +1,27 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     AlertCircle,
     ArrowUpRight,
+    Award,
     CalendarDays,
     CheckCircle2,
     ClipboardCheck,
     ClipboardList,
+    Copy,
     Download,
+    ExternalLink,
     Eye,
     FileArchive,
     FileSpreadsheet,
     FileText,
+    FileType2,
     FlaskConical,
     FolderTree,
     History,
     Layers,
     MapPin,
+    Pencil,
     Printer,
     SlidersHorizontal,
     Square,
@@ -36,15 +41,18 @@ import GenerationReport from './GenerationReport';
 import DocxLivePreview from './DocxLivePreview';
 import ArchiveTreePreview from './ArchiveTreePreview';
 import RecentRunsPanel from './RecentRunsPanel';
+import SessionManagerModal from '../EnrollmentBoard/SessionManagerModal';
 import { StepHeader } from './shared';
 import { formatRelativeTime, plural, type ShowToast } from './helpers';
 import type { DocumentsTabKey, PreviewModalTarget, PreviewTarget } from './types';
 import type { DocumentSetup } from './useDocumentSetup';
 import { PHASE_LABELS, useArchiveRunner } from './useArchiveRunner';
 import { usePersistentState } from '../../hooks/usePersistentState';
+import { COURSE_SESSIONS_QUERY_KEY } from '../../hooks/useCourseSessions';
 import { formatDisplayDate } from '../../lib/dateUtils';
 import { formatPhoneDisplay } from '../../lib/contactUtils';
-import { cleanVariant, templateLabel, type Course } from '../../lib/types';
+import { formatNamesForCertificates, openInCertificates } from '../../lib/certificates/handoff';
+import { cleanVariant, fullName, templateLabel, type Course, type DocumentGenerationRecord } from '../../lib/types';
 import {
     archiveFileName,
     coursePreset,
@@ -55,9 +63,17 @@ import {
     planArchivePaths,
     sortBySurname,
     summarizeGeneration,
+    type DocumentOutputFormat,
     type EnrollmentWithRelations,
     type GenerationStatus,
 } from '../../lib/documentUtils';
+
+export interface GenerateTabSeed {
+    courseId?: string;
+    courseDate?: string;
+    status?: GenerationStatus;
+    seq: number;
+}
 
 export interface GenerateTabProps {
     courses: Course[];
@@ -70,6 +86,8 @@ export interface GenerateTabProps {
     onNavigateTab: (tab: DocumentsTabKey, focusCourseId?: string) => void;
     onOpenPreviewModal: (preview: PreviewModalTarget) => void;
     onOpenSettingsGeneral?: () => void;
+    onOpenStudentDetail?: (studentId: string) => void;
+    incomingSeed?: GenerateTabSeed | null;
 }
 
 const STATUS_OPTIONS: { value: GenerationStatus; label: string; title: string }[] = [
@@ -90,7 +108,10 @@ export default function GenerateTab({
     onNavigateTab,
     onOpenPreviewModal,
     onOpenSettingsGeneral,
+    onOpenStudentDetail,
+    incomingSeed,
 }: GenerateTabProps) {
+    const queryClient = useQueryClient();
     const {
         templates,
         attTemplate,
@@ -110,7 +131,9 @@ export default function GenerateTab({
     const [excluded, setExcluded] = useState<Set<string>>(new Set());
     const [participantQuery, setParticipantQuery] = useState('');
     const [variantFilter, setVariantFilter] = useState<string>('all');
+    const [sessionModalOpen, setSessionModalOpen] = useState(false);
     const lastClickedIdxRef = useRef<number | null>(null);
+    const appliedSeedSeqRef = useRef<number>(0);
 
     // Per-run output overrides
     const [disabledWordIds, setDisabledWordIds] = useState<Set<string>>(new Set());
@@ -119,6 +142,10 @@ export default function GenerateTab({
     const [includeSicap, setIncludeSicap] = useState(true);
     const [includeExcel, setIncludeExcel] = useState(true);
     const [combined, setCombined] = usePersistentState('doc_gen_combined', false, { storage: 'local' });
+    const [outputFormat, setOutputFormat] = usePersistentState<DocumentOutputFormat>('doc_gen_format', 'docx', {
+        storage: 'local',
+        validate: (v): v is DocumentOutputFormat => v === 'docx' || v === 'pdf',
+    });
 
     // Right studio pane state
     const [studioTab, setStudioTab] = useState<StudioRightTab>('preview');
@@ -134,6 +161,25 @@ export default function GenerateTab({
         setIncludeSicap(isConfirmed);
         setIncludeExcel(true);
     };
+
+    // Apply incoming deep-link / Board / Courses navigation seed
+    useEffect(() => {
+        if (!incomingSeed || incomingSeed.seq === appliedSeedSeqRef.current) return;
+        appliedSeedSeqRef.current = incomingSeed.seq;
+        if (incomingSeed.status) {
+            setStatus(incomingSeed.status);
+            applySmartDefaults(incomingSeed.status);
+        }
+        if (incomingSeed.courseId !== undefined) {
+            setCourseId(incomingSeed.courseId);
+            setDisabledWordIds(new Set());
+        }
+        setSessionKey(incomingSeed.courseDate ? incomingSeed.courseDate.slice(0, 10) : null);
+        setExcluded(new Set());
+        setParticipantQuery('');
+        setVariantFilter('all');
+        setPreviewParticipantIdx(0);
+    }, [incomingSeed, setStatus]);
 
     // ─── Cohort & participants ──────────────────────────────
     const withStatus = useMemo(
@@ -307,6 +353,7 @@ export default function GenerateTab({
             includeExcel: effectiveExcel,
             excelColumnCount: excelColumns.length,
             context: docContext,
+            outputFormat,
         }),
         [
             selected,
@@ -318,12 +365,13 @@ export default function GenerateTab({
             effectiveExcel,
             excelColumns.length,
             docContext,
+            outputFormat,
         ],
     );
 
     const plannedArchiveName = useMemo(
-        () => (selected.length > 0 ? archiveFileName(selected) : `${course?.name || 'Documents'}.zip`),
-        [selected, course?.name],
+        () => (selected.length > 0 ? archiveFileName(selected, outputFormat === 'pdf' ? 'PDF ' : '') : `${course?.name || 'Documents'}.zip`),
+        [selected, course?.name, outputFormat],
     );
 
     // ─── Available Live Preview targets ─────────────────────
@@ -395,6 +443,7 @@ export default function GenerateTab({
         archiveVariables,
         excelColumns: effectiveExcelColumns,
         combined: effectiveCombined,
+        outputFormat,
         onLogGeneration: setup.logGeneration.mutate,
         showToast,
     });
@@ -427,6 +476,48 @@ export default function GenerateTab({
         clearReport();
         setPreviewParticipantIdx(0);
         lastClickedIdxRef.current = null;
+    };
+
+    const handleRestoreRun = (rec: DocumentGenerationRecord) => {
+        if (!rec.course_id) return;
+        const nextStatus: GenerationStatus = rec.status === 'completed' ? 'completed' : 'confirmed';
+        setStatus(nextStatus);
+        applySmartDefaults(nextStatus);
+        setCourseId(rec.course_id);
+        setSessionKey(rec.session_date ? rec.session_date.slice(0, 10) : null);
+        setExcluded(new Set());
+        setParticipantQuery('');
+        setVariantFilter('all');
+        clearReport();
+        setPreviewParticipantIdx(0);
+        showToast(`Loaded ${rec.course_name}${rec.session_date ? ` · ${formatDisplayDate(rec.session_date)}` : ''}`, 'info');
+    };
+
+    const handleCopyNamesForCertificates = async () => {
+        const text = formatNamesForCertificates(selected.map(e => fullName(e.students)));
+        if (!text) {
+            showToast('No participant names to copy', 'info');
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(text);
+            showToast(`Copied ${plural(selected.length, 'name')} (one per line for Certificates)`, 'success');
+        } catch {
+            showToast('Could not copy names to clipboard', 'error');
+        }
+    };
+
+    const handleOpenInCertificates = () => {
+        const names = selected.map(e => fullName(e.students)).filter(Boolean);
+        if (!names.length) {
+            showToast('Select at least one participant first', 'info');
+            return;
+        }
+        openInCertificates({
+            names,
+            courseName: course?.name,
+            courseDate: session?.date ?? null,
+        });
     };
 
     const statusWord = status === 'confirmed' ? 'confirmed' : 'completed';
@@ -569,6 +660,19 @@ export default function GenerateTab({
                                                 ) : (
                                                     <span>No venue set for this date</span>
                                                 )}
+                                                {course && (
+                                                    <>
+                                                        {' · '}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSessionModalOpen(true)}
+                                                            className="inline-flex items-center gap-0.5 text-brand-600 dark:text-brand-400 font-semibold hover:underline cursor-pointer"
+                                                        >
+                                                            <Pencil size={10} />
+                                                            {sessionRun?.venue ? 'Edit' : 'Set venue / schedule'}
+                                                        </button>
+                                                    </>
+                                                )}
                                             </span>
                                             <span className="inline-flex items-center gap-1.5 text-muted ml-auto">
                                                 <UserCheck size={12} className={docContext.staffName ? 'text-status-confirmed' : 'text-status-requested'} />
@@ -595,16 +699,18 @@ export default function GenerateTab({
                                         </div>
                                     )}
 
-                                    {/* Participant Search & Variant Quick Filter */}
-                                    {(allRows.length > 4 || sessionVariants.length > 1 || participantQuery.trim() !== '') && (
+                                    {/* Participant Search, Variant Quick Filter & Certificates Handoff */}
+                                    {(allRows.length > 4 || sessionVariants.length > 1 || participantQuery.trim() !== '' || selected.length > 0) && (
                                         <div className="flex flex-wrap items-center gap-2">
-                                            <SearchInput
-                                                value={participantQuery}
-                                                onChange={setParticipantQuery}
-                                                placeholder="Filter participants by name, email or phone…"
-                                                aria-label="Filter participants"
-                                                wrapperClassName="flex-1 min-w-[200px]"
-                                            />
+                                            {(allRows.length > 4 || sessionVariants.length > 1 || participantQuery.trim() !== '') && (
+                                                <SearchInput
+                                                    value={participantQuery}
+                                                    onChange={setParticipantQuery}
+                                                    placeholder="Filter participants by name, email or phone…"
+                                                    aria-label="Filter participants"
+                                                    wrapperClassName="flex-1 min-w-[200px]"
+                                                />
+                                            )}
                                             {sessionVariants.length > 1 && (
                                                 <div className="flex flex-wrap items-center gap-1">
                                                     <button
@@ -634,6 +740,28 @@ export default function GenerateTab({
                                                     ))}
                                                 </div>
                                             )}
+                                            {selected.length > 0 && (
+                                                <div className="flex items-center gap-1.5 ml-auto">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void handleCopyNamesForCertificates()}
+                                                        title="Copy selected names (one per line) for the Certificate Generator"
+                                                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold border border-border-subtle bg-surface text-muted hover:text-primary hover:border-border-strong transition-colors cursor-pointer"
+                                                    >
+                                                        <Copy size={12} />
+                                                        Copy names
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleOpenInCertificates}
+                                                        title="Open /certificates pre-filled with the selected participants"
+                                                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold border border-brand-500/30 bg-brand-500/10 text-brand-600 dark:text-brand-400 hover:bg-brand-500/15 transition-colors cursor-pointer"
+                                                    >
+                                                        <Award size={12} />
+                                                        Open in Certificates
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
                                     )}
 
@@ -659,6 +787,7 @@ export default function GenerateTab({
                                                         <th className={`${thCls} hidden md:table-cell`}>Phone</th>
                                                         <th className={thCls}>Variant</th>
                                                         <th className={`${thCls} hidden sm:table-cell`}>{dateHeader}</th>
+                                                        {onOpenStudentDetail && <th className={`${thCls} w-9`} aria-label="Profile" />}
                                                     </tr>
                                                 </thead>
                                                 <tbody className={tbodyCls}>
@@ -701,6 +830,22 @@ export default function GenerateTab({
                                                                 <td className={`${tdCls} py-2.5! text-muted text-xs hidden sm:table-cell whitespace-nowrap`}>
                                                                     {date ? formatDisplayDate(date) : '—'}
                                                                 </td>
+                                                                {onOpenStudentDetail && (
+                                                                    <td className={`${tdCls} py-2.5! text-right`}>
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={ev => {
+                                                                                ev.stopPropagation();
+                                                                                onOpenStudentDetail(e.student_id);
+                                                                            }}
+                                                                            aria-label={`Open ${name} profile`}
+                                                                            title="Edit student profile"
+                                                                            className="p-1.5 rounded-lg text-muted hover:text-brand-600 dark:hover:text-brand-400 hover:bg-brand-500/10 transition-colors cursor-pointer"
+                                                                        >
+                                                                            <ExternalLink size={13} />
+                                                                        </button>
+                                                                    </td>
+                                                                )}
                                                             </tr>
                                                         );
                                                     })}
@@ -864,6 +1009,31 @@ export default function GenerateTab({
                                     })}
                                 </div>
 
+                                {/* Output format (Word vs PDF) */}
+                                <div className="rounded-xl border border-border-subtle bg-surface-elevated/30 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
+                                            <FileType2 size={13} />
+                                            Document format
+                                        </p>
+                                        <p className="text-[11px] text-muted mt-0.5">
+                                            {outputFormat === 'pdf'
+                                                ? 'Converts Word files to print-ready PDFs inside the ZIP (takes a few extra seconds).'
+                                                : 'Editable Word .docx files (fastest; ready for Microsoft Word or LibreOffice).'}
+                                        </p>
+                                    </div>
+                                    <Segmented<DocumentOutputFormat>
+                                        size="sm"
+                                        ariaLabel="Document output format"
+                                        value={outputFormat}
+                                        onChange={next => { if (!generating) setOutputFormat(next); }}
+                                        options={[
+                                            { value: 'docx', label: 'Word (.docx)' },
+                                            { value: 'pdf', label: 'PDF (.pdf)' },
+                                        ]}
+                                    />
+                                </div>
+
                                 {/* Combined per-student file toggle */}
                                 <div className="rounded-xl border border-border-subtle bg-surface-elevated/30 px-3 py-2.5">
                                     <Switch
@@ -877,7 +1047,9 @@ export default function GenerateTab({
                                                 Also one combined file per student
                                             </span>
                                         }
-                                        description="All templates for each person in a single .docx, one after another on new pages — for printing. Saved in the Combined folder of the ZIP."
+                                        description={outputFormat === 'pdf'
+                                            ? 'All templates for each person in a single .pdf, one after another on new pages — for printing. Saved in the Combined folder of the ZIP.'
+                                            : 'All templates for each person in a single .docx, one after another on new pages — for printing. Saved in the Combined folder of the ZIP.'}
                                     />
                                 </div>
                             </div>
@@ -969,6 +1141,7 @@ export default function GenerateTab({
                     ready={generationsReady}
                     currentCourseId={courseId || undefined}
                     currentSessionDate={session?.date}
+                    onRestoreRun={handleRestoreRun}
                 />
             </div>
 
@@ -1014,6 +1187,7 @@ export default function GenerateTab({
                             includeExcel={effectiveExcel}
                             excelColumnCount={excelColumns.length}
                             context={docContext}
+                            outputFormat={outputFormat}
                         />
                     ) : previewOptions.length === 0 ? (
                         <EmptyState
@@ -1074,6 +1248,21 @@ export default function GenerateTab({
                     )}
                 </Card>
             </div>
+
+            {sessionModalOpen && course && (
+                <SessionManagerModal
+                    open={sessionModalOpen}
+                    courseId={course.id}
+                    courseName={course.name}
+                    maxCapacity={course.max_capacity ?? null}
+                    initialDate={session?.date ?? null}
+                    onClose={() => {
+                        setSessionModalOpen(false);
+                        void queryClient.invalidateQueries({ queryKey: ['doc_context'] });
+                        void queryClient.invalidateQueries({ queryKey: COURSE_SESSIONS_QUERY_KEY });
+                    }}
+                />
+            )}
         </div>
     );
 }

@@ -7,9 +7,13 @@ const fits = (...statuses: EnrollmentStatus[]) => fittingActions(new Set(statuse
 describe('fittingActions', () => {
     it('offers the whole flow for people still queued', () => {
         expect(fits('requested')).toEqual({
-            invite: true, remind: false, confirm: true, reschedule: false,
+            invite: true, followUp: false, remind: false, confirm: true, reschedule: false,
             complete: true, backToRequested: false, withdraw: true, reject: true,
         });
+    });
+
+    it('offers Follow-up when selection includes invited enrollments', () => {
+        expect(fits('invited').followUp).toBe(true);
     });
 
     it('offers Change date (reschedule) when everyone selected is confirmed', () => {
@@ -31,7 +35,7 @@ describe('fittingActions', () => {
 
     it('offers only going back, rejecting and deleting when everyone completed', () => {
         expect(fits('completed')).toEqual({
-            invite: false, remind: false, confirm: false, reschedule: false,
+            invite: false, followUp: false, remind: false, confirm: false, reschedule: false,
             complete: false, backToRequested: true, withdraw: true, reject: true,
         });
     });

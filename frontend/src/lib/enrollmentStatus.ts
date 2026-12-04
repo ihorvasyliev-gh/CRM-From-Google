@@ -5,6 +5,8 @@
 // the same writes are made from here, one request at a time.
 import { supabase } from './supabase';
 import { todayISO } from './dateUtils';
+import { markLocalConfirmations } from './notificationCenter';
+import { courseDateKey, sessionLastDay, type CourseSession } from './courseSessions';
 import type { Enrollment, EnrollmentStatus } from './types';
 
 /** The columns a status change writes, and an undo puts back. */
@@ -48,16 +50,16 @@ export function takeEnrollmentSnapshot(e: SnapshotSource): EnrollmentSnapshot {
 /**
  * The columns to write when a row moves to `status`:
  * - confirmed: stamps confirmed_at (and the chosen course date);
- * - completed: stamps completed_at, takes the course date (or today) as completed_date and keeps
- *   confirmed_at, setting it if the row was never confirmed;
+ * - completed: stamps completed_at, takes the last day of a multi-day session (or the confirmed date, or today)
+ *   as completed_date and keeps confirmed_at, setting it if the row was never confirmed;
  * - any other status clears the completion, and anything but confirmed/completed clears confirmed_at;
  * - requested and rejected also clear the invitation and the course date.
  * The completion fields depend on the row; every other status writes the same fields for all rows.
  */
 export function statusUpdate(
-    row: { confirmed_date?: string | null; confirmed_at?: string | null } | undefined,
+    row: { course_id?: string | null; confirmed_date?: string | null; confirmed_at?: string | null } | undefined,
     status: EnrollmentStatus,
-    { confirmedDate, invitedDate }: { confirmedDate?: string; invitedDate?: string } = {},
+    { confirmedDate, invitedDate, sessions }: { confirmedDate?: string; invitedDate?: string; sessions?: ReadonlyMap<string, CourseSession> } = {},
     now: Date = new Date(),
 ): Partial<StatusFields> & { status: EnrollmentStatus } {
     const at = now.toISOString();
@@ -68,7 +70,11 @@ export function statusUpdate(
     }
     if (status === 'invited' && invitedDate) fields.invited_date = invitedDate;
     if (status === 'completed') {
-        fields.completed_date = row?.confirmed_date || todayISO();
+        const baseDate = row?.confirmed_date || null;
+        const session = baseDate && row?.course_id && sessions
+            ? sessions.get(courseDateKey(row.course_id, baseDate))
+            : null;
+        fields.completed_date = sessionLastDay(session) || baseDate || todayISO();
         fields.completed_at = at;
         fields.confirmed_at = row?.confirmed_at || at;
     } else {
@@ -148,8 +154,11 @@ export async function changeEnrollmentStatus<T extends ChangeRow>(
     all: readonly T[],
     chosen: readonly T[],
     status: EnrollmentStatus,
-    dates: { confirmedDate?: string; invitedDate?: string } = {},
+    dates: { confirmedDate?: string; invitedDate?: string; sessions?: ReadonlyMap<string, CourseSession> } = {},
 ): Promise<StatusChangeResult<T>> {
+    if (status === 'confirmed') {
+        markLocalConfirmations(chosen.map(e => e.id));
+    }
     const { data, error } = await supabase.rpc('change_enrollment_status', {
         p_ids: chosen.map(e => e.id),
         p_status: status,
@@ -186,7 +195,7 @@ async function changeFromClient<T extends ChangeRow>(
     all: readonly T[],
     chosen: readonly T[],
     status: EnrollmentStatus,
-    dates: { confirmedDate?: string; invitedDate?: string },
+    dates: { confirmedDate?: string; invitedDate?: string; sessions?: ReadonlyMap<string, CourseSession> },
 ): Promise<StatusChangeResult<T>> {
     const { alsoUpdate, remove } = linkedRows(all, chosen, status);
     const rows = [...chosen, ...alsoUpdate];

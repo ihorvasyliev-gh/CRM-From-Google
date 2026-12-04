@@ -1,11 +1,15 @@
 import { useState } from 'react';
-import { Copy, Clock, Send, BellRing, Loader2, CheckCircle, GraduationCap, Ban, FileArchive, Trash2, X, MoreHorizontal, LogOut, Calendar, Star, Phone } from 'lucide-react';
+import { Award, Copy, Clock, Send, BellRing, Loader2, CheckCircle, GraduationCap, Ban, FileArchive, Trash2, X, MoreHorizontal, LogOut, Calendar, Star, Phone, Pencil, FileSpreadsheet, ListTodo, MailCheck } from 'lucide-react';
 import ConfirmDialog from '../ConfirmDialog';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { fittingActions } from './bulkActions';
-import { getCoursePill, type EnrollmentStatus } from '../../lib/types';
+import { fullName, getCoursePill, type EnrollmentStatus } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
+import { formatNamesForCertificates, openInCertificates } from '../../lib/certificates/handoff';
+import { showToast } from '../../lib/toast';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
+import Modal from '../ui/Modal';
+import { Button } from '../ui/Button';
 
 const actionCls = 'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold text-white leading-none whitespace-nowrap transition-colors shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-50 disabled:cursor-not-allowed';
 
@@ -16,13 +20,22 @@ interface BulkActionBarProps {
     busy?: boolean;
     /** A reminder email draft is being prepared */
     reminding?: boolean;
+    /** A follow-up email draft is being prepared for invited enrollments */
+    followingUp?: boolean;
     handleCopySelectedEmails: () => void;
     handleCopySelectedPhones?: () => void;
     bulkUpdateStatus: (status: EnrollmentStatus) => void;
     bulkSetPriority?: (priority: boolean) => void;
+    /** Bulk add/replace note on selected enrollments */
+    bulkAddNote?: (noteText: string, mode: 'append' | 'replace') => Promise<boolean>;
+    /** Export selected enrollments to styled .xlsx */
+    handleExportRoster?: () => void;
+    /** Open Quick To-Do modal seeded with selected cohort */
+    onAddTodo?: () => void;
     /** Opens the document generation dialog for the selection. */
     handleGenerateDocuments: () => void;
     sendReminder: () => void;
+    sendFollowUp?: () => void;
     setBulkDeleteOpen: (open: boolean) => void;
     clearSelection: () => void;
     toggleSelect: (id: string) => void;
@@ -33,18 +46,27 @@ export default function BulkActionBar({
     selectedEnrollments,
     busy = false,
     reminding = false,
+    followingUp = false,
     handleCopySelectedEmails,
     handleCopySelectedPhones,
     bulkUpdateStatus,
     bulkSetPriority,
+    bulkAddNote,
+    handleExportRoster,
+    onAddTodo,
     handleGenerateDocuments,
     sendReminder,
+    sendFollowUp,
     setBulkDeleteOpen,
     clearSelection,
     toggleSelect
 }: BulkActionBarProps) {
     const [confirmRejectOpen, setConfirmRejectOpen] = useState(false);
     const [showList, setShowList] = useState(false);
+    const [noteModalOpen, setNoteModalOpen] = useState(false);
+    const [bulkNoteText, setBulkNoteText] = useState('');
+    const [bulkNoteMode, setBulkNoteMode] = useState<'append' | 'replace'>('append');
+    const [savingNote, setSavingNote] = useState(false);
 
     if (selectedCount === 0) return null;
 
@@ -52,8 +74,47 @@ export default function BulkActionBar({
     const hasUnstarred = selectedEnrollments.some(e => !e.is_priority);
     const hasStarred = selectedEnrollments.some(e => e.is_priority);
 
+    const handleCopyNamesForCertificates = async () => {
+        const names = selectedEnrollments.map(e => fullName(e.students)).filter(Boolean);
+        const text = formatNamesForCertificates(names);
+        if (!text) {
+            showToast('No student names in selection', 'info');
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(text);
+            showToast(`Copied ${names.length} name${names.length === 1 ? '' : 's'} (one per line for Certificates)`, 'success');
+        } catch {
+            showToast('Could not copy names to clipboard', 'error');
+        }
+    };
+
+    const handleOpenInCertificates = () => {
+        const names = selectedEnrollments.map(e => fullName(e.students)).filter(Boolean);
+        if (!names.length) {
+            showToast('No student names in selection', 'info');
+            return;
+        }
+        const uniqueCourseNames = [...new Set(selectedEnrollments.map(e => e.courses?.name).filter((n): n is string => Boolean(n)))];
+        const uniqueDates = [...new Set(
+            selectedEnrollments
+                .map(e => (e.completed_date || e.confirmed_date || e.invited_date || '').slice(0, 10))
+                .filter(Boolean),
+        )];
+        openInCertificates({
+            names,
+            courseName: uniqueCourseNames.length === 1 ? uniqueCourseNames[0] : undefined,
+            courseDate: uniqueDates.length === 1 ? uniqueDates[0] : null,
+        });
+    };
+
     const moreItems: MenuItem[] = [
         ...(handleCopySelectedPhones ? [{ label: 'Copy phones', icon: <Phone size={14} />, onSelect: handleCopySelectedPhones }] : []),
+        { label: 'Copy names (Certificates)', icon: <Copy size={14} />, onSelect: () => void handleCopyNamesForCertificates() },
+        { label: 'Open in Certificates', icon: <Award size={14} />, onSelect: handleOpenInCertificates },
+        ...(bulkAddNote ? [{ label: 'Add note…', icon: <Pencil size={14} />, onSelect: () => { setBulkNoteText(''); setBulkNoteMode('append'); setNoteModalOpen(true); } }] : []),
+        ...(handleExportRoster ? [{ label: 'Export roster (.xlsx)', icon: <FileSpreadsheet size={14} />, onSelect: handleExportRoster }] : []),
+        ...(onAddTodo ? [{ label: 'Add To-Do…', icon: <ListTodo size={14} />, onSelect: onAddTodo }] : []),
         ...(bulkSetPriority && hasUnstarred ? [{ label: 'Mark as priority', icon: <Star size={14} />, onSelect: () => bulkSetPriority(true) }] : []),
         ...(bulkSetPriority && hasStarred ? [{ label: 'Remove priority', icon: <Star size={14} />, onSelect: () => bulkSetPriority(false) }] : []),
         ...(fits.backToRequested ? [{ label: 'Back to requested', icon: <Clock size={14} />, onSelect: () => bulkUpdateStatus('requested') }] : []),
@@ -61,6 +122,17 @@ export default function BulkActionBar({
         ...(fits.reject ? [{ label: 'Reject…', icon: <Ban size={14} />, onSelect: () => setConfirmRejectOpen(true), tone: 'danger' as const }] : []),
         { label: 'Delete…', icon: <Trash2 size={14} />, onSelect: () => setBulkDeleteOpen(true), tone: 'danger' },
     ];
+
+    const handleSaveBulkNote = async () => {
+        if (!bulkAddNote || savingNote) return;
+        setSavingNote(true);
+        try {
+            const ok = await bulkAddNote(bulkNoteText, bulkNoteMode);
+            if (ok) setNoteModalOpen(false);
+        } finally {
+            setSavingNote(false);
+        }
+    };
 
     return (
         <>
@@ -135,6 +207,11 @@ export default function BulkActionBar({
                         <Send size={14} /> Invite
                     </button>
                 )}
+                {fits.followUp && sendFollowUp && (
+                    <button type="button" disabled={busy || followingUp} onClick={sendFollowUp} title="Send a gentle follow-up reminder to confirm (keeps current deadline)" className={`${actionCls} bg-indigo-500 hover:bg-indigo-600`}>
+                        {followingUp ? <Loader2 size={14} className="animate-spin" /> : <MailCheck size={14} />} Follow up
+                    </button>
+                )}
                 {fits.remind && (
                     <button type="button" disabled={busy || reminding} onClick={sendReminder} title="Send a reminder to the confirmed ones" className={`${actionCls} bg-sky-500 hover:bg-sky-600`}>
                         {reminding ? <Loader2 size={14} className="animate-spin" /> : <BellRing size={14} />} Remind
@@ -190,6 +267,56 @@ export default function BulkActionBar({
                 onConfirm={() => { bulkUpdateStatus('rejected'); setConfirmRejectOpen(false); }}
                 onCancel={() => setConfirmRejectOpen(false)}
             />
+
+            <Modal
+                open={noteModalOpen}
+                onClose={() => !savingNote && setNoteModalOpen(false)}
+                title={`Add note to ${selectedCount} enrollment${selectedCount === 1 ? '' : 's'}`}
+                icon={Pencil}
+                tone="warning"
+                size="sm"
+                labelId="bulk-note-title"
+                footer={
+                    <>
+                        <Button variant="ghost" onClick={() => setNoteModalOpen(false)} disabled={savingNote}>Cancel</Button>
+                        <Button variant="primary" loading={savingNote} disabled={!bulkNoteText.trim() && bulkNoteMode === 'append'} onClick={() => void handleSaveBulkNote()}>
+                            Save note
+                        </Button>
+                    </>
+                }
+            >
+                <div className="space-y-3">
+                    <div className="flex items-center gap-3 text-xs">
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-primary font-medium">
+                            <input
+                                type="radio"
+                                name="bulk-note-mode"
+                                checked={bulkNoteMode === 'append'}
+                                onChange={() => setBulkNoteMode('append')}
+                                className="accent-brand-500"
+                            />
+                            Append to existing notes
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer text-primary font-medium">
+                            <input
+                                type="radio"
+                                name="bulk-note-mode"
+                                checked={bulkNoteMode === 'replace'}
+                                onChange={() => setBulkNoteMode('replace')}
+                                className="accent-brand-500"
+                            />
+                            Replace notes
+                        </label>
+                    </div>
+                    <textarea
+                        rows={3}
+                        value={bulkNoteText}
+                        onChange={e => setBulkNoteText(e.target.value)}
+                        placeholder={bulkNoteMode === 'append' ? 'Text to append to each selected enrollment…' : 'New note (leave empty to clear existing notes)…'}
+                        className="w-full px-3 py-2 bg-surface border border-border-subtle rounded-xl text-sm text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 resize-none"
+                    />
+                </div>
+            </Modal>
         </>
     );
 }

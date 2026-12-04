@@ -18,22 +18,29 @@ export default function CoursePicker({ courses, counts, countLabel, value, onCha
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState('');
     const [active, setActive] = useState(0);
+    const [showArchived, setShowArchived] = useState(false);
     const rootRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const listId = useId();
     const selected = courses.find(c => c.id === value);
 
+    const archivedCount = useMemo(() => courses.filter(c => Boolean(c.archived_at)).length, [courses]);
+    const baseCourses = useMemo(
+        () => (showArchived ? courses : courses.filter(c => !c.archived_at || c.id === value)),
+        [courses, showArchived, value],
+    );
+
     const matches = useMemo(() => {
         const q = query.trim().toLowerCase();
-        return q ? courses.filter(c => c.name.toLowerCase().includes(q)) : courses;
-    }, [courses, query]);
+        return q ? baseCourses.filter(c => c.name.toLowerCase().includes(q)) : baseCourses;
+    }, [baseCourses, query]);
 
     const safeActive = matches.length > 0 ? Math.min(active, matches.length - 1) : 0;
 
     const openList = () => {
         setQuery('');
-        setActive(Math.max(0, courses.findIndex(c => c.id === value)));
+        setActive(Math.max(0, baseCourses.findIndex(c => c.id === value)));
         setOpen(true);
     };
     const closeAndFocusTrigger = () => {
@@ -93,6 +100,9 @@ export default function CoursePicker({ courses, counts, countLabel, value, onCha
                     <span className={`truncate ${selected ? 'text-primary font-medium' : 'text-muted'}`}>
                         {selected?.name || 'Choose a course...'}
                     </span>
+                    {selected?.archived_at && (
+                        <Badge tone="neutral" shape="pill" className="shrink-0">Archived</Badge>
+                    )}
                 </span>
                 <ChevronDown size={16} className={`text-muted transition-transform shrink-0 ${open ? 'rotate-180' : ''}`} />
             </button>
@@ -146,7 +156,12 @@ export default function CoursePicker({ courses, counts, countLabel, value, onCha
                                         isSelected ? 'text-brand-600 dark:text-brand-400 font-medium' : 'text-primary'
                                     } ${i === safeActive ? 'bg-surface-elevated' : ''}`}
                                 >
-                                    <span className="truncate">{c.name}</span>
+                                    <span className="flex items-center gap-2 min-w-0">
+                                        <span className="truncate">{c.name}</span>
+                                        {c.archived_at && (
+                                            <Badge tone="neutral" shape="pill" className="shrink-0">Archived</Badge>
+                                        )}
+                                    </span>
                                     <Badge tone={isSelected ? 'brand' : 'neutral'} shape="pill" className="tabular-nums shrink-0">
                                         {counts.get(c.id) || 0} {countLabel}
                                     </Badge>
@@ -154,6 +169,18 @@ export default function CoursePicker({ courses, counts, countLabel, value, onCha
                             );
                         })}
                     </div>
+                    {archivedCount > 0 && (
+                        <div className="border-t border-border-subtle mt-1 pt-1 px-2 pb-0.5 flex items-center justify-between">
+                            <button
+                                type="button"
+                                onMouseDown={e => e.preventDefault()}
+                                onClick={() => setShowArchived(prev => !prev)}
+                                className="text-xs font-medium text-muted hover:text-primary transition-colors cursor-pointer py-1"
+                            >
+                                {showArchived ? 'Hide archived courses' : `Show archived (${archivedCount})`}
+                            </button>
+                        </div>
+                    )}
                 </div>
             )}
         </div>

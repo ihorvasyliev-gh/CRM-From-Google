@@ -3,10 +3,12 @@ import { useInRouterContext, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
     AlertCircle,
+    Calendar,
     CheckCircle2,
     CheckSquare,
     Clock,
     Database,
+    Layers,
     Pin,
     RefreshCw,
     Trash2,
@@ -20,12 +22,18 @@ import { todayISO } from '../lib/dateUtils';
 import { errorMessage } from '../lib/errors';
 import { toast } from '../lib/toast';
 import {
+    addDaysISO,
     adminDisplayName,
     computeTodoStats,
+    countDueSoonTodos,
+    createChecklistItem,
     filterTodos,
+    groupTodos,
+    nextMondayISO,
     TODO_CATEGORIES,
     type AdminTodo,
     type TodoFilterState,
+    type TodoGroupBy,
     type TodoLinkedStudent,
 } from '../lib/todos';
 import {
@@ -40,6 +48,7 @@ import {
 } from '../hooks/useTodos';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import { usePersistentState } from '../hooks/usePersistentState';
+import { isAnyModalOpen } from '../hooks/useModalBehavior';
 import Card from './ui/Card';
 import Badge from './ui/Badge';
 import { Button, IconButton } from './ui/Button';
@@ -72,7 +81,8 @@ const DEFAULT_FILTERS: TodoFilterState = {
 };
 
 const VALID_CATEGORY_FILTERS = new Set<string>(['all', ...TODO_CATEGORIES]);
-const VALID_FOCUS_FILTERS = new Set<string>(['all', 'in_progress', 'due_soon', 'pinned']);
+const VALID_FOCUS_FILTERS = new Set<string>(['all', 'in_progress', 'overdue', 'due_soon', 'pinned']);
+const VALID_GROUPS = new Set<string>(['none', 'due', 'course', 'assignee']);
 
 function isValidTodoFilters(value: unknown): value is TodoFilterState {
     if (!value || typeof value !== 'object') return false;
@@ -86,6 +96,10 @@ function isValidTodoFilters(value: unknown): value is TodoFilterState {
         typeof v.focus === 'string' &&
         VALID_FOCUS_FILTERS.has(v.focus)
     );
+}
+
+function isValidGroupBy(value: unknown): value is TodoGroupBy {
+    return typeof value === 'string' && VALID_GROUPS.has(value);
 }
 
 /** Syncs `?todo=<id>` search param with selected task state when rendered inside React Router. */
@@ -139,6 +153,24 @@ function splitStudentName(name?: string): { first_name: string; last_name: strin
     return { first_name: trimmed.slice(0, idx), last_name: trimmed.slice(idx + 1).trim() };
 }
 
+function todoToCreateInput(todo: AdminTodo, overrides: Partial<CreateTodoInput> = {}): CreateTodoInput {
+    return {
+        title: todo.title,
+        description: todo.description,
+        category: todo.category,
+        status: todo.status,
+        priority: todo.priority,
+        is_pinned: todo.is_pinned,
+        due_date: todo.due_date,
+        course_id: todo.course_id,
+        course_date: todo.course_date,
+        student_id: todo.student_id,
+        checklist: todo.checklist,
+        assignee_id: todo.assignee_id,
+        ...overrides,
+    };
+}
+
 export default function Todos({
     onNavigate,
     onOpenStudentDetail,
@@ -150,8 +182,16 @@ export default function Todos({
     const [filters, setFilters] = usePersistentState<TodoFilterState>('todos.filters', DEFAULT_FILTERS, {
         validate: isValidTodoFilters,
     });
+    const [groupBy, setGroupBy] = usePersistentState<TodoGroupBy>('todos.groupBy', 'none', {
+        validate: isValidGroupBy,
+    });
     const [selectedTodoId, setSelectedTodoId] = useState<string | null>(null);
+    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+    const lastSelectedIdRef = useRef<string | null>(null);
+    const [focusedIndex, setFocusedIndex] = useState<number>(-1);
     const [deleteTarget, setDeleteTarget] = useState<AdminTodo | null>(null);
+    const [bulkDeleteConfirmOpen, setBulkDeleteConfirmOpen] = useState(false);
+    const [bulkWorking, setBulkWorking] = useState(false);
     const [clearDoneOpen, setClearDoneOpen] = useState(false);
     const [draftSeed, setDraftSeed] = useState<TodoDraftSeed | null>(null);
 
@@ -191,6 +231,14 @@ export default function Todos({
             selectTodo(navState.todoId);
             return;
         }
+        if (navState.todoFilter) {
+            if (navState.todoFilter === 'mine') {
+                setFilters(prev => ({ ...prev, tab: 'active', assignee: 'mine', focus: 'all' }));
+            } else {
+                setFilters(prev => ({ ...prev, tab: 'active', focus: navState.todoFilter as 'overdue' | 'due_soon' }));
+            }
+            return;
+        }
         if (navState.newTodo || navState.studentId) {
             setFilters(prev => ({ ...prev, tab: 'active' }));
             const linkedStudent: TodoLinkedStudent | null = navState.studentId
@@ -208,6 +256,7 @@ export default function Todos({
     }, [navState, navKey, selectTodo, setFilters]);
 
     const stats = useMemo(() => computeTodoStats(todos, today), [todos, today]);
+    const dueSoonCount = useMemo(() => countDueSoonTodos(todos, today), [todos, today]);
 
     const filtered = useMemo(
         () => filterTodos(todos, filters, user?.id, profilesById, today),
@@ -215,13 +264,31 @@ export default function Todos({
     );
 
     const pinnedItems = useMemo(
-        () => (filters.tab === 'active' ? filtered.filter(t => t.is_pinned) : []),
-        [filtered, filters.tab],
+        () => (filters.tab === 'active' && groupBy === 'none' ? filtered.filter(t => t.is_pinned) : []),
+        [filtered, filters.tab, groupBy],
     );
     const regularItems = useMemo(
-        () => (filters.tab === 'active' ? filtered.filter(t => !t.is_pinned) : filtered),
-        [filtered, filters.tab],
+        () => (filters.tab === 'active' && groupBy === 'none' ? filtered.filter(t => !t.is_pinned) : filtered),
+        [filtered, filters.tab, groupBy],
     );
+    const groupedSections = useMemo(
+        () => (groupBy !== 'none' ? groupTodos(filtered, groupBy, profilesById, today) : []),
+        [filtered, groupBy, profilesById, today],
+    );
+    const flatVisible = useMemo(
+        () => (groupBy !== 'none' ? groupedSections.flatMap(g => g.items) : [...pinnedItems, ...regularItems]),
+        [groupBy, groupedSections, pinnedItems, regularItems],
+    );
+
+    // Prune bulk selection when items disappear
+    useEffect(() => {
+        setSelectedIds(prev => {
+            if (prev.size === 0) return prev;
+            const live = new Set(filtered.map(t => t.id));
+            const next = new Set([...prev].filter(id => live.has(id)));
+            return next.size === prev.size ? prev : next;
+        });
+    }, [filtered]);
 
     const selectedTodo = useMemo(
         () => (selectedTodoId ? todos.find(t => t.id === selectedTodoId) ?? null : null),
@@ -245,17 +312,36 @@ export default function Todos({
         }
     };
 
-    const handleSaveDetail = async (input: UpdateTodoInput) => {
+    const handleSaveDetail = async (input: UpdateTodoInput, options?: { silent?: boolean }) => {
         try {
             await updateTodo.mutateAsync(input);
-            toast.success('Changes saved');
+            if (!options?.silent) {
+                toast.success('Changes saved');
+            }
         } catch (err) {
             toast.error(errorMessage(err, 'Could not save changes'));
             throw err;
         }
     };
 
-    const handleToggleDone = async (todo: AdminTodo) => {
+    const handleQuickUpdate = useCallback(async (todo: AdminTodo, patch: UpdateTodoInput['patch']) => {
+        try {
+            await updateTodo.mutateAsync({ id: todo.id, patch });
+        } catch (err) {
+            toast.error(errorMessage(err, 'Could not update task'));
+        }
+    }, [updateTodo]);
+
+    const handleToggleChecklistItem = useCallback(async (todo: AdminTodo, itemId: string) => {
+        const next = todo.checklist.map(item => (item.id === itemId ? { ...item, done: !item.done } : item));
+        try {
+            await updateTodo.mutateAsync({ id: todo.id, patch: { checklist: next } });
+        } catch (err) {
+            toast.error(errorMessage(err, 'Could not update checklist'));
+        }
+    }, [updateTodo]);
+
+    const handleToggleDone = useCallback(async (todo: AdminTodo) => {
         const previousStatus = todo.status;
         const nextStatus = todo.status === 'done' ? 'open' : 'done';
         try {
@@ -275,7 +361,7 @@ export default function Todos({
         } catch (err) {
             toast.error(errorMessage(err, 'Could not update status'));
         }
-    };
+    }, [updateTodo]);
 
     const handleToggleInProgress = async (todo: AdminTodo) => {
         const nextStatus = todo.status === 'in_progress' ? 'open' : 'in_progress';
@@ -294,14 +380,47 @@ export default function Todos({
         }
     };
 
+    const handleDuplicate = async (todo: AdminTodo) => {
+        try {
+            const duplicated = await createTodo.mutateAsync(
+                todoToCreateInput(todo, {
+                    title: `${todo.title} (copy)`,
+                    status: 'open',
+                    is_pinned: false,
+                    checklist: todo.checklist.map(c => createChecklistItem(c.text)),
+                }),
+            );
+            toast.success('Task duplicated');
+            selectTodo(duplicated.id);
+        } catch (err) {
+            toast.error(errorMessage(err, 'Could not duplicate to-do'));
+        }
+    };
+
     const handleConfirmDelete = async () => {
         if (!deleteTarget) return;
         const target = deleteTarget;
         setDeleteTarget(null);
         if (selectedTodoId === target.id) selectTodo(null);
+        setSelectedIds(prev => {
+            if (!prev.has(target.id)) return prev;
+            const next = new Set(prev);
+            next.delete(target.id);
+            return next;
+        });
         try {
             await deleteTodo.mutateAsync(target.id);
-            toast.success('To-Do deleted');
+            toast.success(`Deleted "${target.title}"`, {
+                duration: 8000,
+                action: {
+                    label: 'Undo',
+                    onClick: () => {
+                        void createTodo.mutateAsync(todoToCreateInput(target)).then(() => {
+                            toast.info(`Restored "${target.title}"`);
+                        });
+                    },
+                },
+            });
         } catch (err) {
             toast.error(errorMessage(err, 'Could not delete to-do'));
         }
@@ -319,8 +438,130 @@ export default function Todos({
         }
     };
 
+    const toggleSelectRow = useCallback((todo: AdminTodo, shiftKey: boolean) => {
+        const anchor = lastSelectedIdRef.current;
+        lastSelectedIdRef.current = todo.id;
+        if (shiftKey && anchor) {
+            const ids = flatVisible.map(t => t.id);
+            const from = ids.indexOf(anchor);
+            const to = ids.indexOf(todo.id);
+            if (from !== -1 && to !== -1) {
+                const [lo, hi] = from < to ? [from, to] : [to, from];
+                const range = ids.slice(lo, hi + 1);
+                const selectRange = !selectedIds.has(todo.id);
+                setSelectedIds(prev => {
+                    const next = new Set(prev);
+                    for (const id of range) {
+                        if (selectRange) next.add(id);
+                        else next.delete(id);
+                    }
+                    return next;
+                });
+                return;
+            }
+        }
+        setSelectedIds(prev => {
+            const next = new Set(prev);
+            if (next.has(todo.id)) next.delete(todo.id);
+            else next.add(todo.id);
+            return next;
+        });
+    }, [flatVisible, selectedIds]);
+
+    const selectedTodosList = useMemo(
+        () => flatVisible.filter(t => selectedIds.has(t.id)),
+        [flatVisible, selectedIds],
+    );
+
+    const runBulkPatch = async (patch: UpdateTodoInput['patch'], successLabel: string) => {
+        if (selectedTodosList.length === 0 || bulkWorking) return;
+        setBulkWorking(true);
+        try {
+            await Promise.all(selectedTodosList.map(t => updateTodo.mutateAsync({ id: t.id, patch })));
+            toast.success(`${successLabel} (${selectedTodosList.length})`);
+            setSelectedIds(new Set());
+        } catch (err) {
+            toast.error(errorMessage(err, 'Bulk update failed'));
+        } finally {
+            setBulkWorking(false);
+        }
+    };
+
+    const handleBulkDelete = async () => {
+        const snapshot = [...selectedTodosList];
+        setBulkDeleteConfirmOpen(false);
+        if (snapshot.length === 0 || bulkWorking) return;
+        setBulkWorking(true);
+        try {
+            await clearCompleted.mutateAsync(snapshot.map(t => t.id));
+            setSelectedIds(new Set());
+            toast.success(`Deleted ${snapshot.length} to-do${snapshot.length === 1 ? '' : 's'}`, {
+                duration: 8000,
+                action: {
+                    label: 'Undo',
+                    onClick: () => {
+                        void Promise.all(snapshot.map(t => createTodo.mutateAsync(todoToCreateInput(t)))).then(() => {
+                            toast.info(`Restored ${snapshot.length} to-do${snapshot.length === 1 ? '' : 's'}`);
+                        });
+                    },
+                },
+            });
+        } catch (err) {
+            toast.error(errorMessage(err, 'Could not delete selected to-dos'));
+        } finally {
+            setBulkWorking(false);
+        }
+    };
+
+    // Keyboard list navigation (ArrowUp/ArrowDown, Space = toggle done, Enter = open, Esc = clear selection/focus)
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (isAnyModalOpen() || selectedTodoId) return;
+            const target = e.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+                return;
+            }
+            if (e.key === 'Escape') {
+                if (selectedIds.size > 0) {
+                    setSelectedIds(new Set());
+                    e.preventDefault();
+                } else if (focusedIndex !== -1) {
+                    setFocusedIndex(-1);
+                }
+                return;
+            }
+            if (flatVisible.length === 0) return;
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setFocusedIndex(idx => (idx < flatVisible.length - 1 ? idx + 1 : 0));
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setFocusedIndex(idx => (idx > 0 ? idx - 1 : flatVisible.length - 1));
+            } else if (focusedIndex >= 0 && focusedIndex < flatVisible.length) {
+                const current = flatVisible[focusedIndex];
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    selectTodo(current.id);
+                } else if (e.key === ' ') {
+                    e.preventDefault();
+                    void handleToggleDone(current);
+                }
+            }
+        };
+        document.addEventListener('keydown', onKeyDown);
+        return () => document.removeEventListener('keydown', onKeyDown);
+    }, [flatVisible, focusedIndex, selectedIds.size, selectedTodoId, selectTodo, handleToggleDone]);
+
     const handleOpenCourse = (courseId: string, courseDate?: string | null) => {
         onNavigate?.('enrollments', { courseId, ...(courseDate ? { courseDate } : {}) });
+    };
+
+    const toggleHeaderFocus = (targetFocus: TodoFilterState['focus']) => {
+        setFilters(prev => ({
+            ...prev,
+            tab: 'active',
+            focus: prev.tab === 'active' && prev.focus === targetFocus ? 'all' : targetFocus,
+        }));
     };
 
     const tabs: UnderlineTab<'active' | 'done'>[] = [
@@ -342,13 +583,37 @@ export default function Todos({
 
     const focusOptions: SegmentOption<TodoFilterState['focus']>[] = [
         { value: 'all', label: 'All' },
+        { value: 'overdue', label: 'Overdue', count: stats.overdueCount || undefined },
+        { value: 'due_soon', label: 'Due soon', count: dueSoonCount || undefined },
         { value: 'in_progress', label: 'In Progress', count: stats.inProgressCount || undefined },
-        { value: 'due_soon', label: 'Due soon', count: (stats.overdueCount + stats.dueTodayCount) || undefined },
         { value: 'pinned', label: 'Pinned', count: stats.pinnedCount || undefined },
     ];
 
+    const focusedTodoId = focusedIndex >= 0 && focusedIndex < flatVisible.length ? flatVisible[focusedIndex].id : null;
+
+    const renderRow = (todo: AdminTodo) => (
+        <TodoRow
+            key={todo.id}
+            todo={todo}
+            profilesById={profilesById}
+            currentUserId={user?.id}
+            selected={selectedIds.has(todo.id)}
+            focused={focusedTodoId === todo.id}
+            onToggleSelect={toggleSelectRow}
+            onOpen={item => selectTodo(item.id)}
+            onToggleDone={handleToggleDone}
+            onToggleInProgress={handleToggleInProgress}
+            onTogglePin={handleTogglePin}
+            onQuickUpdate={handleQuickUpdate}
+            onToggleChecklistItem={handleToggleChecklistItem}
+            onDelete={setDeleteTarget}
+            onOpenCourse={handleOpenCourse}
+            onOpenStudent={onOpenStudentDetail}
+        />
+    );
+
     return (
-        <div className="w-full max-w-5xl mx-auto space-y-4 sm:space-y-5">
+        <div className={`w-full max-w-5xl mx-auto space-y-4 sm:space-y-5 ${selectedIds.size > 0 ? 'pb-20' : ''}`}>
             {inRouter && (
                 <RouterTodoSync
                     selectedTodoId={selectedTodoId}
@@ -369,7 +634,7 @@ export default function Todos({
                 </div>
             )}
 
-            {/* Header Tabs + Status Summary */}
+            {/* Header Tabs + Clickable Status Summary Badges */}
             <div className="flex flex-wrap items-center justify-between gap-3">
                 <UnderlineTabs
                     ariaLabel="To-Do views"
@@ -381,20 +646,41 @@ export default function Todos({
 
                 <div className="flex items-center gap-2 shrink-0">
                     {stats.overdueCount > 0 && (
-                        <Badge tone="danger" shape="pill" className="tabular-nums">
-                            {stats.overdueCount} overdue
-                        </Badge>
+                        <button
+                            type="button"
+                            onClick={() => toggleHeaderFocus('overdue')}
+                            className="cursor-pointer rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-danger/40"
+                            title="Filter overdue tasks"
+                        >
+                            <Badge tone="danger" shape="pill" className="tabular-nums hover:opacity-85 transition-opacity">
+                                {stats.overdueCount} overdue
+                            </Badge>
+                        </button>
                     )}
                     {stats.dueTodayCount > 0 && (
-                        <Badge tone="warning" shape="pill" className="tabular-nums">
-                            {stats.dueTodayCount} due today
-                        </Badge>
+                        <button
+                            type="button"
+                            onClick={() => toggleHeaderFocus('due_soon')}
+                            className="cursor-pointer rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-warning/40"
+                            title="Filter tasks due soon"
+                        >
+                            <Badge tone="warning" shape="pill" className="tabular-nums hover:opacity-85 transition-opacity">
+                                {stats.dueTodayCount} due today
+                            </Badge>
+                        </button>
                     )}
                     {stats.inProgressCount > 0 && (
-                        <Badge tone="brand" shape="pill" className="tabular-nums hidden sm:inline-flex">
-                            <Clock size={11} />
-                            {stats.inProgressCount} in progress
-                        </Badge>
+                        <button
+                            type="button"
+                            onClick={() => toggleHeaderFocus('in_progress')}
+                            className="cursor-pointer rounded-full hidden sm:inline-flex focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40"
+                            title="Filter in-progress tasks"
+                        >
+                            <Badge tone="brand" shape="pill" className="tabular-nums hover:opacity-85 transition-opacity">
+                                <Clock size={11} />
+                                {stats.inProgressCount} in progress
+                            </Badge>
+                        </button>
                     )}
                     <IconButton
                         size="sm"
@@ -457,6 +743,21 @@ export default function Todos({
                                         {adminDisplayName(p)}
                                     </option>
                                 ))}
+                            </select>
+                        </label>
+
+                        <label className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl bg-surface-elevated border border-border-subtle text-xs text-muted">
+                            <Layers size={13} className="shrink-0" />
+                            <select
+                                aria-label="Group to-dos"
+                                value={groupBy}
+                                onChange={e => setGroupBy(e.target.value as TodoGroupBy)}
+                                className="bg-transparent text-xs font-semibold text-primary focus:outline-hidden cursor-pointer"
+                            >
+                                <option value="none">No grouping</option>
+                                <option value="due">By due date</option>
+                                <option value="course">By course</option>
+                                <option value="assignee">By assignee</option>
                             </select>
                         </label>
 
@@ -572,6 +873,28 @@ export default function Todos({
                         ) : undefined
                     }
                 />
+            ) : groupBy !== 'none' ? (
+                <div className="space-y-4">
+                    {groupedSections.map(group => (
+                        <Card
+                            key={group.key}
+                            title={
+                                <span className="inline-flex items-center gap-2">
+                                    <span>{group.label}</span>
+                                    <Badge tone={group.key === 'overdue' ? 'danger' : 'brand'} shape="pill" className="tabular-nums">
+                                        {group.items.length}
+                                    </Badge>
+                                </span>
+                            }
+                            divided
+                            flush
+                        >
+                            <AnimatedList className="divide-y divide-border-subtle">
+                                {group.items.map(renderRow)}
+                            </AnimatedList>
+                        </Card>
+                    ))}
+                </div>
             ) : (
                 <div className="space-y-4">
                     {/* Pinned Section (Active tab) */}
@@ -592,20 +915,7 @@ export default function Todos({
                             flush
                         >
                             <AnimatedList className="divide-y divide-border-subtle">
-                                {pinnedItems.map(todo => (
-                                    <TodoRow
-                                        key={todo.id}
-                                        todo={todo}
-                                        profilesById={profilesById}
-                                        onOpen={item => selectTodo(item.id)}
-                                        onToggleDone={handleToggleDone}
-                                        onToggleInProgress={handleToggleInProgress}
-                                        onTogglePin={handleTogglePin}
-                                        onDelete={setDeleteTarget}
-                                        onOpenCourse={handleOpenCourse}
-                                        onOpenStudent={onOpenStudentDetail}
-                                    />
-                                ))}
+                                {pinnedItems.map(renderRow)}
                             </AnimatedList>
                         </Card>
                     )}
@@ -624,7 +934,7 @@ export default function Todos({
                             subtitle={
                                 filters.tab === 'done'
                                     ? 'Click any item to review details or reopen it'
-                                    : 'Visible to all CRM admins in real time'
+                                    : 'Visible to all CRM admins in real time · ↑/↓ navigate, Space done, Enter open'
                             }
                             icon={filters.tab === 'done' ? CheckCircle2 : CheckSquare}
                             tone={filters.tab === 'done' ? 'success' : 'brand'}
@@ -632,23 +942,104 @@ export default function Todos({
                             flush
                         >
                             <AnimatedList className="divide-y divide-border-subtle">
-                                {regularItems.map(todo => (
-                                    <TodoRow
-                                        key={todo.id}
-                                        todo={todo}
-                                        profilesById={profilesById}
-                                        onOpen={item => selectTodo(item.id)}
-                                        onToggleDone={handleToggleDone}
-                                        onToggleInProgress={handleToggleInProgress}
-                                        onTogglePin={handleTogglePin}
-                                        onDelete={setDeleteTarget}
-                                        onOpenCourse={handleOpenCourse}
-                                        onOpenStudent={onOpenStudentDetail}
-                                    />
-                                ))}
+                                {regularItems.map(renderRow)}
                             </AnimatedList>
                         </Card>
                     )}
+                </div>
+            )}
+
+            {/* Floating Bulk Action Bar */}
+            {selectedIds.size > 0 && (
+                <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 max-w-[95vw] px-3 py-2 rounded-2xl bg-surface border border-border-strong shadow-float flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-primary px-1.5 tabular-nums">
+                        {selectedIds.size} selected
+                    </span>
+
+                    <label className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-surface-elevated border border-border-subtle text-xs text-muted">
+                        <UserCheck size={12} />
+                        <select
+                            aria-label="Bulk assign to-dos"
+                            defaultValue=""
+                            disabled={bulkWorking}
+                            onChange={e => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                e.target.value = '';
+                                void runBulkPatch(
+                                    { assignee_id: val === '__unassign__' ? null : val },
+                                    val === '__unassign__' ? 'Unassigned' : 'Reassigned',
+                                );
+                            }}
+                            className="bg-transparent text-xs font-semibold text-primary focus:outline-hidden cursor-pointer max-w-[120px]"
+                        >
+                            <option value="">Assign…</option>
+                            <option value="__unassign__">Unassigned</option>
+                            {profiles.map(p => (
+                                <option key={p.id} value={p.id}>
+                                    {adminDisplayName(p)}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+
+                    <label className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-surface-elevated border border-border-subtle text-xs text-muted">
+                        <Calendar size={12} />
+                        <select
+                            aria-label="Bulk reschedule to-dos"
+                            defaultValue=""
+                            disabled={bulkWorking}
+                            onChange={e => {
+                                const val = e.target.value;
+                                if (!val) return;
+                                e.target.value = '';
+                                const nextDate =
+                                    val === 'tomorrow' ? addDaysISO(today, 1)
+                                        : val === 'next_mon' ? nextMondayISO(today)
+                                            : val === 'next_week' ? addDaysISO(today, 7)
+                                                : null;
+                                void runBulkPatch({ due_date: nextDate }, nextDate ? 'Rescheduled' : 'Cleared due date');
+                            }}
+                            className="bg-transparent text-xs font-semibold text-primary focus:outline-hidden cursor-pointer"
+                        >
+                            <option value="">Reschedule…</option>
+                            <option value="tomorrow">Tomorrow</option>
+                            <option value="next_mon">Next Monday</option>
+                            <option value="next_week">Next week (+7d)</option>
+                            <option value="clear">Clear due date</option>
+                        </select>
+                    </label>
+
+                    {filters.tab === 'active' && (
+                        <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={bulkWorking}
+                            onClick={() => void runBulkPatch({ status: 'done' }, 'Marked done')}
+                        >
+                            <CheckCircle2 size={13} />
+                            Done
+                        </Button>
+                    )}
+
+                    <Button
+                        size="sm"
+                        variant="danger"
+                        disabled={bulkWorking}
+                        onClick={() => setBulkDeleteConfirmOpen(true)}
+                    >
+                        <Trash2 size={13} />
+                        Delete
+                    </Button>
+
+                    <button
+                        type="button"
+                        onClick={() => setSelectedIds(new Set())}
+                        aria-label="Clear selection"
+                        className="p-1 text-muted hover:text-primary rounded-lg hover:bg-surface-elevated cursor-pointer"
+                    >
+                        <X size={14} />
+                    </button>
                 </div>
             )}
 
@@ -665,6 +1056,7 @@ export default function Todos({
                     saving={updateTodo.isPending}
                     onClose={() => selectTodo(null)}
                     onSave={handleSaveDetail}
+                    onDuplicate={handleDuplicate}
                     onRequestDelete={item => setDeleteTarget(item)}
                     onOpenCourse={handleOpenCourse}
                     onOpenStudent={onOpenStudentDetail}
@@ -683,6 +1075,17 @@ export default function Todos({
                         : ''
                 }
                 confirmLabel="Delete"
+                variant="danger"
+            />
+
+            {/* Confirm Bulk Delete */}
+            <ConfirmDialog
+                open={bulkDeleteConfirmOpen}
+                onCancel={() => setBulkDeleteConfirmOpen(false)}
+                onConfirm={() => void handleBulkDelete()}
+                title={`Delete ${selectedIds.size} selected to-do${selectedIds.size === 1 ? '' : 's'}?`}
+                message="You can undo this deletion from the toast immediately afterwards."
+                confirmLabel="Delete selected"
                 variant="danger"
             />
 

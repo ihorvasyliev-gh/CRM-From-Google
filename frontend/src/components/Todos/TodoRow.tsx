@@ -1,25 +1,33 @@
+import { useState } from 'react';
 import {
     BookOpen,
     Calendar,
     Check,
+    ChevronDown,
     Clock,
+    Flag,
     ListChecks,
     MessageSquare,
     Pin,
     RotateCcw,
     Trash2,
     User,
+    UserCheck,
 } from 'lucide-react';
 import { formatShortDate, todayISO } from '../../lib/dateUtils';
 import { fullName } from '../../lib/types';
 import {
+    addDaysISO,
     adminShortName,
     checklistProgress,
     formatDueLabel,
     getDueState,
+    nextMondayISO,
+    nextPriority,
     type AdminProfile,
     type AdminTodo,
 } from '../../lib/todos';
+import type { UpdateTodoInput } from '../../hooks/useTodos';
 import { IconButton } from '../ui/Button';
 import AdminAvatar from './AdminAvatar';
 import { CATEGORY_META, formatRelativeTimestamp, PRIORITY_META } from './todoMeta';
@@ -27,10 +35,16 @@ import { CATEGORY_META, formatRelativeTimestamp, PRIORITY_META } from './todoMet
 export interface TodoRowProps {
     todo: AdminTodo;
     profilesById: ReadonlyMap<string, AdminProfile>;
+    currentUserId?: string;
+    selected?: boolean;
+    focused?: boolean;
+    onToggleSelect?: (todo: AdminTodo, shiftKey: boolean) => void;
     onOpen: (todo: AdminTodo) => void;
     onToggleDone: (todo: AdminTodo) => void;
     onToggleInProgress: (todo: AdminTodo) => void;
     onTogglePin: (todo: AdminTodo) => void;
+    onQuickUpdate?: (todo: AdminTodo, patch: UpdateTodoInput['patch']) => void;
+    onToggleChecklistItem?: (todo: AdminTodo, itemId: string) => void;
     onDelete: (todo: AdminTodo) => void;
     onOpenCourse?: (courseId: string, courseDate?: string | null) => void;
     onOpenStudent?: (studentId: string) => void;
@@ -39,14 +53,22 @@ export interface TodoRowProps {
 export default function TodoRow({
     todo,
     profilesById,
+    currentUserId,
+    selected = false,
+    focused = false,
+    onToggleSelect,
     onOpen,
     onToggleDone,
     onToggleInProgress,
     onTogglePin,
+    onQuickUpdate,
+    onToggleChecklistItem,
     onDelete,
     onOpenCourse,
     onOpenStudent,
 }: TodoRowProps) {
+    const [checklistExpanded, setChecklistExpanded] = useState(false);
+
     const isDone = todo.status === 'done';
     const isInProgress = todo.status === 'in_progress';
     const today = todayISO();
@@ -69,12 +91,34 @@ export default function TodoRow({
                 ? 'bg-warning/15 text-status-requested border-warning/30'
                 : 'bg-surface-elevated text-muted border-border-subtle';
 
+    const canAssignMe = !isDone && Boolean(currentUserId) && Boolean(onQuickUpdate) && todo.assignee_id !== currentUserId;
+    const nextDuePlusOne = addDaysISO(todo.due_date && todo.due_date >= today ? todo.due_date : today, 1);
+    const nextMon = nextMondayISO(today);
+
     return (
         <li
-            className={`group relative flex items-start gap-3 px-3.5 sm:px-4 py-3 transition-colors hover:bg-surface-elevated/50 ${
-                todo.is_pinned && !isDone ? 'bg-amber-500/[0.03]' : ''
-            }`}
+            className={`group relative flex items-start gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 transition-colors hover:bg-surface-elevated/50 ${
+                selected ? 'bg-brand-500/8' : todo.is_pinned && !isDone ? 'bg-amber-500/[0.03]' : ''
+            } ${focused ? 'ring-2 ring-inset ring-brand-500/40 bg-surface-elevated/40' : ''}`}
         >
+            {/* Optional bulk select checkbox */}
+            {onToggleSelect && (
+                <input
+                    type="checkbox"
+                    checked={selected}
+                    onClick={e => {
+                        e.stopPropagation();
+                        if (e.shiftKey) window.getSelection?.()?.removeAllRanges();
+                        onToggleSelect(todo, e.shiftKey);
+                    }}
+                    onChange={() => { /* handled in onClick to capture shiftKey */ }}
+                    aria-label={`Select "${todo.title}"`}
+                    className={`mt-1 w-3.5 h-3.5 rounded-sm accent-brand-500 cursor-pointer shrink-0 transition-opacity ${
+                        selected ? 'opacity-100' : 'opacity-40 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'
+                    }`}
+                />
+            )}
+
             {/* Complete Checkbox */}
             <button
                 type="button"
@@ -134,12 +178,24 @@ export default function TodoRow({
                         </span>
                     )}
 
-                    {/* Priority (High / Urgent only) */}
+                    {/* Priority (clickable to cycle) */}
                     {!isDone && todo.priority !== 'normal' && (
-                        <span className={`inline-flex items-center gap-1 px-2 h-5 rounded-md text-[11px] font-semibold border ${priority.pillCls}`}>
-                            {PriorityIcon && <PriorityIcon size={11} />}
-                            {priority.label}
-                        </span>
+                        onQuickUpdate ? (
+                            <button
+                                type="button"
+                                onClick={() => onQuickUpdate(todo, { priority: nextPriority(todo.priority) })}
+                                title="Click to cycle priority"
+                                className={`inline-flex items-center gap-1 px-2 h-5 rounded-md text-[11px] font-semibold border cursor-pointer hover:opacity-85 transition-opacity ${priority.pillCls}`}
+                            >
+                                {PriorityIcon && <PriorityIcon size={11} />}
+                                {priority.label}
+                            </button>
+                        ) : (
+                            <span className={`inline-flex items-center gap-1 px-2 h-5 rounded-md text-[11px] font-semibold border ${priority.pillCls}`}>
+                                {PriorityIcon && <PriorityIcon size={11} />}
+                                {priority.label}
+                            </span>
+                        )
                     )}
 
                     {/* Due Date */}
@@ -150,20 +206,27 @@ export default function TodoRow({
                         </span>
                     )}
 
-                    {/* Checklist Progress */}
+                    {/* Checklist Progress (click to expand mini-checklist inline) */}
                     {progress.total > 0 && (
                         <button
                             type="button"
-                            onClick={() => onOpen(todo)}
+                            onClick={() => {
+                                if (onToggleChecklistItem) setChecklistExpanded(e => !e);
+                                else onOpen(todo);
+                            }}
+                            aria-expanded={onToggleChecklistItem ? checklistExpanded : undefined}
                             className={`inline-flex items-center gap-1 px-2 h-5 rounded-md text-[11px] font-semibold border tabular-nums cursor-pointer transition-colors ${
                                 progress.done === progress.total
                                     ? 'bg-success/10 text-status-confirmed border-success/25'
                                     : 'bg-surface-elevated text-muted border-border-subtle hover:text-primary'
                             }`}
-                            title="Open checklist"
+                            title={onToggleChecklistItem ? 'Toggle inline checklist' : 'Open checklist'}
                         >
                             <ListChecks size={11} />
                             {progress.done}/{progress.total}
+                            {onToggleChecklistItem && (
+                                <ChevronDown size={10} className={`transition-transform ${checklistExpanded ? 'rotate-180' : ''}`} />
+                            )}
                         </button>
                     )}
 
@@ -209,6 +272,49 @@ export default function TodoRow({
                         </button>
                     )}
 
+                    {/* Inline quick triage buttons (hover/focus on desktop) */}
+                    {!isDone && onQuickUpdate && (
+                        <div className="hidden md:inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+                            {canAssignMe && (
+                                <button
+                                    type="button"
+                                    onClick={() => onQuickUpdate(todo, { assignee_id: currentUserId! })}
+                                    className="inline-flex items-center gap-1 px-1.5 h-5 rounded-md text-[11px] font-semibold bg-surface hover:bg-brand-500/10 text-muted hover:text-brand-600 dark:hover:text-brand-400 border border-border-subtle cursor-pointer transition-colors"
+                                    title="Assign to me"
+                                >
+                                    <UserCheck size={10} />
+                                    Me
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => onQuickUpdate(todo, { due_date: nextDuePlusOne })}
+                                className="px-1.5 h-5 rounded-md text-[11px] font-semibold bg-surface hover:bg-surface-elevated text-muted hover:text-primary border border-border-subtle cursor-pointer transition-colors"
+                                title={`Reschedule to ${formatShortDate(nextDuePlusOne)}`}
+                            >
+                                +1d
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => onQuickUpdate(todo, { due_date: nextMon })}
+                                className="px-1.5 h-5 rounded-md text-[11px] font-semibold bg-surface hover:bg-surface-elevated text-muted hover:text-primary border border-border-subtle cursor-pointer transition-colors"
+                                title={`Reschedule to Next Mon (${formatShortDate(nextMon)})`}
+                            >
+                                Next Mon
+                            </button>
+                            {todo.priority === 'normal' && (
+                                <button
+                                    type="button"
+                                    onClick={() => onQuickUpdate(todo, { priority: nextPriority(todo.priority) })}
+                                    className="inline-flex items-center gap-0.5 px-1.5 h-5 rounded-md text-[11px] font-semibold bg-surface hover:bg-amber-500/10 text-muted hover:text-status-requested border border-border-subtle cursor-pointer transition-colors"
+                                    title="Raise priority"
+                                >
+                                    <Flag size={10} />
+                                </button>
+                            )}
+                        </div>
+                    )}
+
                     {/* Assignee + Author / Completed audit */}
                     <div className="inline-flex items-center gap-2 ml-auto text-[11px] text-muted">
                         {todo.assignee_id && (
@@ -224,6 +330,32 @@ export default function TodoRow({
                         </span>
                     </div>
                 </div>
+
+                {/* Expandable inline mini-checklist */}
+                {checklistExpanded && onToggleChecklistItem && todo.checklist.length > 0 && (
+                    <ul className="mt-2.5 pl-1 space-y-1 border-l-2 border-border-subtle">
+                        {todo.checklist.map(item => (
+                            <li key={item.id} className="flex items-center gap-2 pl-2 py-0.5 text-xs">
+                                <button
+                                    type="button"
+                                    onClick={() => onToggleChecklistItem(todo, item.id)}
+                                    aria-label={item.done ? `Uncheck "${item.text}"` : `Check "${item.text}"`}
+                                    aria-pressed={item.done}
+                                    className={`flex items-center justify-center w-3.5 h-3.5 rounded-sm border transition-colors shrink-0 cursor-pointer ${
+                                        item.done
+                                            ? 'bg-success border-success text-white'
+                                            : 'border-border-strong hover:border-brand-500 text-transparent'
+                                    }`}
+                                >
+                                    <Check size={9} strokeWidth={3} />
+                                </button>
+                                <span className={item.done ? 'line-through text-muted' : 'text-primary'}>
+                                    {item.text}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
             </div>
 
             {/* Quick Row Actions */}

@@ -1,4 +1,5 @@
 import { normalizePhone } from './contactUtils';
+import type { SessionDay } from './courseSessions';
 
 // ─── Shared Type Definitions ─────────────────────────────────
 // Single source of truth for all domain types used across components.
@@ -79,6 +80,7 @@ export interface ViewerCourse {
     id: string;
     name: string;
     requires_english?: boolean;
+    archived_at?: string | null;
     created_at: string;
     total_count: number;
     requested_count: number;
@@ -244,6 +246,10 @@ export interface EmploymentStatusRow {
     last_responded_at: string | null;
     /** Phoned and didn't pick up (migration 90); the status is left as it was */
     called_no_answer_at?: string | null;
+    /** Number of unanswered call attempts (migration 104) */
+    call_attempts?: number;
+    /** Optional call / coordinator notes (migration 104) */
+    notes?: string | null;
 }
 
 export interface StudentFlag {
@@ -288,6 +294,11 @@ export interface ViewerUpcomingCourse {
     max_capacity: number | null;
     /** The date is fully booked (same rule that blocks new confirmations). */
     is_full: boolean;
+    /** Session schedule fields (migration 105). */
+    start_time?: string | null;
+    end_time?: string | null;
+    location?: string | null;
+    days?: SessionDay[] | null;
 }
 
 

@@ -90,7 +90,7 @@ describe('UpcomingCohortsCard', () => {
 
         const safePass = screen.getByRole('button', { name: /SafePass on 21 Oct 2026/ });
         const manual = screen.getByRole('button', { name: /Manual Handling on 21 Oct 2026/ });
-        expect(safePass.parentElement).toBe(manual.parentElement);
+        expect(safePass.parentElement?.parentElement).toBe(manual.parentElement?.parentElement);
 
         fireEvent.click(manual);
         expect(mockNavigate).toHaveBeenCalledWith('enrollments', { courseId: 'c-2', courseDate: '2026-10-21' });

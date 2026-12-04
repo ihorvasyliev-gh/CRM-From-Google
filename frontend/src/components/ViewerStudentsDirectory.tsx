@@ -1,12 +1,16 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import {
-    ArrowDownUp, BookOpen, Calendar, ChevronLeft, ChevronRight, MessageSquare, RefreshCw, Star, Users,
+    ArrowDownUp, BookOpen, Calendar, CheckSquare, ChevronLeft, ChevronRight, Copy, FileSpreadsheet,
+    Loader2, MessageSquare, Minus, Phone, RefreshCw, Square, Star, Users, X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { cleanVariant, type ViewerStudentDirectoryItem } from '../lib/types';
+import { cleanVariant, fullName, type ViewerStudentDirectoryItem } from '../lib/types';
 import { formatDisplayDate } from '../lib/dateUtils';
 import { formatPhoneDisplay } from '../lib/contactUtils';
+import { downloadXlsx, styledTable } from '../lib/excelExport';
+import { toast } from '../lib/toast';
+import { isAnyModalOpen } from '../hooks/useModalBehavior';
 import { useViewerCourses } from './Viewer/useViewerData';
 import { useUrlParams, useUrlSearchInput } from './Viewer/useUrlParams';
 import { usePublishStudentList, useStudentDrawer } from './Viewer/studentDrawer';
@@ -15,8 +19,7 @@ import {
     SearchField, Segmented, SelectField, SkeletonRows, StatusBadge, type SegmentOption,
 } from './Viewer/ViewerUI';
 import { handleRowArrowKeys } from './Viewer/viewerMeta';
-import { pluralize, relativeDay } from './Viewer/viewerUtils';
-import { fullName } from '../lib/types';
+import { copyList, pluralize, relativeDay } from './Viewer/viewerUtils';
 
 export type { ViewerStudentDirectoryItem };
 export type SortOption = 'date_desc' | 'date_asc' | 'queue' | 'name_asc';
@@ -38,6 +41,15 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
 
 const PAGE_SIZE = 50;
 
+function MinusSquare() {
+    return (
+        <span className="relative inline-flex w-[17px] h-[17px] items-center justify-center text-brand-500">
+            <Square size={17} className="absolute inset-0" />
+            <Minus size={11} strokeWidth={3} />
+        </span>
+    );
+}
+
 export default function ViewerStudentsDirectory() {
     const { get, setParams } = useUrlParams();
     const drawer = useStudentDrawer();
@@ -46,11 +58,16 @@ export default function ViewerStudentsDirectory() {
     const courseId = get('course') || 'all';
     const status = (STATUS_OPTIONS.some(o => o.value === get('status')) ? get('status') : 'all') as StatusFilterOption;
     const priorityOnly = get('priority') === '1';
+    const notesOnly = get('notes') === '1';
     const sortBy = (SORT_OPTIONS.some(o => o.value === get('sort')) ? get('sort') : 'date_desc') as SortOption;
     const page = Math.max(1, parseInt(get('page', '1'), 10) || 1);
     const committedSearch = search.committed;
 
     const { data: courses = [] } = useViewerCourses();
+    const dropdownCourses = useMemo(
+        () => courses.filter(c => !c.archived_at || c.id === courseId),
+        [courses, courseId],
+    );
 
     const {
         data: students = [],
@@ -78,9 +95,95 @@ export default function ViewerStudentsDirectory() {
         placeholderData: keepPreviousData,
     });
 
-    usePublishStudentList(students.map(s => s.student_id));
+    const visibleStudents = useMemo(
+        () => (notesOnly ? students.filter(s => s.notes_count > 0) : students),
+        [students, notesOnly],
+    );
+
+    usePublishStudentList(visibleStudents.map(s => s.student_id));
+
+    // ── Selection ────────────────────────────────────────────
+    const [selected, setSelected] = useState<Set<string>>(new Set());
+    const [exporting, setExporting] = useState(false);
+    const lastClicked = useRef<number | null>(null);
+
+    const selectedRows = useMemo(
+        () => visibleStudents.filter(s => selected.has(s.student_id)),
+        [visibleStudents, selected],
+    );
+    const allSelected = visibleStudents.length > 0 && selectedRows.length === visibleStudents.length;
+    const someSelected = selectedRows.length > 0 && !allSelected;
+
+    const toggleRow = (index: number, shiftKey: boolean) => {
+        const id = visibleStudents[index].student_id;
+        const anchor = lastClicked.current;
+        setSelected(prev => {
+            const next = new Set(prev);
+            const willSelect = !next.has(id);
+            if (shiftKey && anchor !== null && anchor < visibleStudents.length) {
+                const [fromIdx, toIdx] = [Math.min(anchor, index), Math.max(anchor, index)];
+                for (let i = fromIdx; i <= toIdx; i++) {
+                    if (willSelect) next.add(visibleStudents[i].student_id);
+                    else next.delete(visibleStudents[i].student_id);
+                }
+            } else if (willSelect) next.add(id);
+            else next.delete(id);
+            return next;
+        });
+        lastClicked.current = index;
+    };
+
+    const toggleAll = () =>
+        setSelected(allSelected ? new Set() : new Set(visibleStudents.map(s => s.student_id)));
+    const clearSelection = useCallback(() => {
+        setSelected(new Set());
+        lastClicked.current = null;
+    }, []);
+
+    useEffect(() => {
+        if (selected.size === 0) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.defaultPrevented || isAnyModalOpen()) return;
+            const t = e.target as HTMLElement | null;
+            if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+            clearSelection();
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [selected.size, clearSelection]);
+
+    const exportSelected = async (items: ViewerStudentDirectoryItem[]) => {
+        if (items.length === 0 || exporting) return;
+        setExporting(true);
+        try {
+            const sheet = styledTable(
+                'Students',
+                ['First Name', 'Last Name', 'Email', 'Phone', 'Primary Course', 'Status', 'Priority', 'Notes', 'Registered'],
+                items.map(s => [
+                    s.first_name,
+                    s.last_name,
+                    s.email,
+                    s.phone ? formatPhoneDisplay(s.phone) : '',
+                    s.primary_course_name ?? '',
+                    s.primary_status ?? '',
+                    s.is_priority ? 'Yes' : 'No',
+                    s.notes_count,
+                    formatDisplayDate(s.created_at),
+                ]),
+                { filter: true },
+            );
+            const today = new Date().toISOString().slice(0, 10);
+            await downloadXlsx([sheet], `students-${today}.xlsx`);
+            toast.success(`Exported ${pluralize(items.length, 'student')} to Excel`);
+        } catch {
+            toast.error('Failed to export students');
+        } finally {
+            setExporting(false);
+        }
+    };
 
     const totalCount = students.length > 0 ? Number(students[0].total_count) : 0;
+    const displayCount = notesOnly ? visibleStudents.length : totalCount;
     // A ?page= past the last page (old link, list got shorter): go back to page 1
     const pageOutOfRange = page > 1 && !isLoading && !isFetching && !error && students.length === 0;
     useEffect(() => {
@@ -103,21 +206,21 @@ export default function ViewerStudentsDirectory() {
 
     const selectedCourse = courses.find(c => c.id === courseId);
     // Filters narrow the list ("12 students match"); a different sort only reorders it
-    const isFiltered = !!(search.value.trim() || courseId !== 'all' || status !== 'all' || priorityOnly);
+    const isFiltered = !!(search.value.trim() || courseId !== 'all' || status !== 'all' || priorityOnly || notesOnly);
     const isCustomised = isFiltered || sortBy !== 'date_desc';
     const resetFilters = () => {
         search.setValue('');
-        setParams({ q: null, course: null, status: null, priority: null, sort: null, page: null });
+        setParams({ q: null, course: null, status: null, priority: null, notes: null, sort: null, page: null });
     };
 
     return (
-        <div ref={topRef} className="max-w-7xl mx-auto w-full min-w-0 space-y-4 scroll-mt-20">
+        <div ref={topRef} className="max-w-7xl mx-auto w-full min-w-0 space-y-4 scroll-mt-20 pb-20">
             <PageHeader
                 title="Students"
                 subtitle={
                     isLoading ? 'Loading…' : error ? 'Failed to load' : (
                         <span className="inline-flex items-center gap-2">
-                            {pluralize(totalCount, 'student')}{isFiltered ? ' match' : ''}
+                            {pluralize(displayCount, 'student')}{isFiltered ? ' match' : ''}
                             {isFetching && <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-pulse" title="Updating…" />}
                         </span>
                     )
@@ -138,15 +241,15 @@ export default function ViewerStudentsDirectory() {
                     onClear={search.clear}
                     placeholder="Name, email, phone, eircode…"
                     ariaLabel="Search students"
-                    onEnter={() => { if (students.length === 1) drawer.open(students[0].student_id); }}
+                    onEnter={() => { if (visibleStudents.length === 1) drawer.open(visibleStudents[0].student_id); }}
                 />
                 <div className="flex flex-col md:flex-row gap-2">
                     <Segmented className="self-start" ariaLabel="Status filter" options={STATUS_OPTIONS} value={status} onChange={v => setFilter({ status: v === 'all' ? null : v })} />
-                    {/* Phones: course on its own line, then priority + sort; wider screens: one row */}
-                    <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2 sm:flex sm:flex-1 sm:min-w-0">
-                        <SelectField label="Course filter" value={courseId} onChange={v => setFilter({ course: v === 'all' ? null : v })} className="col-span-2 min-w-0 sm:flex-1 md:max-w-[260px]" icon={<BookOpen size={13} />}>
+                    {/* Phones: course on its own line, then priority + notes + sort; wider screens: one row */}
+                    <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] gap-2 sm:flex sm:flex-1 sm:min-w-0">
+                        <SelectField label="Course filter" value={courseId} onChange={v => setFilter({ course: v === 'all' ? null : v })} className="col-span-3 min-w-0 sm:flex-1 md:max-w-[260px]" icon={<BookOpen size={13} />}>
                             <option value="all">All courses</option>
-                            {courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                            {dropdownCourses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                         </SelectField>
                         <button
                             type="button"
@@ -160,6 +263,20 @@ export default function ViewerStudentsDirectory() {
                             <Star size={13} className={priorityOnly ? 'fill-amber-400 text-amber-500' : ''} />
                             Priority
                         </button>
+                        <button
+                            type="button"
+                            aria-pressed={notesOnly}
+                            onClick={() => setFilter({ notes: notesOnly ? null : '1' })}
+                            className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border whitespace-nowrap transition-all ${
+                                notesOnly
+                                    ? 'bg-brand-500/10 text-brand-700 dark:text-brand-300 border-brand-500/35'
+                                    : 'bg-surface text-muted hover:text-primary border-border-subtle'
+                            }`}
+                            title="Show students with notes on this page"
+                        >
+                            <MessageSquare size={13} />
+                            Has notes
+                        </button>
                         <SelectField label="Sort by" value={sortBy} defaultValue="date_desc" onChange={v => setFilter({ sort: v === 'date_desc' ? null : v })} className="min-w-0 sm:w-40 sm:shrink-0" icon={<ArrowDownUp size={13} />}>
                             {SORT_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </SelectField>
@@ -171,6 +288,7 @@ export default function ViewerStudentsDirectory() {
                         {selectedCourse && <FilterChip label={selectedCourse.name} onRemove={() => setFilter({ course: null })} />}
                         {status !== 'all' && <FilterChip label={STATUS_OPTIONS.find(o => o.value === status)?.label} onRemove={() => setFilter({ status: null })} />}
                         {priorityOnly && <FilterChip label="Priority" onRemove={() => setFilter({ priority: null })} />}
+                        {notesOnly && <FilterChip label="Has notes" onRemove={() => setFilter({ notes: null })} />}
                         {sortBy !== 'date_desc' && <FilterChip label={SORT_OPTIONS.find(o => o.value === sortBy)?.label} onRemove={() => setFilter({ sort: null })} />}
                         <button type="button" onClick={resetFilters} className="ml-1 font-semibold text-brand-600 dark:text-brand-400 hover:underline">
                             Reset filters
@@ -184,7 +302,7 @@ export default function ViewerStudentsDirectory() {
                 <SkeletonRows rows={8} />
             ) : error ? (
                 <ErrorState title="Failed to load students" error={error} onRetry={() => refetch()} />
-            ) : students.length === 0 ? (
+            ) : visibleStudents.length === 0 ? (
                 <EmptyState
                     icon={<Users size={22} />}
                     title={isFiltered ? 'No students match these filters' : 'No students yet'}
@@ -194,16 +312,33 @@ export default function ViewerStudentsDirectory() {
             ) : (
                 <>
                     <div className={`bg-surface rounded-2xl border border-border-subtle shadow-card overflow-hidden transition-opacity ${isPlaceholderData ? 'opacity-60' : ''}`}>
-                        <div className="hidden md:flex items-center gap-3 px-4 h-10 border-b border-border-subtle bg-surface-elevated/50 text-xs font-bold uppercase tracking-wider text-muted">
-                            <span className="flex-1 pl-12">Student</span>
+                        <div className="flex items-center gap-3 px-3 sm:px-4 h-10 border-b border-border-subtle bg-surface-elevated/50 text-xs font-bold uppercase tracking-wider text-muted">
+                            <button
+                                type="button"
+                                role="checkbox"
+                                aria-checked={allSelected ? 'true' : someSelected ? 'mixed' : 'false'}
+                                aria-label={allSelected ? 'Deselect all' : 'Select all'}
+                                onClick={toggleAll}
+                                className="p-1 -m-1 text-muted hover:text-brand-600"
+                            >
+                                {allSelected ? <CheckSquare size={17} className="text-brand-500" /> : someSelected ? <MinusSquare /> : <Square size={17} />}
+                            </button>
+                            <span className="flex-1 md:pl-8">{selectedRows.length > 0 ? `${selectedRows.length} selected` : 'Student'}</span>
                             <span className="hidden lg:block w-36">Phone</span>
-                            <span className="w-[30%]">Course & status</span>
-                            <span className="w-28">Registered</span>
-                            <span className="w-[136px] lg:w-[108px]" />
+                            <span className="hidden md:block w-[30%]">Course & status</span>
+                            <span className="hidden md:block w-28">Registered</span>
+                            <span className="hidden md:block w-[136px] lg:w-[108px]" />
                         </div>
                         <div data-row-list className="divide-y divide-border-subtle">
-                            {students.map(s => (
-                                <StudentRow key={s.student_id} student={s} onOpen={() => drawer.open(s.student_id)} active={drawer.currentId === s.student_id} />
+                            {visibleStudents.map((s, idx) => (
+                                <StudentRow
+                                    key={s.student_id}
+                                    student={s}
+                                    selected={selected.has(s.student_id)}
+                                    onToggle={shift => toggleRow(idx, shift)}
+                                    onOpen={() => drawer.open(s.student_id)}
+                                    active={drawer.currentId === s.student_id}
+                                />
                             ))}
                         </div>
                     </div>
@@ -228,11 +363,44 @@ export default function ViewerStudentsDirectory() {
                     )}
                 </>
             )}
+
+            {/* Floating bulk action bar */}
+            {selectedRows.length > 0 && (
+                <div className="fixed left-1/2 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] lg:bottom-6 z-30 w-[calc(100%-1.5rem)] sm:w-auto max-w-2xl animate-slideUpCenter" role="toolbar" aria-label="Bulk actions">
+                    <div className="flex items-center gap-1.5 p-1.5 pl-3 bg-surface/95 backdrop-blur-md border border-border-subtle rounded-2xl shadow-float overflow-x-auto scrollbar-none">
+                        <span className="text-xs font-bold text-primary whitespace-nowrap pr-1">{selectedRows.length} selected</span>
+                        <Button size="sm" variant="ghost" onClick={() => copyList(selectedRows.map(s => s.email), 'Emails')} title="Copy emails (comma separated, ready for BCC)">
+                            <Copy size={13} /> Copy Emails
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => copyList(selectedRows.map(s => s.phone), 'Phone numbers')} title="Copy phone numbers">
+                            <Phone size={13} /> Copy Phones
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => void exportSelected(selectedRows)} disabled={exporting}>
+                            {exporting ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} className="text-emerald-500" />} Export Excel
+                        </Button>
+                        <button type="button" onClick={clearSelection} aria-label="Clear selection" title="Clear selection (Esc)" className="p-1.5 text-muted hover:text-primary rounded-lg hover:bg-surface shrink-0">
+                            <X size={15} />
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
 
-function StudentRow({ student, onOpen, active }: { student: ViewerStudentDirectoryItem; onOpen: () => void; active: boolean }) {
+function StudentRow({
+    student,
+    selected,
+    onToggle,
+    onOpen,
+    active,
+}: {
+    student: ViewerStudentDirectoryItem;
+    selected: boolean;
+    onToggle: (shift: boolean) => void;
+    onOpen: () => void;
+    active: boolean;
+}) {
     const name = fullName(student);
     const variant = student.primary_course_name && student.primary_course_variant
         ? cleanVariant(student.primary_course_name, student.primary_course_variant)
@@ -242,6 +410,7 @@ function StudentRow({ student, onOpen, active }: { student: ViewerStudentDirecto
         if (e.target !== e.currentTarget) return;
         if (handleRowArrowKeys(e)) return;
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); }
+        else if (e.key === 'x') { e.preventDefault(); onToggle(e.shiftKey); }
     };
 
     return (
@@ -250,13 +419,32 @@ function StudentRow({ student, onOpen, active }: { student: ViewerStudentDirecto
             data-testid="student-row"
             role="button"
             tabIndex={0}
-            onClick={onOpen}
+            onClick={e => {
+                if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                    e.preventDefault();
+                    onToggle(e.shiftKey);
+                    return;
+                }
+                onOpen();
+            }}
             onKeyDown={onKeyDown}
             aria-label={`Open ${name}`}
             className={`group flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-1.5 px-3 sm:px-4 py-3 cursor-pointer transition-colors focus-visible:outline-hidden focus-visible:bg-brand-500/5 ${
-                active ? 'bg-brand-500/[0.07]' : 'hover:bg-surface-elevated/60'
+                selected ? 'bg-brand-500/6' : active ? 'bg-brand-500/[0.07]' : 'hover:bg-surface-elevated/60'
             }`}
         >
+            <button
+                type="button"
+                role="checkbox"
+                aria-checked={selected}
+                aria-label={selected ? `Deselect ${name}` : `Select ${name}`}
+                onClick={e => { e.stopPropagation(); onToggle(e.shiftKey); }}
+                onKeyDown={e => e.stopPropagation()}
+                className="p-1 -m-1 text-muted hover:text-brand-600 shrink-0"
+            >
+                {selected ? <CheckSquare size={17} className="text-brand-500" /> : <Square size={17} />}
+            </button>
+
             <Avatar id={student.student_id} person={student} />
 
             <div className="min-w-0 flex-1">
@@ -309,7 +497,7 @@ function StudentRow({ student, onOpen, active }: { student: ViewerStudentDirecto
             </div>
 
             {/* Phones and small tablets: course & status on their own line, under the name */}
-            <div className="md:hidden basis-full flex items-center gap-1.5 pl-12 min-w-0">
+            <div className="md:hidden basis-full flex items-center gap-1.5 pl-16 min-w-0">
                 <StatusBadge status={student.primary_status} queuePosition={student.primary_queue_position} />
                 <span className="text-xs text-muted truncate">{student.primary_course_name}</span>
                 {student.total_enrollments > 1 && <span className="text-xs font-bold text-brand-600 dark:text-brand-400 shrink-0">+{student.total_enrollments - 1}</span>}

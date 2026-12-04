@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
+import { sessionFromRow } from '../../lib/courseSessions';
 import type { ViewerCourse, ViewerUpcomingCourse } from '../../lib/types';
 
 /** All courses with per-status counts. Shared cache between every viewer page. */
@@ -14,6 +15,7 @@ export function useViewerCourses(enabled = true) {
             return ((data || []) as Record<string, unknown>[]).map(c => ({
                 id: c.id as string,
                 name: c.name as string,
+                archived_at: (c.archived_at as string | null) ?? null,
                 created_at: c.created_at as string,
                 total_count: Number(c.total_count || 0),
                 requested_count: Number(c.requested_count || 0),
@@ -36,18 +38,32 @@ export function useViewerUpcoming() {
             const { data, error } = await supabase.rpc('get_viewer_upcoming_courses');
             if (error) throw error;
             return ((data || []) as Record<string, unknown>[])
-                .map(row => ({
-                    course_id: row.course_id as string,
-                    course_name: row.course_name as string,
-                    course_date: row.course_date as string,
-                    confirmed_count: Number(row.confirmed_count || 0),
-                    pending_count: Number(row.pending_count || 0),
-                    completed_count: Number(row.completed_count || 0),
-                    total_active_count: Number(row.total_active_count || 0),
-                    // Before migration 66 these columns don't exist: no limit, never full
-                    max_capacity: row.max_capacity == null ? null : Number(row.max_capacity),
-                    is_full: row.is_full === true,
-                }))
+                .map(row => {
+                    const courseDate = row.course_date as string;
+                    const parsed = sessionFromRow({
+                        course_date: courseDate,
+                        start_time: row.start_time,
+                        end_time: row.end_time,
+                        location: row.location,
+                        days: row.days,
+                    });
+                    return {
+                        course_id: row.course_id as string,
+                        course_name: row.course_name as string,
+                        course_date: courseDate,
+                        confirmed_count: Number(row.confirmed_count || 0),
+                        pending_count: Number(row.pending_count || 0),
+                        completed_count: Number(row.completed_count || 0),
+                        total_active_count: Number(row.total_active_count || 0),
+                        // Before migration 66 these columns don't exist: no limit, never full
+                        max_capacity: row.max_capacity == null ? null : Number(row.max_capacity),
+                        is_full: row.is_full === true,
+                        start_time: parsed?.start_time ?? null,
+                        end_time: parsed?.end_time ?? null,
+                        location: parsed?.location ?? null,
+                        days: parsed?.days ?? null,
+                    };
+                })
                 .filter(s => s.confirmed_count + s.pending_count + s.completed_count > 0);
         },
         staleTime: 60_000,

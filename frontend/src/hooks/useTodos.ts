@@ -5,6 +5,7 @@ import { fetchAllPages } from '../lib/queries';
 import { useOptionalAuth } from '../contexts/AuthContext';
 import { toast } from '../lib/toast';
 import { showNotification } from '../lib/notifications';
+import { pushNotificationEvent } from '../lib/notificationCenter';
 import { subscribeWithRetry } from '../lib/realtimeSync';
 import {
     adminDisplayName,
@@ -509,6 +510,29 @@ export function useDeleteTodoComment() {
     });
 }
 
+export function useUpdateTodoComment() {
+    const queryClient = useQueryClient();
+
+    return useMutation({
+        mutationFn: async ({ id, body }: { id: string; todoId: string; body: string }): Promise<AdminTodoComment> => {
+            const { data, error } = await supabase
+                .from('admin_todo_comments')
+                .update({ body: body.trim() })
+                .eq('id', id)
+                .select('id, todo_id, body, created_by, created_at')
+                .single();
+            if (error) throw error;
+            return data as AdminTodoComment;
+        },
+        onSuccess: (updated, { todoId }) => {
+            queryClient.setQueryData<AdminTodoComment[]>(todoCommentsKey(todoId), prev =>
+                (prev ?? []).map(c => (c.id === updated.id ? updated : c)),
+            );
+            queryClient.invalidateQueries({ queryKey: todoCommentsKey(todoId) });
+        },
+    });
+}
+
 interface RealtimeTodoPayloadRow {
     id?: string;
     title?: string | null;
@@ -579,18 +603,33 @@ export function useTodoRealtimeNotifier(
             const title = (rawTitle ?? '').trim() || 'Untitled task';
             const actor = actorId ? lookupAdminName(actorId) : null;
             const message = actor ? `${actor} assigned you "${title}"` : `Task assigned to you: "${title}"`;
+            pushNotificationEvent({
+                id: `todo-assign-${todoId}`,
+                kind: 'todo_assigned',
+                title: 'To-Do Assigned to You',
+                body: actor ? `${actor}: ${title}` : title,
+                navTab: 'todos',
+                navState: { todoId },
+            });
             toast.info(message, {
                 action: {
                     label: 'Open',
+                    kind: 'navigate',
                     onClick: () => openTodo(todoId),
                 },
             });
             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-                showNotification('To-Do Assigned to You', {
+                const notif = showNotification('To-Do Assigned to You', {
                     body: actor ? `${actor}: ${title}` : title,
                     icon: '/icon-192.png',
                     tag: `todo-assign-${todoId}`,
                 });
+                if (notif) {
+                    notif.onclick = () => {
+                        window.focus();
+                        openTodo(todoId);
+                    };
+                }
             }
         };
 
@@ -643,18 +682,33 @@ export function useTodoRealtimeNotifier(
                             const actor = lookupAdminName(comment.created_by);
                             const title = cached.title.trim() || 'a task';
                             const preview = (comment.body ?? '').trim().slice(0, 80);
+                            pushNotificationEvent({
+                                id: `todo-comment-${comment.id}`,
+                                kind: 'todo_comment',
+                                title: `Comment on "${title}"`,
+                                body: preview ? `${actor}: ${preview}` : `${actor} left a comment`,
+                                navTab: 'todos',
+                                navState: { todoId: cached.id },
+                            });
                             toast.info(`${actor} commented on "${title}"`, {
                                 action: {
                                     label: 'Open',
+                                    kind: 'navigate',
                                     onClick: () => openTodo(cached.id),
                                 },
                             });
                             if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-                                showNotification(`New comment on "${title}"`, {
+                                const notif = showNotification(`New comment on "${title}"`, {
                                     body: preview ? `${actor}: ${preview}` : `${actor} left a comment`,
                                     icon: '/icon-192.png',
                                     tag: `todo-comment-${comment.id}`,
                                 });
+                                if (notif) {
+                                    notif.onclick = () => {
+                                        window.focus();
+                                        openTodo(cached.id);
+                                    };
+                                }
                             }
                         },
                     ),

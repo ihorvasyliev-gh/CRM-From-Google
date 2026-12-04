@@ -1,7 +1,8 @@
 import { hasConfirmationTag, type AppConfig } from '../../lib/appConfig';
+import type { NavigateFn } from '../../lib/navigation';
 
 export type SettingsTabKey = 'general' | 'emails' | 'certificates' | 'data' | 'users';
-export type DataHygieneSubTab = 'duplicates' | 'unsubscribed' | 'activity';
+export type DataHygieneSubTab = 'duplicates' | 'unsubscribed' | 'activity' | 'sync';
 export type Density = 'comfortable' | 'compact';
 export type SaveStatus = 'idle' | 'saved' | 'error';
 
@@ -12,7 +13,7 @@ export function isSettingsTabKey(value: string | null | undefined): value is Set
 }
 
 export function isDataHygieneSubTab(value: string | null | undefined): value is DataHygieneSubTab {
-    return value === 'duplicates' || value === 'unsubscribed' || value === 'activity';
+    return value === 'duplicates' || value === 'unsubscribed' || value === 'activity' || value === 'sync';
 }
 
 export function hasStatusTag(template: string | null | undefined): boolean {
@@ -66,4 +67,6 @@ export interface DataHygieneTabProps {
     activeSubTab: DataHygieneSubTab;
     onSubTabChange: (sub: DataHygieneSubTab) => void;
     onDuplicatesCountChange?: (count: number | undefined) => void;
+    onOpenStudentDetail?: (studentId: string) => void;
+    onNavigate?: NavigateFn;
 }

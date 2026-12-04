@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback, useDeferredValue, startTransition, memo, Suspense } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Award, BookOpen, Eye, EyeOff, FileSpreadsheet, FileText, LayoutDashboard } from 'lucide-react';
+import { Award, BookOpen, Eye, EyeOff, FileSpreadsheet, FileText, Globe, LayoutDashboard } from 'lucide-react';
 import { fetchEmploymentStatuses, setExcludedFromReports } from '../lib/queries';
 import { toast } from '../lib/toast';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
@@ -8,7 +8,7 @@ import { usePersistentState } from '../hooks/usePersistentState';
 import { useEnrollmentList } from '../hooks/useEnrollments';
 import { useLastPresent } from '../hooks/usePresence';
 import type { EnrollmentWithRelations } from '../lib/documentUtils';
-import type { EmploymentStatusRow, Student } from '../lib/types';
+import { cleanVariant, type EmploymentStatusRow, type Student } from '../lib/types';
 import StudentDetail from './StudentDetail';
 import { Button } from './ui/Button';
 import { Segmented, UnderlineTabs, type UnderlineTab } from './ui/Tabs';
@@ -35,6 +35,7 @@ const EMPTY_STATUSES: EmploymentStatusRow[] = [];
 
 export type AnalyticsView = 'overview' | 'combinations';
 type PresetId = ReportPresetId | 'all' | 'custom';
+type CompareMode = 'previous' | 'yoy';
 
 const PRESET_IDS: PresetId[] = [...REPORT_PRESETS.map(p => p.id), 'all', 'custom'];
 const PRESET_OPTIONS = [...REPORT_PRESETS.map(p => ({ value: p.id as PresetId, label: p.label })), { value: 'all' as PresetId, label: 'All time' }];
@@ -44,15 +45,32 @@ const VIEWS: UnderlineTab<AnalyticsView>[] = [
     { value: 'combinations', label: 'Course combinations', icon: Award },
 ];
 
+const isReportPeriod = (v: unknown): v is ReportPeriod =>
+    typeof v === 'object' && v !== null
+    && typeof (v as { start?: unknown }).start === 'string'
+    && typeof (v as { end?: unknown }).end === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test((v as { start: string }).start)
+    && /^\d{4}-\d{2}-\d{2}$/.test((v as { end: string }).end);
+
 export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail?: (studentId: string) => void } = {}) {
     const [view, setView] = usePersistentState<AnalyticsView>('analytics.view', 'overview', {
         validate: (v): v is AnalyticsView => v === 'overview' || v === 'combinations',
     });
     const [preset, setPreset] = usePersistentState<PresetId>('analytics.period', 'ytd', {
-        validate: (v): v is PresetId => typeof v === 'string' && PRESET_IDS.includes(v as PresetId) && v !== 'custom',
+        validate: (v): v is PresetId => typeof v === 'string' && PRESET_IDS.includes(v as PresetId),
     });
-    const [custom, setCustom] = useState<ReportPeriod>(() => presetPeriod('ytd'));
-    const [courseId, setCourseId] = useState('all');
+    const [custom, setCustom] = usePersistentState<ReportPeriod>('analytics.custom', () => presetPeriod('ytd'), {
+        validate: isReportPeriod,
+    });
+    const [courseId, setCourseId] = usePersistentState<string>('analytics.course', 'all', {
+        validate: (v): v is string => typeof v === 'string',
+    });
+    const [language, setLanguage] = usePersistentState<string>('analytics.language', 'all', {
+        validate: (v): v is string => typeof v === 'string',
+    });
+    const [compareMode, setCompareMode] = usePersistentState<CompareMode>('analytics.compareMode', 'previous', {
+        validate: (v): v is CompareMode => v === 'previous' || v === 'yoy',
+    });
 
     const [drillDown, setDrillDown] = useState<{
         isOpen: boolean;
@@ -87,13 +105,30 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
         }
         return [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
     }, [allEnrollments]);
-    const courseName = courseId === 'all' ? null : courses.find(c => c.id === courseId)?.name ?? null;
 
-    // The chosen course(s): every enrollment (to list ignored course runs), and the counted ones
-    const scoped = useMemo(
-        () => (courseId === 'all' ? allEnrollments : allEnrollments.filter(e => e.course_id === courseId)),
-        [allEnrollments, courseId],
-    );
+    const languages = useMemo(() => {
+        const set = new Set<string>();
+        for (const e of allEnrollments) {
+            const v = cleanVariant(e.courses?.name || '', e.course_variant);
+            if (v) set.add(v);
+        }
+        return [...set].sort((a, b) => a.localeCompare(b));
+    }, [allEnrollments]);
+
+    const effectiveCourseId = courseId === 'all' || courses.length === 0 || courses.some(c => c.id === courseId) ? courseId : 'all';
+    const effectiveLanguage = language === 'all' || languages.length === 0 || languages.includes(language) ? language : 'all';
+    const courseName = effectiveCourseId === 'all' ? null : courses.find(c => c.id === effectiveCourseId)?.name ?? null;
+    const scopeLabel = [courseName, effectiveLanguage !== 'all' ? effectiveLanguage : null].filter(Boolean).join(' · ') || null;
+
+    // The chosen course(s) & language: every enrollment (to list ignored course runs), and the counted ones
+    const allReportable = useMemo(() => allEnrollments.filter(isReportable), [allEnrollments]);
+    const scoped = useMemo(() => {
+        let list = effectiveCourseId === 'all' ? allEnrollments : allEnrollments.filter(e => e.course_id === effectiveCourseId);
+        if (effectiveLanguage !== 'all') {
+            list = list.filter(e => cleanVariant(e.courses?.name || '', e.course_variant) === effectiveLanguage);
+        }
+        return list;
+    }, [allEnrollments, effectiveCourseId, effectiveLanguage]);
     const counted = useMemo(() => scoped.filter(isReportable), [scoped]);
 
     const period = useMemo<ReportPeriod>(() => {
@@ -105,18 +140,26 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     // The figures render from deferred copies: the period buttons respond at once while the
     // page re-counts in the background
     const deferredCounted = useDeferredValue(counted);
+    const deferredAllReportable = useDeferredValue(allReportable);
     const deferredPeriod = useDeferredValue(period);
     const isStale = deferredCounted !== counted || deferredPeriod !== period;
 
     const insights = useMemo(
-        () => buildInsights(deferredCounted, employmentStatuses, deferredPeriod, { compare: preset !== 'all' }),
-        [deferredCounted, employmentStatuses, deferredPeriod, preset],
+        () => buildInsights(deferredCounted, employmentStatuses, deferredPeriod, {
+            compare: preset !== 'all',
+            compareMode,
+        }),
+        [deferredCounted, employmentStatuses, deferredPeriod, preset, compareMode],
     );
     const narrative = useMemo(() => buildNarrative(insights), [insights]);
     const runs = useMemo(() => listCourseRuns(scoped, e => completedIn(e, deferredPeriod)), [scoped, deferredPeriod]);
     const inPeriod = useMemo(
         () => deferredCounted.filter(e => registeredIn(e, deferredPeriod) || completedIn(e, deferredPeriod)),
         [deferredCounted, deferredPeriod],
+    );
+    const inPeriodAllCourses = useMemo(
+        () => deferredAllReportable.filter(e => registeredIn(e, deferredPeriod) || completedIn(e, deferredPeriod)),
+        [deferredAllReportable, deferredPeriod],
     );
 
     // What the Outcomes page shows: everyone who ever completed a course, ignored runs included
@@ -187,7 +230,14 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
         setIsExporting(true);
         try {
             const { exportAnalyticsExcel } = await import('./Analytics/analyticsExcel');
-            await exportAnalyticsExcel({ insights, narrative, enrollments: inPeriod, employmentStatuses, courseName });
+            await exportAnalyticsExcel({
+                insights,
+                narrative,
+                enrollments: inPeriod,
+                employmentStatuses,
+                courseName: scopeLabel,
+                runs,
+            });
         } catch {
             toast.error('Could not make the Excel file');
         } finally {
@@ -202,7 +252,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
         <div className="flex-1 flex flex-col gap-4 sm:gap-5 pb-12 max-w-[1400px] mx-auto w-full">
             <UnderlineTabs tabs={VIEWS} value={view} onChange={v => startTransition(() => setView(v))} ariaLabel="Analytics views" />
 
-            {/* Period · course · exports */}
+            {/* Period · course · language · compare · exports */}
             <div className="rounded-2xl bg-surface border border-border-subtle shadow-card p-3 sm:p-3.5 flex flex-col gap-3">
                 <div className="flex flex-col lg:flex-row lg:items-center gap-3">
                     <Segmented options={PRESET_OPTIONS} value={preset} onChange={choosePreset} ariaLabel="Period" className="lg:shrink-0" />
@@ -214,10 +264,27 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2 min-w-0 flex-1">
-                        <SelectField label="Course" value={courseId} onChange={setCourseId} icon={<BookOpen size={14} />} className="w-full sm:w-60">
+                        <SelectField label="Course" value={effectiveCourseId} onChange={setCourseId} icon={<BookOpen size={14} />} className="w-full sm:w-56">
                             <option value="all">All courses</option>
                             {courses.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                         </SelectField>
+                        {languages.length > 1 && (
+                            <SelectField label="Language" value={effectiveLanguage} onChange={setLanguage} icon={<Globe size={14} />} className="w-full sm:w-44">
+                                <option value="all">All languages</option>
+                                {languages.map(lang => <option key={lang} value={lang}>{lang}</option>)}
+                            </SelectField>
+                        )}
+                        {preset !== 'all' && (
+                            <Segmented<CompareMode>
+                                ariaLabel="Comparison period"
+                                value={compareMode}
+                                onChange={setCompareMode}
+                                options={[
+                                    { value: 'previous', label: 'Prev period', title: 'Compare with the immediately preceding period' },
+                                    { value: 'yoy', label: 'Last year (YoY)', title: 'Compare with the same calendar dates one year earlier' },
+                                ]}
+                            />
+                        )}
                         <p className="text-xs text-muted" aria-live="polite">
                             Showing <span className="font-semibold text-primary">{formatPeriodLabel(period)}</span>
                         </p>
@@ -254,8 +321,9 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                         insights={insights}
                         narrative={narrative}
                         enrollments={deferredCounted}
+                        employmentStatuses={employmentStatuses}
                         runs={runs}
-                        everyGraduate={courseId === 'all' ? everyGraduate : null}
+                        everyGraduate={effectiveCourseId === 'all' && effectiveLanguage === 'all' ? everyGraduate : null}
                         loading={loading}
                         onDrillDown={handleDrillDown}
                         onSetRunIgnored={handleSetRunIgnored}
@@ -268,7 +336,18 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                             </div>
                         }
                     >
-                        <MultiCourseCompletersTab allEnrollments={deferredCounted} filteredEnrollments={inPeriod} onOpenStudent={setSelectedStudent} />
+                        <MultiCourseCompletersTab
+                            allEnrollments={deferredAllReportable}
+                            filteredEnrollments={inPeriodAllCourses}
+                            employmentStatuses={employmentStatuses}
+                            onOpenStudent={student => {
+                                if (onOpenStudentDetail) {
+                                    onOpenStudentDetail(student.id);
+                                } else {
+                                    setSelectedStudent(student);
+                                }
+                            }}
+                        />
                     </Suspense>
                 )}
             </div>
@@ -280,7 +359,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                         onClose={() => setReportOpen(false)}
                         insights={insights}
                         narrative={narrative}
-                        courseName={courseName}
+                        courseName={scopeLabel}
                     />
                 </Suspense>
             )}
@@ -290,6 +369,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                 onClose={() => setDrillDown(prev => ({ ...prev, isOpen: false }))}
                 title={drillDown.title}
                 data={drillDown.data}
+                employmentStatuses={employmentStatuses}
                 actions={drillRunKey && (
                     <Button
                         variant={drillRunIgnored ? 'brand-soft' : 'secondary'}

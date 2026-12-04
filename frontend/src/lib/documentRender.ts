@@ -1489,7 +1489,9 @@ export function planArchivePaths(options: {
     includeExcel: boolean;
     excelColumnCount?: number;
     context?: DocContext;
+    outputFormat?: 'docx' | 'pdf';
 }): PlannedArchiveTree {
+    const ext = options.outputFormat === 'pdf' ? 'pdf' : 'docx';
     const people = sortBySurname(options.enrollments.filter(e => e.students));
     const hasPeople = people.length > 0;
     const combinedOn = options.combined && hasPeople && options.templateNames.length > 0;
@@ -1505,7 +1507,7 @@ export function planArchivePaths(options: {
         const files: string[] = [];
         for (const e of people) {
             const s = e.students!;
-            const file = `${safeFileName(s.first_name || '')}_${safeFileName(s.last_name || '')}.docx`;
+            const file = `${safeFileName(s.first_name || '')}_${safeFileName(s.last_name || '')}.${ext}`;
             const full = uniquePath(usedPaths, `${folderName}/${file}`);
             files.push(full.slice(folderName.length + 1));
         }
@@ -1516,7 +1518,7 @@ export function planArchivePaths(options: {
         const files: string[] = [];
         for (const e of people) {
             const s = e.students!;
-            const file = `${safeFileName(s.first_name || '')}_${safeFileName(s.last_name || '')}.docx`;
+            const file = `${safeFileName(s.first_name || '')}_${safeFileName(s.last_name || '')}.${ext}`;
             const full = uniquePath(usedPaths, `${COMBINED_FOLDER}/${file}`);
             files.push(full.slice(COMBINED_FOLDER.length + 1));
         }
@@ -1527,7 +1529,7 @@ export function planArchivePaths(options: {
     if (hasPeople && options.includeAttendance) {
         const pages = Math.max(1, Math.ceil(people.length / ATTENDANCE_SLOTS));
         topFiles.push({
-            name: uniquePath(usedPaths, 'Attendance_Sheet.docx'),
+            name: uniquePath(usedPaths, `Attendance_Sheet.${ext}`),
             kind: 'attendance',
             note: pages > 1 ? `${pages} pages in 1 file` : undefined,
         });
@@ -1537,7 +1539,7 @@ export function planArchivePaths(options: {
         for (let i = 0; i < pages; i++) {
             const suffix = pages > 1 ? `_${i + 1}_of_${pages}` : '';
             topFiles.push({
-                name: uniquePath(usedPaths, `Address_Labels${suffix}.docx`),
+                name: uniquePath(usedPaths, `Address_Labels${suffix}.${ext}`),
                 kind: 'labels',
             });
         }
@@ -1548,8 +1550,8 @@ export function planArchivePaths(options: {
             const run = courseRun(group, options.context?.sessions);
             const course = group[0].courses?.name || 'Course';
             const name = groups.length === 1
-                ? 'SICAP_Course_Form.docx'
-                : `SICAP_${safeFileName(course, 'Course')}_${run.last ? formatDateDMY(run.last).replace(/\//g, '-') : 'no_date'}.docx`;
+                ? `SICAP_Course_Form.${ext}`
+                : `SICAP_${safeFileName(course, 'Course')}_${run.last ? formatDateDMY(run.last).replace(/\//g, '-') : 'no_date'}.${ext}`;
             const pages = Math.max(1, Math.ceil(group.length / SICAP_SLOTS));
             topFiles.push({
                 name: uniquePath(usedPaths, name),

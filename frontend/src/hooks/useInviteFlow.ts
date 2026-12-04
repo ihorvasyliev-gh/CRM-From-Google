@@ -1,14 +1,24 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import type { EnrollmentRow } from './useEnrollments';
-import { daysBetween, formatDateLong, formatDateLongWithWeekday, normalizeDateList, todayISO } from '../lib/dateUtils';
-import { buildEmailBodyHtml, buildEmailSubject } from '../lib/emailTemplates';
+import { daysBetween, formatDateLong, formatDateLongWithWeekday, formatDayDateShort, normalizeDateList, todayISO } from '../lib/dateUtils';
+import {
+    buildEmailBodyHtml,
+    buildEmailSubject,
+    buildInviteFollowUpHtml,
+    buildInviteFollowUpSubject,
+    buildRescheduleNoticeHtml,
+    buildRescheduleNoticeSubject,
+} from '../lib/emailTemplates';
 import { fullName, getCoursePill, type CourseEmailInfo } from '../lib/types';
 import { takeEnrollmentSnapshot } from '../lib/enrollmentStatus';
-import { undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
-import type { ShowToast } from '../lib/toast';
+import { registerBoardUndo, undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
+import type { ShowToast, ToastData } from '../lib/toast';
+import { setReminderSentStatus } from '../lib/reminders';
 import { fetchOptedOutEmails, partitionByOptOut, skippedNote } from '../lib/emailOptOut';
+import { formatWhatsAppInviteMessage } from '../lib/contactUtils';
+import { getInviteDeadline, formatTimeLeft } from '../lib/inviteDeadline';
 import {
     emptySession, normalizeSession, SESSION_COLUMNS, sessionDays, sessionFromRow, sessionHasSchedule, sessionToRow, subjectDateLabel,
     type CourseSession,
@@ -115,7 +125,8 @@ async function copyHtmlAndOpenDraft(
     emails: (string | null | undefined)[],
     subject: string,
     note: string,
-    showToast: ShowToast
+    showToast: ShowToast,
+    toastOptions?: Pick<ToastData, 'action' | 'duration'>,
 ) {
     let copied = true;
     try {
@@ -136,16 +147,28 @@ async function copyHtmlAndOpenDraft(
     });
 
     if (!openedDirectly) {
-        showToast(`Too many recipients for a single mailto link — opened batch & webmail helper${note}`, 'info');
+        const msg = `Too many recipients for a single mailto link — opened batch & webmail helper${note}`;
+        if (toastOptions) showToast(msg, 'info', toastOptions);
+        else showToast(msg, 'info');
     } else if (copied) {
-        showToast(`HTML template copied! Press Ctrl+V in your email client.${note}`, 'success');
+        const msg = `HTML template copied! Press Ctrl+V in your email client.${note}`;
+        if (toastOptions) showToast(msg, 'success', toastOptions);
+        else showToast(msg, 'success');
     } else {
-        showToast('Could not copy HTML to clipboard.', 'error');
+        if (toastOptions) showToast('Could not copy HTML to clipboard.', 'error', toastOptions);
+        else showToast('Could not copy HTML to clipboard.', 'error');
     }
 }
 
 function noEmailNote(count: number): string {
     return count > 0 ? ` · ${count} without email skipped` : '';
+}
+
+export interface ReminderSentTarget {
+    courseId: string;
+    courseName: string;
+    date: string;
+    dayBefore: boolean;
 }
 
 /**
@@ -155,7 +178,8 @@ function noEmailNote(count: number): string {
  */
 export async function sendReminderEmail(
     selected: EnrollmentRow[],
-    showToast: ShowToast
+    showToast: ShowToast,
+    onMarkSent?: (target: ReminderSentTarget) => void,
 ): Promise<boolean> {
     const confirmed = selected.filter(e => e.status === 'confirmed');
     if (confirmed.length === 0) {
@@ -201,7 +225,8 @@ export async function sendReminderEmail(
     const courseName = getCoursePill(first);
     const [courseInfo, session] = await Promise.all([fetchCourseInfo(first.course_id), fetchSession(first.course_id, date)]);
     // Multi-day courses are reminded about before their first day (the date they are kept under)
-    const kind = date && daysBetween(todayISO(), date) === 1 ? 'reminder_tomorrow' : 'reminder';
+    const dayBefore = Boolean(date && daysBetween(todayISO(), date) === 1);
+    const kind = dayBefore ? 'reminder_tomorrow' : 'reminder';
     const htmlBody = buildEmailBodyHtml(courseName, date ? formatDateLongWithWeekday(date) : '', undefined, undefined, undefined, Boolean(first.courses?.requires_english), kind, courseInfo, session ? [session] : null);
 
     const notConfirmed = selected.length - confirmed.length;
@@ -210,7 +235,164 @@ export async function sendReminderEmail(
         + (notConfirmed ? ` · ${notConfirmed} not confirmed skipped` : '')
         + (kind === 'reminder_tomorrow' ? ' · course is tomorrow — day-before text used' : '');
     const subjectDate = session ? subjectDateLabel([session]) : date ? formatDateLong(date) : '';
-    await copyHtmlAndOpenDraft(htmlBody, allowed.map(e => e.students?.email), buildEmailSubject(courseName, subjectDate, undefined, kind), note, showToast);
+    const markTarget = onMarkSent && first.course_id && date
+        ? { courseId: first.course_id, courseName, date, dayBefore }
+        : null;
+    await copyHtmlAndOpenDraft(
+        htmlBody,
+        allowed.map(e => e.students?.email),
+        buildEmailSubject(courseName, subjectDate, undefined, kind),
+        note,
+        showToast,
+        markTarget
+            ? {
+                duration: 9000,
+                action: {
+                    label: 'Mark reminder sent',
+                    kind: 'default',
+                    onClick: () => onMarkSent?.(markTarget),
+                },
+            }
+            : undefined,
+    );
+    return true;
+}
+
+/**
+ * Gentle follow-up email for invited people who haven't responded yet.
+ * Reuses/creates their /c/:token link and leaves `invited_at` untouched.
+ */
+export async function sendFollowUpEmail(selected: EnrollmentRow[], showToast: ShowToast): Promise<boolean> {
+    const invited = selected.filter(e => e.status === 'invited');
+    if (invited.length === 0) {
+        showToast('Follow-up emails go to invited people — none selected.', 'error');
+        return false;
+    }
+    const datesOf = (e: EnrollmentRow) => {
+        const list = e.invited_dates?.length
+            ? normalizeDateList(e.invited_dates.map(d => d.split('T')[0]))
+            : e.invited_date
+                ? [e.invited_date.split('T')[0]]
+                : [];
+        return list;
+    };
+    const keys = new Set(invited.map(e => `${e.course_id}|${datesOf(e).join(',')}`));
+    if (keys.size > 1) {
+        showToast('Select invited people from one course and the same invited date(s) to send a follow-up.', 'error');
+        return false;
+    }
+    const first = invited[0];
+    const dates = datesOf(first);
+    if (!first.course_id || dates.length === 0) {
+        showToast('No invited course date found for the selected enrollment(s).', 'error');
+        return false;
+    }
+
+    const withEmail = invited.filter(e => !!e.students?.email?.trim());
+    const missingEmailCount = invited.length - withEmail.length;
+    if (withEmail.length === 0) {
+        showToast('None of the selected invited people have an email address.', 'error');
+        return false;
+    }
+
+    let optedOut: Set<string>;
+    try {
+        optedOut = await fetchOptedOutEmails(withEmail.map(e => e.students?.email));
+    } catch (err) {
+        console.error('Failed to check the unsubscribe list:', err);
+        showToast('Could not check the unsubscribe list. Please try again.', 'error');
+        return false;
+    }
+    const { allowed, skipped } = partitionByOptOut(withEmail, e => e.students?.email, optedOut);
+    if (allowed.length === 0) {
+        showToast('Everyone selected has unsubscribed or has no email — no follow-up sent.', 'error');
+        return false;
+    }
+
+    const confirmLink = await createConfirmLink(first.course_id, dates);
+    if (!confirmLink) {
+        showToast('Could not create the confirmation link.', 'error');
+        return false;
+    }
+    const [courseInfo, ...fetchedSessions] = await Promise.all([
+        fetchCourseInfo(first.course_id),
+        ...dates.map(d => fetchSession(first.course_id, d)),
+    ]);
+    const sessions = dates.map((d, i) => fetchedSessions[i] ?? emptySession(d));
+    const courseName = getCoursePill(first);
+    const subjectDate = subjectDateLabel(sessions);
+
+    // Compute remaining deadline label from the first person if still active
+    const deadline = getInviteDeadline(first.invited_at, first.response_days, Date.now());
+    const remainingLabel = deadline && !deadline.isExpired ? formatTimeLeft(deadline.remainingMs) : undefined;
+
+    const htmlBody = buildInviteFollowUpHtml(
+        courseName,
+        dates.map(formatDateLongWithWeekday),
+        confirmLink,
+        remainingLabel,
+        courseInfo,
+        sessions,
+    );
+    const notInvited = selected.length - invited.length;
+    const note = skippedNote(skipped.length)
+        + noEmailNote(missingEmailCount)
+        + (notInvited ? ` · ${notInvited} not invited skipped` : '');
+
+    await copyHtmlAndOpenDraft(
+        htmlBody,
+        allowed.map(e => e.students?.email),
+        buildInviteFollowUpSubject(courseName, subjectDate),
+        note,
+        showToast,
+    );
+    return true;
+}
+
+/**
+ * Sends a reschedule notice email to confirmed participants whose course date changed.
+ */
+export async function sendRescheduleNoticeEmail(
+    people: EnrollmentRow[],
+    oldDate: string | null,
+    newDate: string,
+    showToast: ShowToast,
+): Promise<boolean> {
+    if (people.length === 0 || !newDate) return false;
+    const withEmail = people.filter(e => !!e.students?.email?.trim());
+    const missingEmailCount = people.length - withEmail.length;
+    if (withEmail.length === 0) {
+        showToast('No email addresses on file for these participants.', 'error');
+        return false;
+    }
+    let optedOut: Set<string>;
+    try {
+        optedOut = await fetchOptedOutEmails(withEmail.map(e => e.students?.email));
+    } catch {
+        showToast('Could not check the unsubscribe list.', 'error');
+        return false;
+    }
+    const { allowed, skipped } = partitionByOptOut(withEmail, e => e.students?.email, optedOut);
+    if (allowed.length === 0) {
+        showToast('Everyone selected has unsubscribed from emails.', 'error');
+        return false;
+    }
+    const first = allowed[0];
+    const courseName = getCoursePill(first);
+    const session = await fetchSession(first.course_id, newDate);
+    const htmlBody = buildRescheduleNoticeHtml(
+        courseName,
+        oldDate ? formatDayDateShort(oldDate) : null,
+        formatDateLongWithWeekday(newDate),
+        session,
+    );
+    await copyHtmlAndOpenDraft(
+        htmlBody,
+        allowed.map(e => e.students?.email),
+        buildRescheduleNoticeSubject(courseName, formatDateLong(newDate)),
+        skippedNote(skipped.length) + noEmailNote(missingEmailCount),
+        showToast,
+    );
     return true;
 }
 
@@ -259,7 +441,18 @@ export function useInviteFlow({
     const [scheduleSupported, setScheduleSupported] = useState(true);
     const [submitting, setSubmitting] = useState(false);
     const [reminding, setReminding] = useState(false);
+    const [followingUp, setFollowingUp] = useState(false);
     const [copyingLink, setCopyingLink] = useState(false);
+    const [copyingWhatsApp, setCopyingWhatsApp] = useState(false);
+    const [targetCourseInfo, setTargetCourseInfo] = useState<CourseEmailInfo | null>(null);
+    const [lastInviteEmail, setLastInviteEmail] = useState<{
+        courseName: string;
+        subject: string;
+        htmlBody: string;
+        emails: (string | null | undefined)[];
+    } | null>(null);
+
+    const fetchSeqRef = useRef(0);
 
     /** The course's upcoming dates; the next one is preselected unless a date was preset or picked meanwhile. */
     function showSavedDates(upcoming: string[], keepPreset = false) {
@@ -270,6 +463,10 @@ export function useInviteFlow({
     }
 
     async function fetchCourseDates(courseId: string, keepPreset = false) {
+        const seq = ++fetchSeqRef.current;
+        if (courseId !== targetCourseId) {
+            setSavedInviteDates([]);
+        }
         setTargetCourseId(courseId);
         const today = todayISO();
         const { data, error } = await supabase
@@ -277,6 +474,7 @@ export function useInviteFlow({
             .select(SESSION_COLUMNS)
             .eq('course_id', courseId)
             .order('invite_date', { ascending: true });
+        if (seq !== fetchSeqRef.current) return;
         if (error) {
             console.warn('Course date schedules unavailable (is migration 79 applied?):', error);
             setScheduleSupported(false);
@@ -286,6 +484,7 @@ export function useInviteFlow({
                 .eq('course_id', courseId)
                 .gte('invite_date', today)
                 .order('invite_date', { ascending: true });
+            if (seq !== fetchSeqRef.current) return;
             showSavedDates(plain ? plain.map((d: { invite_date: string }) => d.invite_date) : [], keepPreset);
             return;
         }
@@ -407,6 +606,18 @@ export function useInviteFlow({
             : normalizeDateList([...prev, date]));
     }
 
+    const handleToggleMultiDate = useCallback((enabled: boolean) => {
+        setMultiDate(enabled);
+        if (enabled) {
+            setInviteDates(prev => (prev.length === 0 && inviteDate ? [inviteDate] : prev));
+        } else {
+            setInviteDates(prev => {
+                if (prev.length > 0) setInviteDate(prev[0]);
+                return prev;
+            });
+        }
+    }, [inviteDate]);
+
     // The dates the invitation will offer: one in single mode, 2+ in multi-date mode
     const selectedDates = multiDate ? inviteDates : (inviteDate ? [inviteDate] : []);
     const selectedSessions = scheduleSupported ? selectedDates.map(d => normalizeSession(sessionFor(d))) : [];
@@ -501,10 +712,14 @@ export function useInviteFlow({
             const who = invited.length === 1 ? (fullName(invited[0].students) || '1 enrollment') : `${data.ids.length} enrollment(s)`;
             const message = `${who} → invited${kept}`;
             if (invited.length === 0) showToast(message, 'success');
-            else showToast(message, 'success', {
-                action: { label: 'Undo', onClick: () => { void undoInvite(invited); } },
-                duration: UNDO_TOAST_MS,
-            });
+            else {
+                const runUndo = () => { void undoInvite(invited); };
+                registerBoardUndo(runUndo, UNDO_TOAST_MS);
+                showToast(message, 'success', {
+                    action: { label: 'Undo', kind: 'undo', onClick: runUndo },
+                    duration: UNDO_TOAST_MS,
+                });
+            }
         },
         onError: (_err, variables, context) => {
             if (context?.previousEnrollments) {
@@ -595,10 +810,13 @@ export function useInviteFlow({
 
             const requiresEnglish = Boolean(first?.courses?.requires_english);
             const htmlBody = buildEmailBodyHtml(courseName, dates.map(formatDateLongWithWeekday), confirmLink, undefined, responseDays, requiresEnglish, 'invite', courseInfo, sessions);
+            const subject = buildEmailSubject(courseName, dateFormatted);
+            const recipientEmails = recipients.map(e => e.students?.email);
+            setLastInviteEmail({ courseName, subject, htmlBody, emails: recipientEmails });
             await copyHtmlAndOpenDraft(
                 htmlBody,
-                recipients.map(e => e.students?.email),
-                buildEmailSubject(courseName, dateFormatted),
+                recipientEmails,
+                subject,
                 skippedNote(skipped.length) + noEmailNote(missingEmailCount) + keptNote,
                 showToast,
             );
@@ -607,6 +825,28 @@ export function useInviteFlow({
             setSubmitting(false);
         }
     }
+
+    /** Re-copies HTML & opens draft for the most recently sent invitation without re-mutating invited_at. */
+    async function reopenLastInviteEmail() {
+        if (!lastInviteEmail) return;
+        await copyHtmlAndOpenDraft(
+            lastInviteEmail.htmlBody,
+            lastInviteEmail.emails,
+            lastInviteEmail.subject,
+            '',
+            showToast,
+        );
+    }
+
+    const dismissLastInviteEmail = useCallback(() => setLastInviteEmail(null), []);
+
+    /** Lazily fetches course email text when the user expands the live Email Preview in InviteDateModal. */
+    const loadPreviewCourseInfo = useCallback(async () => {
+        const courseId = targetCourseId ?? inviteDateTarget?.people[0]?.course_id;
+        if (!courseId) return;
+        const info = await fetchCourseInfo(courseId);
+        setTargetCourseInfo(info);
+    }, [targetCourseId, inviteDateTarget]);
 
     /** Creates a short confirmation link for the chosen date(s) and copies it (handy for WhatsApp/SMS). */
     async function handleCopyConfirmLink(): Promise<boolean> {
@@ -634,14 +874,101 @@ export function useInviteFlow({
         }
     }
 
+    /** Copies a ready-to-send WhatsApp/SMS invitation message with course, dates, time, venue, deadline & /c/:token link. */
+    async function handleCopyWhatsAppMessage(): Promise<boolean> {
+        if (!inviteDateTarget || !canInvite || copyingWhatsApp) return false;
+        setCopyingWhatsApp(true);
+        try {
+            const dates = normalizeDateList(selectedDates);
+            const first = inviteDateTarget.people[0];
+            const courseId = targetCourseId ?? first?.course_id;
+            const courseName = first ? getCoursePill(first) : 'Course';
+            await persistInviteDates(courseId, dates, selectedSessions);
+            const confirmLink = await createConfirmLink(courseId, dates);
+            if (!confirmLink) {
+                showToast('Could not create the confirmation link.', 'error');
+                return false;
+            }
+            const sessions = selectedSessions.length > 0 ? selectedSessions : dates.map(emptySession);
+            const msg = formatWhatsAppInviteMessage({
+                courseName,
+                dates,
+                sessions,
+                responseDays,
+                confirmLink,
+            });
+            await navigator.clipboard.writeText(msg);
+            queryClient.invalidateQueries({ queryKey: COURSE_SESSIONS_QUERY_KEY });
+            showToast('WhatsApp/SMS invitation message copied!', 'success');
+            return true;
+        } catch (err) {
+            console.error('Failed to copy WhatsApp message:', err);
+            showToast('Could not copy WhatsApp message.', 'error');
+            return false;
+        } finally {
+            setCopyingWhatsApp(false);
+        }
+    }
+
+    /** Copies a short /c/:token link directly for a course + date(s) cohort (used from date-group headers & StudentDetail). */
+    const handleCopyCohortConfirmLink = useCallback(async (courseId: string, dates: string[]): Promise<string | null> => {
+        const cleanDates = normalizeDateList(dates);
+        if (!courseId || cleanDates.length === 0) return null;
+        try {
+            const confirmLink = await createConfirmLink(courseId, cleanDates);
+            if (!confirmLink) {
+                showToast('Could not create confirmation link.', 'error');
+                return null;
+            }
+            await navigator.clipboard.writeText(confirmLink);
+            showToast('Confirmation link copied!', 'success');
+            return confirmLink;
+        } catch (err) {
+            console.error('Failed to copy cohort confirm link:', err);
+            showToast('Could not copy confirmation link.', 'error');
+            return null;
+        }
+    }, [showToast]);
+
     /** Remind the selected confirmed people that their course is coming up. */
     async function handleSendReminder(ids: string[]) {
         if (reminding) return;
         setReminding(true);
         try {
-            if (await sendReminderEmail(enrollments.filter(e => ids.includes(e.id)), showToast)) clearSelection();
+            const onMarkSent = ({ courseId, courseName, date, dayBefore }: ReminderSentTarget) => {
+                void setReminderSentStatus(queryClient, courseId, date, dayBefore, true).then(res => {
+                    if (!res.ok) {
+                        showToast(`Could not save reminder status (is migration ${res.migration} applied?)`, 'error');
+                        return;
+                    }
+                    showToast(`Marked ${courseName} reminder as sent`, 'success', {
+                        duration: 8000,
+                        action: {
+                            label: 'Undo',
+                            kind: 'undo',
+                            onClick: () => {
+                                void setReminderSentStatus(queryClient, courseId, date, dayBefore, false).then(r => {
+                                    if (r.ok) showToast('Reminder restored to pending', 'info');
+                                });
+                            },
+                        },
+                    });
+                });
+            };
+            if (await sendReminderEmail(enrollments.filter(e => ids.includes(e.id)), showToast, onMarkSent)) clearSelection();
         } finally {
             setReminding(false);
+        }
+    }
+
+    /** Gentle follow-up email for invited people without resetting their invited_at deadline. */
+    async function handleSendFollowUp(ids: string[]) {
+        if (followingUp) return;
+        setFollowingUp(true);
+        try {
+            if (await sendFollowUpEmail(enrollments.filter(e => ids.includes(e.id)), showToast)) clearSelection();
+        } finally {
+            setFollowingUp(false);
         }
     }
 
@@ -651,14 +978,17 @@ export function useInviteFlow({
         inviteDate,
         setInviteDate,
         multiDate,
-        setMultiDate,
+        setMultiDate: handleToggleMultiDate,
         inviteDates,
         toggleInviteDate,
         selectedDates,
+        selectedSessions,
         canInvite,
         submitting,
         reminding,
+        followingUp,
         copyingLink,
+        copyingWhatsApp,
         scheduleSupported,
         scheduleError,
         sessionFor,
@@ -668,14 +998,22 @@ export function useInviteFlow({
         setResponseDays,
         savedInviteDates,
         targetCourseId,
+        targetCourseInfo,
         targetMaxCapacity,
+        lastInviteEmail,
+        loadPreviewCourseInfo,
+        reopenLastInviteEmail,
+        dismissLastInviteEmail,
         fetchCourseDates,
         getDateStats,
         openInviteModal,
         handleInviteWithDate,
         handleInviteAndEmail,
         handleCopyConfirmLink,
-        handleSendReminder
+        handleCopyWhatsAppMessage,
+        handleCopyCohortConfirmLink,
+        handleSendReminder,
+        handleSendFollowUp,
     };
 }
 

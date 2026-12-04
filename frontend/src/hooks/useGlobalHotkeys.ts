@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { isAnyModalOpen } from './useModalBehavior';
 
 interface HotkeyActions {
-    /** Tab keys for 1–9 (admin) or 1–4 (viewer), in order */
+    /** Tab keys for 1–9 (admin) or 1–5 (viewer), in order */
     tabKeys: readonly string[];
     /** Viewers can't add students */
     canAddStudent: boolean;
@@ -11,14 +11,16 @@ interface HotkeyActions {
     toggleShortcuts: () => void;
     openAddStudent: () => void;
     openAddEnrollment: () => void;
+    openQuickTodo?: () => void;
+    openApprovals?: () => void;
     toggleDarkMode: () => void;
     toggleDensity: () => void;
 }
 
 /**
  * App-wide keyboard shortcuts: Ctrl/⌘+K palette, ? shortcuts, / page search, N add student, E add enrollment,
- * number keys for tabs, Ctrl/⌘+Shift+D theme, Ctrl/⌘+Shift+C density. Letter and number keys
- * are ignored while typing or while a modal is open, so they can't act "behind" it.
+ * T quick To-Do, A pending approvals, number keys for tabs, Ctrl/⌘+Shift+D theme, Ctrl/⌘+Shift+C density.
+ * Letter and number keys are ignored while typing or while a modal is open, so they can't act "behind" it.
  */
 export function useGlobalHotkeys(enabled: boolean, actions: HotkeyActions) {
     // The listener is attached once per `enabled` and always calls the latest actions
@@ -87,6 +89,20 @@ export function useGlobalHotkeys(enabled: boolean, actions: HotkeyActions) {
                         .find(el => el.offsetParent !== null || el.getClientRects().length > 0);
                     if (pageButton) pageButton.click();
                     else a.openAddEnrollment();
+                    return;
+                }
+
+                // T -> Quick Team To-Do modal (from any page)
+                if (a.canAddStudent && a.openQuickTodo && (e.key === 't' || e.key === 'T') && plain) {
+                    e.preventDefault();
+                    a.openQuickTodo();
+                    return;
+                }
+
+                // A -> Pending Approvals modal
+                if (a.canAddStudent && a.openApprovals && (e.key === 'a' || e.key === 'A') && plain) {
+                    e.preventDefault();
+                    a.openApprovals();
                     return;
                 }
 

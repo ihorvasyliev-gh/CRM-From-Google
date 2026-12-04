@@ -62,6 +62,9 @@ export default function KeyboardShortcutsModal({ open, onClose, isViewer = false
             shortcuts: [
                 { keys: ['N'], description: 'Add new student' },
                 { keys: ['E'], description: 'Add new enrollment (on the board: for the course it is filtered to)' },
+                { keys: ['T'], description: 'Quick Team To-Do (without leaving the current page)' },
+                { keys: ['A'], description: 'Open Pending Approvals' },
+                { keys: shortcutKeys('Mod', 'Z'), description: 'Undo the last status move on the board (while Undo toast is active)' },
                 { keys: shortcutKeys('Mod', 'Shift', 'D'), description: 'Toggle Theme (Dark / Light)' },
                 { keys: shortcutKeys('Mod', 'Shift', 'C'), description: 'Toggle Density (Compact / Comfortable)' },
             ],

@@ -1,9 +1,11 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import {
     CheckCircle,
     Loader2,
     GraduationCap,
+    Info,
+    Languages,
     Users,
     Calendar,
     CalendarX,
@@ -11,10 +13,10 @@ import {
 } from 'lucide-react';
 import { isMultiDay, sessionFromRow, sessionHasSchedule, type CourseSession } from '../lib/courseSessions';
 import { emailProblem } from '../lib/emailValidation';
+import { sanitizePublicCourseHtml, useOrgContact } from '../lib/orgContact';
 import { fullName } from '../lib/types';
 import {
     ContactFooter,
-    ORGANIZER_EMAIL,
     PublicAlert,
     PublicCardHeader,
     PublicEmailField,
@@ -73,10 +75,14 @@ function optionCardCls(selected: boolean, disabled = false) {
 }
 
 export default function ConfirmationPage() {
+    const orgContact = useOrgContact();
     const [state, setState] = useState<PageState>('loading');
     const [courseName, setCourseName] = useState('');
     const [courseId, setCourseId] = useState('');
     const [courseDate, setCourseDate] = useState('');
+    const [courseDescription, setCourseDescription] = useState('');
+    const [courseDetails, setCourseDetails] = useState('');
+    const [requiresEnglish, setRequiresEnglish] = useState(false);
     const [email, setEmail] = useState('');
     const [resultMessage, setResultMessage] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -99,6 +105,10 @@ export default function ConfirmationPage() {
     // Time, place and days of each offered date (empty when none are set)
     const [sessions, setSessions] = useState<Record<string, CourseSession>>({});
     const anyMultiDay = Object.values(sessions).some(isMultiDay);
+
+    const safeDescriptionHtml = useMemo(() => sanitizePublicCourseHtml(courseDescription), [courseDescription]);
+    const safeDetailsHtml = useMemo(() => sanitizePublicCourseHtml(courseDetails), [courseDetails]);
+    const hasCourseInfo = Boolean(safeDescriptionHtml || safeDetailsHtml);
 
     // Guard against double-click race conditions
     const submittingRef = useRef(false);
@@ -170,6 +180,9 @@ export default function ConfirmationPage() {
             const row = data[0];
             setCourseId(row.course_id);
             setCourseName(row.course_name);
+            setCourseDescription(typeof row.course_description === 'string' ? row.course_description : '');
+            setCourseDetails(typeof row.course_details === 'string' ? row.course_details : '');
+            setRequiresEnglish(Boolean(row.requires_english));
             const offered: string[] = Array.isArray(row.course_dates)
                 ? [...new Set<string>(row.course_dates.filter(Boolean))].sort()
                 : [];
@@ -201,7 +214,11 @@ export default function ConfirmationPage() {
                 setState('invalid');
                 return;
             }
-            setCourseName(data[0].course_name);
+            const row = data[0];
+            setCourseName(row.course_name);
+            setCourseDescription(typeof row.course_description === 'string' ? row.course_description : '');
+            setCourseDetails(typeof row.course_details === 'string' ? row.course_details : '');
+            setRequiresEnglish(Boolean(row.requires_english));
             const isFull = await fetchCapacity(id, date);
             setState(isFull ? 'full' : 'form');
         } catch (err) {
@@ -391,7 +408,16 @@ export default function ConfirmationPage() {
                     return;
                 }
                 if (data && data.success) {
-                    setResultMessage(data.message || 'Your attendance has been confirmed! We look forward to seeing you.');
+                    const confirmedPerson = typeof data.student_name === 'string' && data.student_name.trim()
+                        ? data.student_name.trim()
+                        : students?.[0]
+                            ? fullName(students[0])
+                            : '';
+                    const baseMessage = data.message || 'Your attendance has been confirmed! We look forward to seeing you.';
+                    const messageWithName = confirmedPerson && !baseMessage.toLowerCase().includes(confirmedPerson.toLowerCase())
+                        ? `Confirmed for ${confirmedPerson}. ${baseMessage}`
+                        : baseMessage;
+                    setResultMessage(messageWithName);
                     await loadConfirmedSession(trimmedEmail, students?.[0]?.student_id ?? null);
                     goTo('success');
                 } else if (data?.code === 'course_full') {
@@ -467,7 +493,16 @@ export default function ConfirmationPage() {
                 return;
             }
             if (data?.success) {
-                setResultMessage(data.message || 'You have a place on this course. We look forward to seeing you!');
+                const confirmedPerson = typeof data.student_name === 'string' && data.student_name.trim()
+                    ? data.student_name.trim()
+                    : typeof data.first_name === 'string' && data.first_name.trim()
+                        ? `${data.first_name}${data.last_name ? ` ${data.last_name}` : ''}`.trim()
+                        : '';
+                const baseMessage = data.message || 'You have a place on this course. We look forward to seeing you!';
+                const messageWithName = confirmedPerson && !baseMessage.toLowerCase().includes(confirmedPerson.toLowerCase())
+                    ? `Confirmed for ${confirmedPerson}. ${baseMessage}`
+                    : baseMessage;
+                setResultMessage(messageWithName);
                 await loadConfirmedSession(trimmedEmail, null);
                 goTo('success');
             } else {
@@ -527,7 +562,7 @@ export default function ConfirmationPage() {
                 const note = results.every(r => r.success)
                     ? ' We look forward to seeing you!'
                     : results.some(r => r.code === 'course_full')
-                        ? ` Unfortunately the course filled up before everyone could be confirmed — please email ${ORGANIZER_EMAIL} about the next course.`
+                        ? ` Unfortunately the course filled up before everyone could be confirmed — please email ${orgContact.organizerEmail} about the next course.`
                         : '';
                 setResultMessage(`Attendance confirmed for: ${confirmedNames}.${note}`);
                 await loadConfirmedSession(trimmedEmail, results.find(r => r.success)?.id ?? null);
@@ -547,7 +582,7 @@ export default function ConfirmationPage() {
     }
 
     function handleCopyCoordinatorEmail() {
-        Promise.resolve(navigator.clipboard?.writeText(ORGANIZER_EMAIL)).catch(() => {});
+        Promise.resolve(navigator.clipboard?.writeText(orgContact.organizerEmail)).catch(() => {});
         setCopiedCoordinatorEmail(true);
         setTimeout(() => setCopiedCoordinatorEmail(false), 2000);
     }
@@ -556,8 +591,8 @@ export default function ConfirmationPage() {
     function coordinatorMailto(subjectPrefix: string, message: string): string {
         const subject = `${subjectPrefix}: ${courseName || 'Course'}`;
         const emailLine = email.trim() ? `Registered email: ${email.trim()}\n` : '';
-        const body = `Hello Igor,\n\n${message}\n\n${emailLine}Thank you!`;
-        return `mailto:${ORGANIZER_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        const body = `Hello ${orgContact.organizerName},\n\n${message}\n\n${emailLine}Thank you!`;
+        return `mailto:${orgContact.organizerEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     }
 
     const getRescheduleMailtoUrl = () => coordinatorMailto('Waiting list / Reschedule',
@@ -608,6 +643,32 @@ export default function ConfirmationPage() {
                     </PublicCardHeader>
 
                     <div className="p-5 sm:p-6 space-y-5">
+                        {requiresEnglish && (
+                            <div className="p-3 rounded-xl bg-warning/10 border border-warning/30 text-xs text-primary flex items-start gap-2.5 leading-relaxed">
+                                <Languages size={15} className="text-status-requested shrink-0 mt-0.5" aria-hidden="true" />
+                                <p>
+                                    <strong>English requirement:</strong> This course is delivered in English and requires a good level of spoken and written English.
+                                </p>
+                            </div>
+                        )}
+
+                        {hasCourseInfo && (
+                            <details className="rounded-xl border border-border-subtle bg-surface-elevated/40 p-3.5 text-sm group">
+                                <summary className="flex items-center gap-2 font-semibold text-primary cursor-pointer select-none">
+                                    <Info size={15} className="text-brand-600 dark:text-brand-400 shrink-0" aria-hidden="true" />
+                                    <span>Course details &amp; what to bring</span>
+                                </summary>
+                                <div className="mt-2.5 pt-2.5 border-t border-border-subtle space-y-2.5 text-xs text-secondary leading-relaxed [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4 [&_p+p]:mt-1.5">
+                                    {safeDescriptionHtml && (
+                                        <div dangerouslySetInnerHTML={{ __html: safeDescriptionHtml }} />
+                                    )}
+                                    {safeDetailsHtml && (
+                                        <div dangerouslySetInnerHTML={{ __html: safeDetailsHtml }} />
+                                    )}
+                                </div>
+                            </details>
+                        )}
+
                         {isMultiDate && (
                             <fieldset>
                                 <legend className={publicLabelCls}>
@@ -731,6 +792,7 @@ export default function ConfirmationPage() {
                     courseDate={courseDate}
                     courseDates={courseDates}
                     isMultiDate={isMultiDate}
+                    sessions={sessions}
                     capacity={capacity}
                     email={email}
                     emailError={errors.email}

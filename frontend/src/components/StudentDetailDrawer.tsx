@@ -1,20 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
-    X, Mail, Phone, House, Mailbox, Calendar, Copy, Navigation, Loader2, AlertTriangle, MessageSquare, WifiOff,
+    X, Mail, Phone, House, Mailbox, Calendar, Clock, Copy, MapPin, Navigation, Loader2, AlertTriangle, MessageSquare, WifiOff,
     MessageCircle, ChevronUp, ChevronDown, GraduationCap, ArrowRight, Check,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import DialogLayer from './ui/DialogLayer';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import { toast } from '../lib/toast';
-import { cleanVariant } from '../lib/types';
+import { cleanVariant, fullName } from '../lib/types';
+import { formatTimeRange, sessionFromRow, type SessionDay } from '../lib/courseSessions';
+import { placeHref } from '../lib/maps';
 import { formatDisplayDate } from '../lib/dateUtils';
 import { formatPhoneForWhatsApp, formatPhoneForCall, formatGoogleMapsUrl, formatStudentContactSummary, formatPhoneDisplay } from '../lib/contactUtils';
 import { Avatar, PriorityStar, StatusBadge } from './Viewer/ViewerUI';
 import CompletionRequestModal, { type CompletionTarget } from './Viewer/CompletionRequestModal';
 import { copyText, isCompletable, relativeDay, sessionDate, weekdayDate } from './Viewer/viewerUtils';
-import { fullName } from '../lib/types';
 
 export interface EnrollmentDetail {
     id: string;
@@ -23,6 +24,7 @@ export interface EnrollmentDetail {
     created_at: string;
     invited_at: string | null;
     invited_date: string | null;
+    invited_dates?: string[] | null;
     confirmed_at: string | null;
     confirmed_date: string | null;
     completed_at: string | null;
@@ -34,6 +36,11 @@ export interface EnrollmentDetail {
     completion_rejection_reason?: string | null;
     course_id: string;
     course_name: string;
+    course_archived_at?: string | null;
+    session_start_time?: string | null;
+    session_end_time?: string | null;
+    session_location?: string | null;
+    session_days?: SessionDay[] | null;
     queue_position: number | null;
     notes: string | null;
     is_priority: boolean;
@@ -69,7 +76,7 @@ export interface StudentDetailDrawerProps {
     onNext?: () => void;
     position?: { index: number; total: number };
     /** Opens a course roster (the drawer closes itself first) */
-    onOpenCourse?: (courseId: string) => void;
+    onOpenCourse?: (courseId: string, opts?: { date?: string | null; status?: string | null }) => void;
 }
 
 const STATUS_ORDER: Record<string, number> = { confirmed: 0, invited: 1, requested: 2, completed: 3, rejected: 4, withdrawn: 5 };
@@ -84,19 +91,21 @@ function ageFrom(dob: string | null): number | null {
     return age >= 0 && age < 130 ? age : null;
 }
 
-function QuickAction({ href, onClick, icon, label, tone = 'default', external }: {
-    href?: string | null; onClick?: () => void; icon: React.ReactNode; label: string; tone?: 'default' | 'green' | 'blue'; external?: boolean;
+function QuickAction({ href, onClick, icon, label, tone = 'default', external, disabled }: {
+    href?: string | null; onClick?: () => void; icon: React.ReactNode; label: string; tone?: 'default' | 'green' | 'blue'; external?: boolean; disabled?: boolean;
 }) {
     const tones = {
         default: 'text-primary hover:border-brand-500/40',
         green: 'text-status-confirmed hover:border-emerald-500/40',
         blue: 'text-sky-700 dark:text-sky-300 hover:border-sky-500/40',
     }[tone];
-    const cls = `flex flex-col items-center justify-center gap-1 h-14 rounded-xl bg-surface-elevated/70 border border-border-subtle text-xs font-semibold transition-all active:scale-[0.97] ${tones}`;
-    if (href) {
+    const cls = `flex flex-col items-center justify-center gap-1 h-14 rounded-xl bg-surface-elevated/70 border border-border-subtle text-xs font-semibold transition-all ${
+        disabled ? 'opacity-45 cursor-not-allowed text-muted' : `active:scale-[0.97] ${tones}`
+    }`;
+    if (href && !disabled) {
         return <a href={href} className={cls} {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{icon}{label}</a>;
     }
-    return <button type="button" onClick={onClick} className={cls}>{icon}{label}</button>;
+    return <button type="button" onClick={disabled ? undefined : onClick} disabled={disabled} className={cls}>{icon}{label}</button>;
 }
 
 function InfoField({ icon, label, value, copyValue, action }: {
@@ -271,9 +280,9 @@ export default function StudentDetailDrawer({ studentId, onClose, onPrev, onNext
 
                     {student && (
                         <div className="grid grid-cols-4 gap-2">
-                            <QuickAction href={student.email ? `mailto:${student.email}` : null} icon={<Mail size={16} />} label="Email" />
-                            {call ? <QuickAction href={call} icon={<Phone size={16} />} label="Call" tone="blue" /> : <QuickAction onClick={() => copyText(student.phone, 'Phone')} icon={<Phone size={16} />} label="No phone" />}
-                            {whatsapp ? <QuickAction href={whatsapp} external icon={<MessageCircle size={16} />} label="WhatsApp" tone="green" /> : <QuickAction onClick={() => copyText(student.email, 'Email')} icon={<Copy size={16} />} label="Copy email" />}
+                            <QuickAction href={student.email ? `mailto:${student.email}` : null} disabled={!student.email} icon={<Mail size={16} />} label={student.email ? 'Email' : 'No email'} />
+                            {call ? <QuickAction href={call} icon={<Phone size={16} />} label="Call" tone="blue" /> : <QuickAction disabled icon={<Phone size={16} />} label="No phone" />}
+                            {whatsapp ? <QuickAction href={whatsapp} external icon={<MessageCircle size={16} />} label="WhatsApp" tone="green" /> : <QuickAction onClick={() => copyText(student.email, 'Email')} disabled={!student.email} icon={<Copy size={16} />} label="Copy email" />}
                             <QuickAction onClick={copyCard} icon={<Copy size={16} />} label="Copy card" />
                         </div>
                     )}
@@ -354,14 +363,32 @@ export default function StudentDetailDrawer({ studentId, onClose, onPrev, onNext
                                         const pending = en.completion_request_status === 'pending';
                                         const declined = en.completion_request_status === 'rejected' && en.status !== 'completed';
                                         const session = sessionDate(en);
+                                        const parsedSession = session
+                                            ? sessionFromRow({
+                                                  course_date: session,
+                                                  start_time: en.session_start_time,
+                                                  end_time: en.session_end_time,
+                                                  location: en.session_location,
+                                                  days: en.session_days,
+                                              })
+                                            : null;
+                                        const timeLabel = formatTimeRange(parsedSession?.start_time, parsedSession?.end_time);
+                                        const venue = parsedSession?.location ?? null;
+                                        const venueHref = placeHref(venue);
+                                        const dayCount = parsedSession?.days && parsedSession.days.length > 1 ? parsedSession.days.length : 0;
                                         const canComplete = isCompletable(en.status, en.completion_request_status);
                                         return (
                                             <article key={en.id} className="p-3.5 rounded-xl border border-border-subtle bg-surface-elevated/30 space-y-3">
                                                 <div className="flex items-start justify-between gap-2">
                                                     <div className="min-w-0">
-                                                        <div className="flex items-center gap-1.5">
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
                                                             <h4 className="font-bold text-primary text-sm leading-snug">{en.course_name}</h4>
                                                             {en.is_priority && <PriorityStar />}
+                                                            {en.course_archived_at && (
+                                                                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-surface border border-border-subtle text-muted">
+                                                                    Archived
+                                                                </span>
+                                                            )}
                                                         </div>
                                                         {en.course_variant && (
                                                             <p className="text-xs text-muted mt-0.5">Variant: <span className="font-medium text-primary/80">{cleanVariant(en.course_name, en.course_variant)}</span></p>
@@ -371,11 +398,46 @@ export default function StudentDetailDrawer({ studentId, onClose, onPrev, onNext
                                                 </div>
 
                                                 {session && (
-                                                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-brand-500/5 border border-brand-500/15">
-                                                        <Calendar size={12} className="text-brand-500" />
-                                                        <span className="text-muted">Course day</span>
-                                                        <strong className="text-primary">{weekdayDate(session)}</strong>
-                                                        <span className="text-muted">· {relativeDay(session)}</span>
+                                                    <div className="space-y-1">
+                                                        <div className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-2.5 py-1 rounded-lg text-xs bg-brand-500/5 border border-brand-500/15">
+                                                            <Calendar size={12} className="text-brand-500 shrink-0" />
+                                                            <span className="text-muted">Course day</span>
+                                                            <strong className="text-primary">{weekdayDate(session)}</strong>
+                                                            <span className="text-muted">· {relativeDay(session)}</span>
+                                                            {dayCount > 1 && (
+                                                                <span className="px-1.5 py-0.2 rounded-md text-[11px] font-semibold bg-brand-500/15 text-brand-700 dark:text-brand-300">
+                                                                    {dayCount} days
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {(timeLabel || venue) && (
+                                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted pl-0.5">
+                                                                {timeLabel && (
+                                                                    <span className="inline-flex items-center gap-1 text-primary/85 font-medium">
+                                                                        <Clock size={11} className="text-muted shrink-0" />
+                                                                        {timeLabel}
+                                                                    </span>
+                                                                )}
+                                                                {venue && (
+                                                                    venueHref ? (
+                                                                        <a
+                                                                            href={venueHref}
+                                                                            target="_blank"
+                                                                            rel="noopener noreferrer"
+                                                                            className="inline-flex items-center gap-1 text-brand-600 dark:text-brand-400 hover:underline min-w-0"
+                                                                        >
+                                                                            <MapPin size={11} className="shrink-0" />
+                                                                            <span className="truncate">{venue}</span>
+                                                                        </a>
+                                                                    ) : (
+                                                                        <span className="inline-flex items-center gap-1 min-w-0">
+                                                                            <MapPin size={11} className="shrink-0" />
+                                                                            <span className="truncate">{venue}</span>
+                                                                        </span>
+                                                                    )
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 )}
 
@@ -396,7 +458,11 @@ export default function StudentDetailDrawer({ studentId, onClose, onPrev, onNext
 
                                                 <div className="flex items-center justify-between gap-2 pt-0.5">
                                                     {onOpenCourse ? (
-                                                        <button type="button" onClick={() => onOpenCourse(en.course_id)} className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => onOpenCourse(en.course_id, { date: session, status: en.status })}
+                                                            className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 dark:text-brand-400 hover:underline"
+                                                        >
                                                             Open course <ArrowRight size={12} />
                                                         </button>
                                                     ) : <span />}

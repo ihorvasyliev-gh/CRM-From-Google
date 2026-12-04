@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Braces, CheckSquare, Download, Eraser, Eye, EyeOff, FileText, FileUp, MousePointerClick, ShieldCheck, Type, X } from 'lucide-react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Braces, CheckSquare, Download, Eraser, Eye, EyeOff, FileText, FileUp, FolderPlus, MousePointerClick, ShieldCheck, Type, X } from 'lucide-react';
 import Card from '../ui/Card';
 import Badge from '../ui/Badge';
+import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import FileDropzone from '../ui/FileDropzone';
 import { Segmented } from '../ui/Tabs';
 import { ErrorState } from '../ui/States';
-import { toast } from '../../lib/toast';
+import { fieldCls } from '../ui/styles';
+import { notify, toast } from '../../lib/toast';
 import { downloadBlob } from '../../lib/download';
 import { loadChunk } from '../../lib/deployRecovery';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { fetchTemplateVariables } from '../../lib/documentUtils';
 import { PLACEHOLDER_KEYS } from '../../lib/documentRender';
+import { fetchCourses } from '../../lib/queries';
+import type { Course } from '../../lib/types';
 import { checkPlaceholders, fieldAt, suggestedValues, type FieldDef, type FieldValues } from '../../lib/pdfToDocx/fields';
 import type { ConvertedForm } from '../../lib/pdfToDocx/browser';
 import WordFormPage from './WordFormPage';
@@ -25,18 +29,22 @@ const loadConverter = () => loadChunk(() => import('../../lib/pdfToDocx/browser'
 const MAX_PDF_BYTES = 30 * 1024 * 1024;
 const MAX_PAGE_WIDTH = 920;
 const NO_VARS: never[] = [];
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 interface WordConverterProps {
-    /** Admins: the custom variables of Documents ({expire}…) are offered too */
+    /** Admins: the custom variables of Documents ({expire}…) and 1-click Save to Documents are offered */
     admin: boolean;
+    /** Navigates directly to Documents → Word templates after saving */
+    onOpenDocumentsTemplates?: () => void;
 }
 
 /**
  * PDF → Word: a flat PDF form becomes a Word template with every line, box and logo
  * where the PDF has it, and Documents placeholders ({firstName}, {dateOfBirth}…) in
- * its blanks. Everything happens in the browser; nothing is saved.
+ * its blanks. Everything happens in the browser; admins can also save directly to Documents.
  */
-export default function WordConverter({ admin }: WordConverterProps) {
+export default function WordConverter({ admin, onOpenDocumentsTemplates }: WordConverterProps) {
+    const queryClient = useQueryClient();
     const [form, setForm] = useState<ConvertedForm | null>(null);
     const [fields, setFields] = useState<FieldDef[]>([]);
     const [values, setValues] = useState<FieldValues>({});
@@ -52,6 +60,22 @@ export default function WordConverter({ admin }: WordConverterProps) {
     const pageWidth = Math.min(containerWidth, MAX_PAGE_WIDTH);
     const varsQuery = useQuery({ queryKey: ['doc_custom_vars'], queryFn: fetchTemplateVariables, enabled: admin });
     const customVars = varsQuery.data ?? NO_VARS;
+
+    // 1-click Save to Documents modal state (admin only)
+    const [saveModalOpen, setSaveModalOpen] = useState(false);
+    const [saveTitle, setSaveTitle] = useState('');
+    const [saveCourseId, setSaveCourseId] = useState('');
+    const [savingToDocs, setSavingToDocs] = useState(false);
+    const coursesQuery = useQuery<Course[]>({
+        queryKey: ['courses'],
+        queryFn: fetchCourses,
+        enabled: admin && saveModalOpen,
+        staleTime: 60_000,
+    });
+    const activeCourses = useMemo(
+        () => (coursesQuery.data ?? []).filter(c => !c.archived_at).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })),
+        [coursesQuery.data],
+    );
 
     // Free pdf.js's copy of the PDF when it is replaced or the page closes
     useEffect(() => () => void form?.doc.loadingTask.destroy(), [form]);
@@ -141,6 +165,61 @@ export default function WordConverter({ admin }: WordConverterProps) {
         }
     };
 
+    const openSaveModal = () => {
+        if (!form) return;
+        setSaveTitle(form.title);
+        setSaveCourseId('');
+        setSaveModalOpen(true);
+    };
+
+    const saveToDocuments = async () => {
+        if (!form || savingToDocs) return;
+        const displayName = saveTitle.trim() || form.title;
+        setSavingToDocs(true);
+        try {
+            const [{ formDocx, docxFileName }, docUtils, setupMod] = await Promise.all([
+                loadConverter(),
+                import('../../lib/documentUtils'),
+                import('../DocumentGenerator/useDocumentSetup'),
+            ]);
+            const blob = formDocx(form, fields, values, { mark });
+            const file = new File([blob], docxFileName(displayName), { type: DOCX_MIME });
+            const vet = await setupMod.vetTemplateFile(file, 'document', docUtils.variablesToMap(customVars));
+            if ('error' in vet) {
+                toast.error(vet.error);
+                return;
+            }
+            const created = await docUtils.createTemplate('document_templates', file, 'template', {
+                tags: vet.tags,
+                sizeBytes: file.size,
+                displayName,
+            });
+            if (saveCourseId) {
+                const chosenCourse = activeCourses.find(c => c.id === saveCourseId);
+                const existingIds = chosenCourse?.template_ids ?? [];
+                const nextIds = [...new Set([...existingIds, created.id])];
+                await docUtils.saveCourseTemplatePreset(saveCourseId, nextIds);
+                void queryClient.invalidateQueries({ queryKey: ['courses'] });
+            }
+            void queryClient.invalidateQueries({ queryKey: ['doc_templates'] });
+            setSaveModalOpen(false);
+            const presetMsg = saveCourseId
+                ? ` and added to ${activeCourses.find(c => c.id === saveCourseId)?.name ?? 'course'} preset`
+                : '';
+            notify({
+                message: `Saved “${displayName}” to Documents${presetMsg}.${vet.note}`,
+                type: vet.note ? 'info' : 'success',
+                action: onOpenDocumentsTemplates
+                    ? { label: 'Open Templates', onClick: onOpenDocumentsTemplates }
+                    : undefined,
+            });
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : 'Could not save template to Documents');
+        } finally {
+            setSavingToDocs(false);
+        }
+    };
+
     const byPage = useMemo(() => {
         const map = new Map<number, FieldDef[]>();
         for (const f of fields) map.set(f.page, [...(map.get(f.page) ?? []), f]);
@@ -162,7 +241,7 @@ export default function WordConverter({ admin }: WordConverterProps) {
                         {[
                             { icon: FileUp, title: 'Choose the PDF form', text: 'The one people send you. Every page is copied into Word exactly where it is on the PDF.' },
                             { icon: Braces, title: 'Put in placeholders', text: 'Blanks that say what they ask get one by themselves ({firstName}, {dateOfBirth}…); click a blank to change it.' },
-                            { icon: Download, title: 'Download the Word template', text: 'Add it in Documents → Word templates: every student gets their own filled-in form.' },
+                            { icon: Download, title: 'Download or save to Documents', text: admin ? 'Download the .docx or save it directly to Documents → Word templates in one click.' : 'Add it in Documents → Word templates: every student gets their own filled-in form.' },
                         ].map(({ icon: Icon, title, text }, i) => (
                             <li key={title} className="flex items-start gap-3">
                                 <span className="w-8 h-8 rounded-xl bg-brand-500/10 text-brand-600 dark:text-brand-400 flex items-center justify-center shrink-0">
@@ -182,7 +261,7 @@ export default function WordConverter({ admin }: WordConverterProps) {
                     uploading={!!progress}
                     icon={<FileUp size={18} />}
                     title={progress ? (progress.total ? `Copying page ${Math.min(progress.done + 1, progress.total)} of ${progress.total}…` : `Opening ${progress.name}…`) : 'Choose the PDF form: click here, or drag it onto this box'}
-                    hint="The PDF is converted on this computer. Nothing is uploaded or saved."
+                    hint="The PDF is converted on this computer. Nothing is uploaded until you choose to save it."
                     className="py-10"
                 />
                 {error && <ErrorState title="This PDF could not be converted" error={error} onRetry={() => setError(null)} />}
@@ -215,6 +294,11 @@ export default function WordConverter({ admin }: WordConverterProps) {
                     <Button size="sm" variant="ghost" onClick={reset} title="Choose another PDF">
                         <X size={14} /> Close
                     </Button>
+                    {admin && (
+                        <Button size="sm" variant="brand-soft" onClick={openSaveModal}>
+                            <FolderPlus size={14} /> Save to Documents
+                        </Button>
+                    )}
                     <Button size="sm" variant="primary" onClick={download}>
                         <Download size={14} /> Download Word
                     </Button>
@@ -277,19 +361,75 @@ export default function WordConverter({ admin }: WordConverterProps) {
                                 { value: 'cross', label: '✗ Cross' },
                             ]}
                         />
-                        <Button variant="primary" className="w-full" onClick={download}>
-                            <Download size={15} /> Download Word template (.docx)
-                        </Button>
+                        <div className="space-y-2">
+                            <Button variant="primary" className="w-full" onClick={download}>
+                                <Download size={15} /> Download Word template (.docx)
+                            </Button>
+                            {admin && (
+                                <Button variant="brand-soft" className="w-full" onClick={openSaveModal}>
+                                    <FolderPlus size={15} /> Save to Documents
+                                </Button>
+                            )}
+                        </div>
                         <p className="mt-3 text-xs text-muted">
                             Add it in <b>Documents → Word templates</b>: each student gets a copy with their details in place of the placeholders. Text typed without braces is the same on every form.
                         </p>
                         <p className="mt-2 text-xs text-muted flex gap-1.5">
                             <ShieldCheck size={13} className="shrink-0 mt-px text-success" />
-                            Made on this computer: the PDF is not uploaded or kept.
+                            Made on this computer: the PDF is not uploaded unless you save it to Documents.
                         </p>
                     </Card>
                 </aside>
             </div>
+
+            {admin && (
+                <Modal
+                    open={saveModalOpen}
+                    onClose={() => !savingToDocs && setSaveModalOpen(false)}
+                    dismissible={!savingToDocs}
+                    title="Save to Documents"
+                    subtitle="Upload this generated Word template straight into Documents → Word templates"
+                    icon={FolderPlus}
+                    tone="brand"
+                    size="sm"
+                    labelId="save-word-to-docs-title"
+                    footer={
+                        <>
+                            <Button variant="ghost" disabled={savingToDocs} onClick={() => setSaveModalOpen(false)}>Cancel</Button>
+                            <Button variant="primary" loading={savingToDocs} disabled={!saveTitle.trim()} onClick={() => void saveToDocuments()}>
+                                <FolderPlus size={14} /> Save template
+                            </Button>
+                        </>
+                    }
+                >
+                    <div className="space-y-3">
+                        <label className="block">
+                            <span className="block text-xs font-semibold text-muted mb-1">Template name</span>
+                            <input
+                                type="text"
+                                value={saveTitle}
+                                onChange={e => setSaveTitle(e.target.value)}
+                                placeholder="e.g. SICAP Individual Registration Form"
+                                className={`${fieldCls} h-10 text-sm`}
+                            />
+                        </label>
+                        <label className="block">
+                            <span className="block text-xs font-semibold text-muted mb-1">Also add to a course preset (optional)</span>
+                            <select
+                                value={saveCourseId}
+                                onChange={e => setSaveCourseId(e.target.value)}
+                                disabled={coursesQuery.isLoading}
+                                className={`${fieldCls} h-10 text-sm cursor-pointer`}
+                            >
+                                <option value="">Don&apos;t attach to a specific course</option>
+                                {activeCourses.map(c => (
+                                    <option key={c.id} value={c.id}>{c.name}</option>
+                                ))}
+                            </select>
+                        </label>
+                    </div>
+                </Modal>
+            )}
         </div>
     );
 }

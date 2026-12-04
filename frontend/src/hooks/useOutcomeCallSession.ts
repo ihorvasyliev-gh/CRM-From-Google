@@ -11,6 +11,11 @@ import {
 import type { CallModeSessionStats } from '../components/OutcomeCallModeModal';
 import { showToast } from '../lib/toast';
 
+export interface CallHistoryEntry {
+    id: string;
+    kind: 'answered' | 'noAnswer' | 'skipped';
+}
+
 export interface CallConflictPrompt {
     targetId: string;
     personName: string;
@@ -45,6 +50,9 @@ export function useOutcomeCallSession({
     const [loadingNext, setLoadingNext] = useState(false);
     const [currentCallId, setCurrentCallId] = useState<string | null>(null);
     const [skippedIds, setSkippedIds] = useState<Set<string>>(() => new Set());
+    const [scopedIds, setScopedIds] = useState<Set<string> | null>(null);
+    const [includeCalledToday, setIncludeCalledToday] = useState(false);
+    const [history, setHistory] = useState<CallHistoryEntry[]>([]);
     const [sessionStats, setSessionStats] = useState<CallModeSessionStats>({
         answered: 0,
         noAnswer: 0,
@@ -60,19 +68,25 @@ export function useOutcomeCallSession({
     const eligibleIds = useMemo(
         () => buildCallQueueCandidates(candidates, {
             retryNoAnswer,
+            includeCalledToday,
+            scopedIds: callModeOpen ? scopedIds : null,
             todayIso,
             skippedIds: callModeOpen ? skippedIds : new Set(),
             otherClaimedIds: claims.otherClaimedIds,
         }),
-        [candidates, retryNoAnswer, todayIso, callModeOpen, skippedIds, claims.otherClaimedIds],
+        [candidates, retryNoAnswer, includeCalledToday, callModeOpen, scopedIds, todayIso, skippedIds, claims.otherClaimedIds],
     );
 
     const claimNextFromQueue = useCallback(async (options?: {
         excludeId?: string | null;
         overrideSkipped?: ReadonlySet<string>;
+        overrideScoped?: ReadonlySet<string> | null;
+        overrideIncludeCalledToday?: boolean;
     }) => {
         const nextIds = buildCallQueueCandidates(candidates, {
             retryNoAnswer,
+            includeCalledToday: options?.overrideIncludeCalledToday ?? includeCalledToday,
+            scopedIds: options?.overrideScoped !== undefined ? options.overrideScoped : scopedIds,
             todayIso,
             skippedIds: options?.overrideSkipped ?? skippedIds,
             otherClaimedIds: claims.otherClaimedIds,
@@ -85,17 +99,24 @@ export function useOutcomeCallSession({
         }
         setCurrentCallId(null);
         return null;
-    }, [candidates, retryNoAnswer, todayIso, skippedIds, claims]);
+    }, [candidates, retryNoAnswer, includeCalledToday, scopedIds, todayIso, skippedIds, claims]);
 
-    const startCallMode = useCallback(async () => {
+    const launchCallMode = useCallback(async (explicitIds?: readonly string[] | null) => {
         if (startingCallMode) return;
         const freshSkipped = new Set<string>();
+        const nextScoped = explicitIds && explicitIds.length > 0 ? new Set(explicitIds) : null;
         setSkippedIds(freshSkipped);
+        setScopedIds(nextScoped);
+        setHistory([]);
         setSessionStats({ answered: 0, noAnswer: 0, skipped: 0 });
         setStartingCallMode(true);
         try {
-            const firstId = await claimNextFromQueue({ overrideSkipped: freshSkipped });
+            const firstId = await claimNextFromQueue({
+                overrideSkipped: freshSkipped,
+                overrideScoped: nextScoped,
+            });
             if (!firstId) {
+                setScopedIds(null);
                 showToast(
                     claims.activeColleagues.length > 0
                         ? 'All remaining contacts are currently being called by colleagues.'
@@ -106,6 +127,7 @@ export function useOutcomeCallSession({
             }
             setCallModeOpen(true);
         } catch (err) {
+            setScopedIds(null);
             console.error('[useOutcomeCallSession] Could not start call mode:', err);
             showToast('Could not start Call Mode. Try again.', 'error');
         } finally {
@@ -113,11 +135,21 @@ export function useOutcomeCallSession({
         }
     }, [startingCallMode, claimNextFromQueue, claims.activeColleagues.length]);
 
+    const startCallMode = useCallback(async () => {
+        await launchCallMode(null);
+    }, [launchCallMode]);
+
+    const startCallModeForIds = useCallback(async (ids: readonly string[]) => {
+        await launchCallMode(ids);
+    }, [launchCallMode]);
+
     const closeCallMode = useCallback(() => {
         const activeId = currentCallId;
         setCallModeOpen(false);
         setCurrentCallId(null);
         setLoadingNext(false);
+        setScopedIds(null);
+        setHistory([]);
         if (activeId) {
             void claims.release(activeId);
         }
@@ -133,6 +165,7 @@ export function useOutcomeCallSession({
             nextSkipped.add(handledId);
             setSkippedIds(nextSkipped);
         }
+        setHistory(prev => [...prev, { id: handledId, kind }]);
         setSessionStats(prev => ({ ...prev, [kind]: prev[kind] + 1 }));
         setLoadingNext(true);
         try {
@@ -144,6 +177,48 @@ export function useOutcomeCallSession({
             setLoadingNext(false);
         }
     }, [skippedIds, claimNextFromQueue]);
+
+    const goBack = useCallback(async (onRestore?: (entry: CallHistoryEntry) => Promise<void>) => {
+        if (history.length === 0) return;
+        const last = history[history.length - 1];
+        setLoadingNext(true);
+        try {
+            if (onRestore) {
+                await onRestore(last);
+            }
+            setHistory(prev => prev.slice(0, -1));
+            setSessionStats(prev => ({
+                ...prev,
+                [last.kind]: Math.max(0, prev[last.kind] - 1),
+            }));
+            if (last.kind === 'skipped') {
+                setSkippedIds(prev => {
+                    const next = new Set(prev);
+                    next.delete(last.id);
+                    return next;
+                });
+            }
+            await claims.claim(last.id, { force: true });
+            setCurrentCallId(last.id);
+        } catch (err) {
+            console.error('[useOutcomeCallSession] Could not go back:', err);
+            showToast('Could not undo the previous action.', 'error');
+        } finally {
+            setLoadingNext(false);
+        }
+    }, [history, claims]);
+
+    const toggleIncludeCalledToday = useCallback(async (next: boolean) => {
+        setIncludeCalledToday(next);
+        if (callModeOpen && !currentCallId) {
+            setLoadingNext(true);
+            try {
+                await claimNextFromQueue({ overrideIncludeCalledToday: next });
+            } finally {
+                setLoadingNext(false);
+            }
+        }
+    }, [callModeOpen, currentCallId, claimNextFromQueue]);
 
     const callSkippedContacts = useCallback(async () => {
         const emptySkipped = new Set<string>();
@@ -293,9 +368,15 @@ export function useOutcomeCallSession({
         conflictPrompt,
         conflictDialogTitle,
         conflictDialogMessage,
+        canGoBack: history.length > 0,
+        includeCalledToday,
+        isScopedSelection: scopedIds !== null,
         startCallMode,
+        startCallModeForIds,
         closeCallMode,
         advanceAfterAction,
+        goBack,
+        toggleIncludeCalledToday,
         callSkippedContacts,
         requestRowClaim,
         toggleRowCalling,

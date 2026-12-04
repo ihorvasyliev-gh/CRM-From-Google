@@ -111,6 +111,17 @@ export function isMultiDay(s: CourseSession): boolean {
     return sessionDays(s).length > 1;
 }
 
+/** Last day (YYYY-MM-DD) of a session: for multi-day courses, the final scheduled day; otherwise `s.date`. */
+export function sessionLastDay(s: CourseSession | null | undefined): string | null {
+    if (!s) return null;
+    const days = sessionDays(s);
+    let last = s.date;
+    for (const d of days) {
+        if (d.date > last) last = d.date;
+    }
+    return last;
+}
+
 /** Time of one day: its own, or the course date's default. */
 export function dayTime(s: CourseSession, day: SessionDay): { start: string | null; end: string | null } {
     return { start: day.start ?? s.start_time, end: day.end ?? s.end_time };

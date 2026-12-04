@@ -21,6 +21,7 @@ import SavedScreen from './PdfForms/SavedScreen';
 import TemplateEditor from './PdfForms/TemplateEditor';
 import WordConverter from './PdfForms/WordConverter';
 import { usePersistentState } from '../hooks/usePersistentState';
+import type { NavigateFn } from '../lib/navigation';
 
 type View = { mode: 'list' } | { mode: 'fill'; id: string; workbook?: Workbook; sheetIndex?: number } | { mode: 'edit'; id: string | null } | { mode: 'saved'; id: string; first: boolean };
 
@@ -37,17 +38,21 @@ function readGuideHidden(): boolean {
 interface PdfFormsProps {
     /** Admins and "PDF Forms" users set up templates; everyone else fills forms from them */
     canManage: boolean;
-    /** Admins: PDF → Word also offers the custom variables of Documents */
+    /** Admins: PDF → Word also offers the custom variables of Documents and 1-click Save to Documents */
     admin?: boolean;
+    /** When present (admin or viewer), enables loading live CRM course rosters in Step 1 */
+    crmRole?: 'admin' | 'viewer';
+    /** Optional app navigator (used after saving a converted Word template directly to Documents) */
+    onNavigate?: NavigateFn;
 }
 
 type Tab = 'sheet' | 'word';
 
 /**
- * PDF Forms: fill flat PDF forms (e.g. SICAP registration forms) from a spreadsheet.
+ * PDF Forms: fill flat PDF forms (e.g. SICAP registration forms) from a spreadsheet or CRM roster.
  * A template = the PDF + where each column goes. Filling happens in the browser.
  */
-export default function PdfForms({ canManage, admin = false }: PdfFormsProps) {
+export default function PdfForms({ canManage, admin = false, crmRole, onNavigate }: PdfFormsProps) {
     const { data: templates = [], isLoading, error, refetch } = usePdfFormTemplates();
     useEffect(() => {
         if (error) console.error('PDF forms could not be loaded', error);
@@ -137,6 +142,7 @@ export default function PdfForms({ canManage, admin = false }: PdfFormsProps) {
                     initialWorkbook={view.workbook ?? null}
                     initialSheetIndex={view.sheetIndex}
                     canManage={canManage}
+                    crmRole={crmRole}
                     onBack={() => setView({ mode: 'list' })}
                     onEdit={() => setView({ mode: 'edit', id: template.id })}
                 />
@@ -189,12 +195,15 @@ export default function PdfForms({ canManage, admin = false }: PdfFormsProps) {
             <p className="text-xs text-muted -mt-2">
                 {tab === 'word'
                     ? 'Turn a PDF form into a Word template you can edit, then fill in and print.'
-                    : 'Fill in the same PDF form for many people, using a spreadsheet.'}
+                    : 'Fill in the same PDF form for many people, using a spreadsheet or a CRM course roster.'}
             </p>
 
             {/* Both stay mounted, so a form being filled in survives a look at the other tab */}
             <div className={tab === 'word' ? '' : 'hidden'}>
-                <WordConverter admin={admin} />
+                <WordConverter
+                    admin={admin}
+                    onOpenDocumentsTemplates={onNavigate ? () => onNavigate('documents', { docTab: 'templates' }) : undefined}
+                />
             </div>
 
             <div className={tab === 'sheet' ? 'space-y-5' : 'hidden'}>

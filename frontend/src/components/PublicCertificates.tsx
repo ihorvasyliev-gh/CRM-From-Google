@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Award, CalendarClock, ChevronRight, FileDown, FileText, FileType2, Loader2, Moon, RefreshCw, ShieldCheck, Sun, Users } from 'lucide-react';
+import { AlertTriangle, Award, CalendarClock, ChevronRight, FileDown, FileText, FileType2, Loader2, Moon, RefreshCw, Search, ShieldCheck, Sun, Users, X } from 'lucide-react';
 import Card, { SectionHeader } from './ui/Card';
 import { Button, IconButton } from './ui/Button';
 import FileDropzone from './ui/FileDropzone';
@@ -17,13 +17,14 @@ import { showToast } from '../lib/toast';
 import { downloadBlob } from '../lib/download';
 import { describeDocxError, templateTags } from '../lib/documentRender';
 import {
-    fieldLabel, initialPerPerson, isBlankRow, newRow, personData, personFileBase, templateFields, uniqueNames, type PersonRow,
+    fieldLabel, initialPerPerson, isBlankRow, newRow, parsePeople, personData, personFileBase, templateFields, uniqueNames, type PersonRow,
 } from '../lib/certificates/fields';
 import { makePdf, makeWord, type Certificate } from '../lib/certificates/output';
 import { embeddedFonts } from '../lib/certificates/pages';
-import { formatCertMonth, isDateTag, isExpiryTag, isMonthTag, isNumberTag, parseCertDate, validityLabel } from '../lib/certificates/dates';
+import { formatCertDate, formatCertMonth, isDateTag, isExpiryTag, isMonthTag, isNumberTag, parseCertDate, validityLabel } from '../lib/certificates/dates';
 import { downloadPublicCertificateTemplate, fetchPublicCertificateTemplates, type CertificateTemplate } from '../lib/certificates/library';
 import { recentValues, rememberValues } from '../lib/certificates/recent';
+import { consumeCertificatesHandoff, type CertificatesHandoffPayload } from '../lib/certificates/handoff';
 
 interface Template {
     /** The kept template's name, or the chosen file's */
@@ -95,6 +96,7 @@ function TemplateLibrary({ templates, loading, opening, onOpen }: {
     opening: string | null;
     onOpen: (t: CertificateTemplate) => void;
 }) {
+    const [search, setSearch] = useState('');
     if (loading) {
         return (
             <div className="grid gap-3 sm:grid-cols-2" aria-busy="true" aria-label="Loading the certificates">
@@ -103,38 +105,59 @@ function TemplateLibrary({ templates, loading, opening, onOpen }: {
         );
     }
     if (!templates.length) return null;
+    const q = search.trim().toLowerCase();
+    const visible = q ? templates.filter(t => t.name.toLowerCase().includes(q)) : templates;
     return (
         <section aria-labelledby="cert-library-title" className="space-y-2.5">
-            <h2 id="cert-library-title" className="text-sm font-semibold text-primary">Choose a certificate</h2>
-            <ul className="grid gap-3 sm:grid-cols-2">
-                {templates.map(t => {
-                    const labels = t.tags.map(fieldLabel).filter((l, i, all) => all.indexOf(l) === i);
-                    return (
-                        <li key={t.id}>
-                            <button
-                                type="button"
-                                onClick={() => onOpen(t)}
-                                disabled={!!opening}
-                                className="w-full h-full text-left rounded-xl bg-surface border border-border-subtle shadow-card p-4 flex items-start gap-3 hover:border-brand-500/60 hover:bg-brand-500/[0.04] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-                            >
-                                <span className="flex items-center justify-center w-9 h-9 rounded-xl shrink-0 bg-brand-500/10 text-brand-600 dark:text-brand-400">
-                                    {opening === t.id ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Award size={17} aria-hidden="true" />}
-                                </span>
-                                <span className="min-w-0 flex-1">
-                                    <span className="block text-sm font-semibold text-primary">{t.name}</span>
-                                    {labels.length > 0 && <span className="block text-xs text-muted mt-0.5 leading-relaxed">{labels.join(', ')}</span>}
-                                    {t.validity_months && (
-                                        <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-secondary">
-                                            <CalendarClock size={12} aria-hidden="true" /> Valid {validityLabel(t.validity_months)}
-                                        </span>
-                                    )}
-                                </span>
-                                <ChevronRight size={16} className="text-muted shrink-0 self-center" aria-hidden="true" />
-                            </button>
-                        </li>
-                    );
-                })}
-            </ul>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="cert-library-title" className="text-sm font-semibold text-primary">Choose a certificate</h2>
+                {templates.length > 6 && (
+                    <div className="relative w-full sm:w-64">
+                        <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
+                        <input
+                            type="search"
+                            value={search}
+                            onChange={e => setSearch(e.target.value)}
+                            placeholder="Filter certificates…"
+                            aria-label="Filter certificates"
+                            className={`${fieldCls} h-8 pl-8 text-xs`}
+                        />
+                    </div>
+                )}
+            </div>
+            {visible.length === 0 ? (
+                <p className="text-xs text-muted py-4 text-center">No certificates match “{search.trim()}”.</p>
+            ) : (
+                <ul className="grid gap-3 sm:grid-cols-2">
+                    {visible.map(t => {
+                        const labels = t.tags.map(fieldLabel).filter((l, i, all) => all.indexOf(l) === i);
+                        return (
+                            <li key={t.id}>
+                                <button
+                                    type="button"
+                                    onClick={() => onOpen(t)}
+                                    disabled={!!opening}
+                                    className="w-full h-full text-left rounded-xl bg-surface border border-border-subtle shadow-card p-4 flex items-start gap-3 hover:border-brand-500/60 hover:bg-brand-500/[0.04] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                                >
+                                    <span className="flex items-center justify-center w-9 h-9 rounded-xl shrink-0 bg-brand-500/10 text-brand-600 dark:text-brand-400">
+                                        {opening === t.id ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Award size={17} aria-hidden="true" />}
+                                    </span>
+                                    <span className="min-w-0 flex-1">
+                                        <span className="block text-sm font-semibold text-primary">{t.name}</span>
+                                        {labels.length > 0 && <span className="block text-xs text-muted mt-0.5 leading-relaxed">{labels.join(', ')}</span>}
+                                        {t.validity_months && (
+                                            <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-secondary">
+                                                <CalendarClock size={12} aria-hidden="true" /> Valid {validityLabel(t.validity_months)}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <ChevronRight size={16} className="text-muted shrink-0 self-center" aria-hidden="true" />
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
         </section>
     );
 }
@@ -160,11 +183,26 @@ export default function PublicCertificates() {
     /** The people in a table rather than the plain list of names */
     const [useTable, setUseTable] = useState(false);
     const [making, setMaking] = useState<{ kind: 'word' | 'pdf'; done: number; total: number } | null>(null);
+    const [crmHandoff, setCrmHandoff] = useState<CertificatesHandoffPayload | null>(() => consumeCertificatesHandoff());
+    const handoffAppliedRef = useRef(false);
+    const abortRef = useRef<AbortController | null>(null);
     const library = useQuery({ queryKey: ['certificate_templates', 'public'], queryFn: fetchPublicCertificateTemplates, retry: 1, staleTime: 60_000 });
     const libraryTemplates = library.data?.templates ?? [];
 
+    useEffect(() => () => { abortRef.current?.abort(); }, []);
+
     useEffect(() => {
         document.title = 'Certificates · Cork City Partnership';
+        // Strip the transient ?from=crm marker without losing ?template=...
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('from')) {
+                url.searchParams.delete('from');
+                window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+            }
+        } catch {
+            // ignore URL errors in restricted environments
+        }
     }, []);
 
     const fields = useMemo(() => templateFields(template?.tags ?? [], perPerson, validity), [template, perPerson, validity]);
@@ -195,17 +233,37 @@ export default function PublicCertificates() {
     /** A template is ready: its fields, and the tutor (and the like) typed last time */
     const applyTemplate = async (name: string, bytes: ArrayBuffer, validityMonths: number | null) => {
         const [tags, fonts] = await Promise.all([templateTags(bytes), embeddedFonts(bytes).catch(() => [])]);
+        const nextPerPerson = new Set([...initialPerPerson(tags), ...tags.filter(t => perPerson.has(t))]);
+        const nextFields = templateFields(tags, nextPerPerson, validityMonths);
         setTemplate({ name, bytes, tags, fonts, validityMonths });
         setValidity(validityMonths);
         // A field kept from the last template keeps its place; a new one starts as the template's
-        setPerPerson(prev => new Set([...initialPerPerson(tags), ...tags.filter(t => prev.has(t))]));
+        setPerPerson(nextPerPerson);
         setShared(prev => {
             const next = { ...prev };
             for (const tag of tags.filter(isRemembered)) {
                 if (!(next[tag] ?? '').trim() && recentValues(tag)[0]) next[tag] = recentValues(tag)[0];
             }
+            if (crmHandoff) {
+                if (crmHandoff.courseDate && nextFields.courseDate && !(next[nextFields.courseDate] ?? '').trim()) {
+                    next[nextFields.courseDate] = formatCertDate(crmHandoff.courseDate);
+                }
+                if (crmHandoff.courseName) {
+                    const courseTag = nextFields.shared.find(t => /^(course|courseName|courseTitle)$/i.test(t));
+                    if (courseTag && !(next[courseTag] ?? '').trim()) {
+                        next[courseTag] = crmHandoff.courseName;
+                    }
+                }
+            }
             return next;
         });
+        if (crmHandoff && !handoffAppliedRef.current && nextFields.columns.length > 0) {
+            const parsed = parsePeople(crmHandoff.names.join('\n'), nextFields.columns);
+            if (parsed.length > 0) {
+                setRows(parsed.map(newRow));
+                handoffAppliedRef.current = true;
+            }
+        }
     };
 
     const openTemplate = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -269,17 +327,26 @@ export default function PublicCertificates() {
 
     const make = async (kind: 'word' | 'pdf') => {
         if (!template || !certificates.length) return;
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
         setMaking({ kind, done: 0, total: certificates.length });
         try {
             const progress = (done: number, total: number) => setMaking({ kind, done, total });
             const file = kind === 'word'
-                ? await makeWord(template.bytes, template.name, certificates, allInOne, progress)
-                : await makePdf(template.bytes, template.name, certificates, allInOne, progress);
+                ? await makeWord(template.bytes, template.name, certificates, allInOne, progress, controller.signal)
+                : await makePdf(template.bytes, template.name, certificates, allInOne, progress, controller.signal);
+            if (controller.signal.aborted) return;
             downloadBlob(file.blob, file.fileName);
             rememberValues(Object.fromEntries(fields.shared.filter(isRemembered).map(t => [t, shared[t] ?? ''])));
         } catch (err) {
-            showToast(`The ${kind === 'word' ? 'Word' : 'PDF'} files could not be made: ${describeDocxError(err)}`, 'error');
+            if (err instanceof Error && err.name === 'AbortError') {
+                showToast('Cancelled — nothing was downloaded.', 'info');
+            } else {
+                showToast(`The ${kind === 'word' ? 'Word' : 'PDF'} files could not be made: ${describeDocxError(err)}`, 'error');
+            }
         } finally {
+            if (abortRef.current === controller) abortRef.current = null;
             setMaking(null);
         }
     };
@@ -324,6 +391,24 @@ export default function PublicCertificates() {
                                 title="Make certificates"
                                 description="Fill in a certificate for everyone on a course at once, and download them as Word or PDF."
                             />
+                            {crmHandoff && (
+                                <div className={`${calloutCls.info} text-sm p-3.5 flex items-start gap-2.5`} role="status">
+                                    <Users size={16} className="shrink-0 mt-0.5 text-status-invited" aria-hidden="true" />
+                                    <div className="min-w-0 flex-1">
+                                        <p className="font-semibold text-primary">
+                                            Loaded {crmHandoff.names.length} {crmHandoff.names.length === 1 ? 'name' : 'names'} from CRM
+                                            {crmHandoff.courseName ? ` · ${crmHandoff.courseName}` : ''}
+                                            {crmHandoff.courseDate ? ` (${formatCertDate(crmHandoff.courseDate)})` : ''}
+                                        </p>
+                                        <p className="text-xs text-muted mt-0.5">
+                                            Pick a certificate below or drop your own .docx template to pre-fill these names automatically.
+                                        </p>
+                                    </div>
+                                    <Button size="sm" variant="ghost" onClick={() => setCrmHandoff(null)}>
+                                        Clear
+                                    </Button>
+                                </div>
+                            )}
                             <ol className="grid gap-3 sm:grid-cols-3">
                                 {STEPS.map(({ icon: Icon, title, text }, i) => (
                                     <li key={title} className={`${panelCls} p-4 flex gap-3`}>
@@ -356,12 +441,40 @@ export default function PublicCertificates() {
                     ) : (
                         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-start">
                             <div className="space-y-5 min-w-0">
+                                {crmHandoff && (
+                                    <div className={`${calloutCls.info} text-xs px-3.5 py-2.5 flex items-center gap-2`} role="status">
+                                        <Users size={14} className="shrink-0 text-status-invited" aria-hidden="true" />
+                                        <span className="min-w-0 flex-1 truncate">
+                                            Loaded <strong>{crmHandoff.names.length}</strong> {crmHandoff.names.length === 1 ? 'name' : 'names'} from CRM
+                                            {crmHandoff.courseName ? ` (${crmHandoff.courseName}${crmHandoff.courseDate ? ` · ${formatCertDate(crmHandoff.courseDate)}` : ''})` : ''}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setCrmHandoff(null);
+                                                setRows([newRow()]);
+                                                handoffAppliedRef.current = false;
+                                            }}
+                                            className="font-semibold text-brand-600 dark:text-brand-400 hover:underline shrink-0 cursor-pointer"
+                                        >
+                                            Clear
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setCrmHandoff(null)}
+                                            aria-label="Dismiss CRM banner"
+                                            className="p-0.5 text-muted hover:text-primary rounded-md cursor-pointer shrink-0"
+                                        >
+                                            <X size={13} />
+                                        </button>
+                                    </div>
+                                )}
                                 <Card
                                     title={`1. Certificate: ${template.name}`}
                                     icon={FileText}
                                     subtitle={template.tags.length ? `Fills in: ${template.tags.map(fieldLabel).filter((l, i, all) => all.indexOf(l) === i).join(', ')}` : 'Nothing to fill in'}
                                     action={
-                                        <Button size="sm" onClick={() => setTemplate(null)}>
+                                        <Button size="sm" onClick={() => { abortRef.current?.abort(); setTemplate(null); }}>
                                             <RefreshCw size={14} /> <span className="hidden sm:inline">Another certificate</span><span className="sm:hidden">Change</span>
                                         </Button>
                                     }
@@ -480,6 +593,11 @@ export default function PublicCertificates() {
                                             <Button variant="primary" onClick={() => make('pdf')} disabled={noPeople || !!making} loading={making?.kind === 'pdf'}>
                                                 {making?.kind !== 'pdf' && <FileType2 size={15} />} Download PDF
                                             </Button>
+                                            {making && (
+                                                <Button variant="ghost" onClick={() => abortRef.current?.abort()}>
+                                                    <X size={15} /> Cancel
+                                                </Button>
+                                            )}
                                         </div>
                                         <p className="text-xs text-muted" role="status" aria-live="polite">
                                             {making

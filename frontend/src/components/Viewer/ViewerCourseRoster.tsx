@@ -2,15 +2,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
-    ArrowLeft, ArrowDownUp, Calendar, CheckSquare, ChevronRight, Clock, Copy, Download, FileSpreadsheet,
-    GraduationCap, Layers, Loader2, Minus, Phone, RefreshCw, SlidersHorizontal, Square, Users, X, AlertTriangle,
+    ArrowLeft, ArrowDownUp, Award, Calendar, CheckSquare, ChevronRight, Clock, Copy, Download, FileSpreadsheet,
+    GraduationCap, Layers, Loader2, MapPin, MessageSquare, Minus, Phone, RefreshCw, SlidersHorizontal, Square, Users, X, AlertTriangle,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { fetchAllPages } from '../../lib/queries';
 import { cleanVariant, type ViewerCourseRosterItem } from '../../lib/types';
+import { formatTimeRange } from '../../lib/courseSessions';
+import { placeHref } from '../../lib/maps';
 import { formatDisplayDate } from '../../lib/dateUtils';
 import { formatPhoneDisplay } from '../../lib/contactUtils';
 import { exportViewerRosterToExcel } from '../../lib/excelExport';
+import { formatNamesForCertificates, openInCertificates } from '../../lib/certificates/handoff';
 import { toast } from '../../lib/toast';
 import { isAnyModalOpen } from '../../hooks/useModalBehavior';
 import { useNextSessionByCourse, useViewerCourses, useViewerUpcoming } from './useViewerData';
@@ -65,6 +68,12 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
     const course = courses.find(c => c.id === courseId);
     const { data: upcoming = [] } = useViewerUpcoming();
     const nextSession = useNextSessionByCourse(upcoming).get(courseId);
+    const activeSession = useMemo(() => {
+        if (dateFilter) {
+            return upcoming.find(s => s.course_id === courseId && s.course_date === dateFilter) ?? null;
+        }
+        return nextSession ?? null;
+    }, [upcoming, courseId, dateFilter, nextSession]);
 
     const {
         data: roster = [],
@@ -120,7 +129,7 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
     const inStream = useCallback((r: ViewerCourseRosterItem) =>
         !stream || cleanVariant(courseName, r.course_variant).toLowerCase() === stream.toLowerCase(), [stream, courseName]);
 
-    const showDates = tab === 'all' || tab === 'confirmed' || tab === 'invited';
+    const showDates = tab === 'all' || tab === 'confirmed' || tab === 'invited' || tab === 'completed';
     const dates = useMemo(() => {
         if (!showDates) return [];
         const map = new Map<string, number>();
@@ -285,6 +294,46 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
                                     Next session <strong className="text-primary">{weekdayDate(nextSession.course_date)}</strong> · {relativeDay(nextSession.course_date)}
                                 </button>
                             )}
+                            {activeSession && (() => {
+                                const timeLabel = formatTimeRange(activeSession.start_time, activeSession.end_time);
+                                const mapHref = placeHref(activeSession.location);
+                                const dayCount = activeSession.days && activeSession.days.length > 1 ? activeSession.days.length : 0;
+                                if (!timeLabel && !activeSession.location && !dayCount) return null;
+                                return (
+                                    <>
+                                        {timeLabel && (
+                                            <span className="inline-flex items-center gap-1 text-primary font-medium">
+                                                <Clock size={12} className="text-muted shrink-0" />
+                                                {timeLabel}
+                                            </span>
+                                        )}
+                                        {activeSession.location && (
+                                            mapHref ? (
+                                                <a
+                                                    href={mapHref}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-1 text-brand-600 dark:text-brand-400 hover:underline max-w-[260px]"
+                                                    title={activeSession.location}
+                                                >
+                                                    <MapPin size={12} className="shrink-0" />
+                                                    <span className="truncate">{activeSession.location}</span>
+                                                </a>
+                                            ) : (
+                                                <span className="inline-flex items-center gap-1 max-w-[260px]" title={activeSession.location}>
+                                                    <MapPin size={12} className="shrink-0" />
+                                                    <span className="truncate">{activeSession.location}</span>
+                                                </span>
+                                            )
+                                        )}
+                                        {dayCount > 1 && (
+                                            <span className="px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-brand-500/10 text-brand-700 dark:text-brand-300">
+                                                {dayCount} days
+                                            </span>
+                                        )}
+                                    </>
+                                );
+                            })()}
                             {dataUpdatedAt > 0 && <span className="hidden sm:inline">Updated {new Date(dataUpdatedAt).toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit' })}</span>}
                         </div>
                     </div>
@@ -467,6 +516,42 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
                         <Button size="sm" variant="ghost" onClick={() => copyList(selectedRows.map(r => r.phone), 'Phone numbers')} title="Copy phone numbers">
                             <Phone size={13} /> Phones
                         </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={async () => {
+                                const text = formatNamesForCertificates(selectedRows.map(r => fullName(r)));
+                                if (!text) {
+                                    toast.info('No student names in selection');
+                                    return;
+                                }
+                                try {
+                                    await navigator.clipboard.writeText(text);
+                                    toast.success(`Copied ${selectedRows.length} name${selectedRows.length === 1 ? '' : 's'} (one per line for Certificates)`);
+                                } catch {
+                                    toast.error('Could not copy names to clipboard');
+                                }
+                            }}
+                            title="Copy names (one per line, ready for Certificates)"
+                        >
+                            <Copy size={13} /> Names
+                        </Button>
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                                const names = selectedRows.map(r => fullName(r)).filter(Boolean);
+                                const uniqueDates = [...new Set(selectedRows.map(sessionDate).filter((d): d is string => Boolean(d)))];
+                                openInCertificates({
+                                    names,
+                                    courseName: courseName || undefined,
+                                    courseDate: dateFilter || (uniqueDates.length === 1 ? uniqueDates[0] : null),
+                                });
+                            }}
+                            title="Open /certificates pre-filled with the selected students"
+                        >
+                            <Award size={13} className="text-brand-500" /> Certificates
+                        </Button>
                         <Button size="sm" variant="ghost" onClick={() => exportRows(selectedRows, `${tab}_selected_${selectedRows.length}`)} disabled={exporting}>
                             {exporting ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} className="text-emerald-500" />} Export
                         </Button>
@@ -604,6 +689,15 @@ function RosterRow({
                         </CopyText>
                     )}
                 </div>
+                {item.notes?.trim() && (
+                    <p
+                        className="mt-1 text-xs text-secondary inline-flex items-start gap-1 max-w-full"
+                        title={item.notes.trim()}
+                    >
+                        <MessageSquare size={11} className="text-brand-500 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span className="line-clamp-1">{item.notes.trim()}</span>
+                    </p>
+                )}
                 {declined && (
                     <p className="mt-1 text-xs text-status-rejected line-clamp-2">
                         <strong>Completion declined:</strong> {item.completion_rejection_reason || 'no reason given'}

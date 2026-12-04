@@ -17,10 +17,26 @@ interface ConfirmDateModalProps {
     onClose: () => void;
     savedDates: string[];
     getDateStats: InviteFlow["getDateStats"];
+    /** Reschedule mode: whether source date has a saved schedule that can be carried over */
+    canCarrySchedule?: boolean;
+    carrySchedule?: boolean;
+    onCarryScheduleChange?: (carry: boolean) => void;
 }
 
 /** Confirm / Reschedule dialog: the course date for one or several enrollments, with saved dates and capacity fill. */
-export default function ConfirmDateModal({ target, date, onDateChange, busy, onConfirm, onClose, savedDates, getDateStats }: ConfirmDateModalProps) {
+export default function ConfirmDateModal({
+    target,
+    date,
+    onDateChange,
+    busy,
+    onConfirm,
+    onClose,
+    savedDates,
+    getDateStats,
+    canCarrySchedule = false,
+    carrySchedule = true,
+    onCarryScheduleChange,
+}: ConfirmDateModalProps) {
     const shown = useLastPresent(target);
     if (!shown) return null;
     const people = shown.people ?? [];
@@ -38,10 +54,11 @@ export default function ConfirmDateModal({ target, date, onDateChange, busy, onC
 
     // Places on the chosen date: the course's limit per date, counting the people being confirmed
     // (the ones already confirmed for that date are in the count already)
+    const targetCourseId = people[0]?.course_id;
     const maxCapacity = people[0]?.courses?.max_capacity ?? null;
     const day = date ? date.split('T')[0] : '';
     const joining = people.filter(e => !(e.status === 'confirmed' && (e.confirmed_date || '').split('T')[0] === day)).length;
-    const after = date ? getDateStats(date).confirmed + joining : 0;
+    const after = date ? getDateStats(date, targetCourseId).confirmed + joining : 0;
     const overBy = maxCapacity != null && date ? after - maxCapacity : 0;
 
     return (
@@ -93,7 +110,7 @@ export default function ConfirmDateModal({ target, date, onDateChange, busy, onC
                         <p id="confirm-saved-dates-label" className="block text-xs font-medium text-muted mb-2">Saved Course Dates</p>
                         <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                             {savedDates.map(d => {
-                                const stats = getDateStats(d);
+                                const stats = getDateStats(d, targetCourseId);
                                 const isSelected = date === d;
                                 return (
                                     <button
@@ -144,12 +161,12 @@ export default function ConfirmDateModal({ target, date, onDateChange, busy, onC
                         <span className="text-xs text-muted">On this date:</span>
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-status-confirmed">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            {getDateStats(date).confirmed}{maxCapacity != null ? `/${maxCapacity}` : ''} confirmed
+                            {getDateStats(date, targetCourseId).confirmed}{maxCapacity != null ? `/${maxCapacity}` : ''} confirmed
                         </span>
                         <span className="text-border-subtle">•</span>
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-status-invited">
                             <span className="w-1.5 h-1.5 rounded-full bg-sky-500" />
-                            {getDateStats(date).pending} pending
+                            {getDateStats(date, targetCourseId).pending} pending
                         </span>
                     </div>
                 )}
@@ -159,6 +176,24 @@ export default function ConfirmDateModal({ target, date, onDateChange, busy, onC
                         <AlertTriangle size={14} className="shrink-0 mt-px" />
                         <span>This date will be over its limit: {after} confirmed for {maxCapacity} places.</span>
                     </p>
+                )}
+
+                {isReschedule && canCarrySchedule && onCarryScheduleChange && (
+                    <div className="flex items-start gap-2.5 mt-3 p-3 rounded-xl bg-surface-elevated/60 border border-border-subtle text-xs text-primary">
+                        <input
+                            id="confirm-date-carry-schedule"
+                            type="checkbox"
+                            checked={carrySchedule}
+                            onChange={e => onCarryScheduleChange(e.target.checked)}
+                            className="mt-0.5 rounded-sm accent-emerald-600 cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                            <label htmlFor="confirm-date-carry-schedule" className="font-semibold block cursor-pointer select-none">
+                                Carry over session schedule to new date
+                            </label>
+                            <p className="text-muted">Copies time, venue, and multi-day length if the new date has no schedule yet.</p>
+                        </div>
+                    </div>
                 )}
             </div>
 

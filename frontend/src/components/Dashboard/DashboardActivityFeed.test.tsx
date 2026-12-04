@@ -321,7 +321,7 @@ describe('StatusBreakdownCard', () => {
         expect(screen.getByText('30%')).toBeInTheDocument(); // 15 / 50 = 30%
     });
 
-    it('handles clicking a status row to navigate to enrollments with status filter', () => {
+    it('handles clicking a status row or donut segment to navigate to enrollments with status filter', () => {
         const mockNavigate = vi.fn();
         const statusBreakdown = {
             requested: 4,
@@ -330,9 +330,12 @@ describe('StatusBreakdownCard', () => {
 
         render(<StatusBreakdownCard statusBreakdown={statusBreakdown} onNavigate={mockNavigate} />);
 
-        const requestedBtn = screen.getByRole('button', { name: /Requested/i });
-        fireEvent.click(requestedBtn);
+        const requestedBtns = screen.getAllByRole('button', { name: /Requested/i });
+        expect(requestedBtns.length).toBe(2);
+        fireEvent.click(requestedBtns[0]); // SVG donut segment
         expect(mockNavigate).toHaveBeenCalledWith('enrollments', { status: 'requested' });
+        fireEvent.click(requestedBtns[1]); // Legend row
+        expect(mockNavigate).toHaveBeenCalledTimes(2);
     });
 
     it('renders empty state when total status count is 0', () => {

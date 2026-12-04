@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle,
     ArrowLeftRight,
@@ -6,6 +6,7 @@ import {
     Check,
     CheckCircle2,
     ChevronDown,
+    ExternalLink,
     EyeOff,
     GitMerge,
     Info,
@@ -38,15 +39,23 @@ import MergeModal from '../MergeModal';
 import Card from '../ui/Card';
 import Badge from '../ui/Badge';
 import { Button } from '../ui/Button';
+import SearchInput from '../ui/SearchInput';
 import { EmptyState, ErrorState } from '../ui/States';
 import { calloutCls, panelCls, toneChipCls, type Tone } from '../ui/styles';
 
 export interface DuplicateProfilesPanelProps {
     onIssuesCountChange?: (count: number | undefined) => void;
+    onOpenStudentDetail?: (studentId: string) => void;
 }
 
 function studentFullName(student: Student): string {
     return `${student.first_name ?? ''} ${student.last_name ?? ''}`.trim() || 'Unnamed student';
+}
+
+function matchesStudentQuery(student: Student | undefined | null, q: string): boolean {
+    if (!student) return false;
+    return [student.first_name, student.last_name, student.email, student.phone, student.address]
+        .some(v => v?.toLowerCase().includes(q));
 }
 
 function SummaryStat({
@@ -80,6 +89,7 @@ function EmailDuplicateGroupCard({
     disabled,
     onMarkNotDuplicates,
     onReviewMerge,
+    onOpenStudentDetail,
 }: {
     group: DuplicateEmailGroup;
     nonDupKeys: Set<string>;
@@ -87,6 +97,7 @@ function EmailDuplicateGroupCard({
     disabled: boolean;
     onMarkNotDuplicates: (group: DuplicateEmailGroup) => void;
     onReviewMerge: (studentA: Student, studentB: Student) => void;
+    onOpenStudentDetail?: (studentId: string) => void;
 }) {
     const isMulti = group.students.length >= 3;
     const defaultPair = group.unresolvedPairs[0] ?? [group.students[0], group.students[1]];
@@ -182,58 +193,68 @@ function EmailDuplicateGroupCard({
                             const isSelected = slotIndex !== -1;
                             const slotLabel = slotIndex === 0 ? 'A' : slotIndex === 1 ? 'B' : null;
                             return (
-                                <button
-                                    key={student.id}
-                                    type="button"
-                                    aria-pressed={isSelected}
-                                    onClick={() => toggleSelect(student.id)}
-                                    className={`text-left p-3 rounded-xl border transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40 ${
-                                        isSelected
-                                            ? 'border-brand-500 bg-brand-500/[0.06] ring-1 ring-brand-500/30'
-                                            : 'border-border-subtle bg-surface hover:border-border-strong'
-                                    }`}
-                                >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <span className="text-xs font-semibold text-primary leading-snug break-words">
-                                            {studentFullName(student)}
-                                        </span>
-                                        <span
-                                            aria-hidden="true"
-                                            className={`w-5 h-5 rounded-md text-[11px] font-bold inline-flex items-center justify-center shrink-0 transition-colors ${
-                                                isSelected
-                                                    ? 'bg-brand-500 text-white'
-                                                    : 'border border-border-strong bg-surface-elevated text-transparent'
-                                            }`}
+                                <div key={student.id} className="flex flex-col gap-1">
+                                    <button
+                                        type="button"
+                                        aria-pressed={isSelected}
+                                        onClick={() => toggleSelect(student.id)}
+                                        className={`w-full flex-1 text-left p-3 rounded-xl border transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40 ${
+                                            isSelected
+                                                ? 'border-brand-500 bg-brand-500/[0.06] ring-1 ring-brand-500/30'
+                                                : 'border-border-subtle bg-surface hover:border-border-strong'
+                                        }`}
+                                    >
+                                        <div className="flex items-start justify-between gap-2">
+                                            <span className="text-xs font-semibold text-primary leading-snug break-words">
+                                                {studentFullName(student)}
+                                            </span>
+                                            <span
+                                                aria-hidden="true"
+                                                className={`w-5 h-5 rounded-md text-[11px] font-bold inline-flex items-center justify-center shrink-0 transition-colors ${
+                                                    isSelected
+                                                        ? 'bg-brand-500 text-white'
+                                                        : 'border border-border-strong bg-surface-elevated text-transparent'
+                                                }`}
+                                            >
+                                                {slotLabel ?? '·'}
+                                            </span>
+                                        </div>
+                                        <div className="mt-1.5 space-y-0.5 text-xs text-muted">
+                                            {student.phone && (
+                                                <p className="flex items-center gap-1.5 truncate">
+                                                    <Phone size={11} className="shrink-0" aria-hidden="true" />
+                                                    <span className="truncate">{student.phone}</span>
+                                                </p>
+                                            )}
+                                            {student.dob && (
+                                                <p className="flex items-center gap-1.5 truncate">
+                                                    <Calendar size={11} className="shrink-0" aria-hidden="true" />
+                                                    <span>DOB {formatDisplayDate(student.dob) || student.dob}</span>
+                                                </p>
+                                            )}
+                                            {student.address && (
+                                                <p className="flex items-center gap-1.5 truncate">
+                                                    <MapPin size={11} className="shrink-0" aria-hidden="true" />
+                                                    <span className="truncate">{student.address}</span>
+                                                </p>
+                                            )}
+                                            {student.created_at && (
+                                                <p className="text-[11px] text-muted/80 pt-0.5">
+                                                    Added {formatDisplayDate(student.created_at)}
+                                                </p>
+                                            )}
+                                        </div>
+                                    </button>
+                                    {onOpenStudentDetail && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onOpenStudentDetail(student.id)}
+                                            className="self-start inline-flex items-center gap-1 px-1 text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
                                         >
-                                            {slotLabel ?? '·'}
-                                        </span>
-                                    </div>
-                                    <div className="mt-1.5 space-y-0.5 text-xs text-muted">
-                                        {student.phone && (
-                                            <p className="flex items-center gap-1.5 truncate">
-                                                <Phone size={11} className="shrink-0" aria-hidden="true" />
-                                                <span className="truncate">{student.phone}</span>
-                                            </p>
-                                        )}
-                                        {student.dob && (
-                                            <p className="flex items-center gap-1.5 truncate">
-                                                <Calendar size={11} className="shrink-0" aria-hidden="true" />
-                                                <span>DOB {formatDisplayDate(student.dob) || student.dob}</span>
-                                            </p>
-                                        )}
-                                        {student.address && (
-                                            <p className="flex items-center gap-1.5 truncate">
-                                                <MapPin size={11} className="shrink-0" aria-hidden="true" />
-                                                <span className="truncate">{student.address}</span>
-                                            </p>
-                                        )}
-                                        {student.created_at && (
-                                            <p className="text-[11px] text-muted/80 pt-0.5">
-                                                Added {formatDisplayDate(student.created_at)}
-                                            </p>
-                                        )}
-                                    </div>
-                                </button>
+                                            View profile <ExternalLink size={10} />
+                                        </button>
+                                    )}
+                                </div>
                             );
                         })}
                     </div>
@@ -253,9 +274,20 @@ function EmailDuplicateGroupCard({
                         <div key={student.id} className={`${panelCls} p-3 space-y-1.5`}>
                             <div className="flex items-center justify-between gap-2">
                                 <span className="text-xs font-semibold text-primary truncate">{studentFullName(student)}</span>
-                                <Badge tone={idx === 0 ? 'neutral' : 'brand'} shape="pill">
-                                    {idx === 0 ? 'Older' : 'Newer'}
-                                </Badge>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    {onOpenStudentDetail && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onOpenStudentDetail(student.id)}
+                                            className="inline-flex items-center gap-1 text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
+                                        >
+                                            View profile <ExternalLink size={10} />
+                                        </button>
+                                    )}
+                                    <Badge tone={idx === 0 ? 'neutral' : 'brand'} shape="pill">
+                                        {idx === 0 ? 'Older' : 'Newer'}
+                                    </Badge>
+                                </div>
                             </div>
                             <div className="space-y-0.5 text-xs text-muted">
                                 {student.phone && (
@@ -296,12 +328,14 @@ function PotentialMatchCard({
     disabled,
     onMarkNotDuplicates,
     onReviewMerge,
+    onOpenStudentDetail,
 }: {
     match: PotentialDuplicateMatch;
     busy: boolean;
     disabled: boolean;
     onMarkNotDuplicates: (match: PotentialDuplicateMatch) => void;
     onReviewMerge: (studentA: Student, studentB: Student) => void;
+    onOpenStudentDetail?: (studentId: string) => void;
 }) {
     const hasSamePhone = match.reason.includes('Same Phone');
     const hasSameDob = match.reason.includes('Same DOB');
@@ -367,9 +401,20 @@ function PotentialMatchCard({
                     <div key={student.id} className={`${panelCls} p-3 space-y-1.5`}>
                         <div className="flex items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-primary truncate">{studentFullName(student)}</span>
-                            <Badge tone={tone} shape="pill">
-                                {label}
-                            </Badge>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                {onOpenStudentDetail && (
+                                    <button
+                                        type="button"
+                                        onClick={() => onOpenStudentDetail(student.id)}
+                                        className="inline-flex items-center gap-1 text-[11px] font-medium text-brand-600 dark:text-brand-400 hover:underline cursor-pointer"
+                                    >
+                                        View profile <ExternalLink size={10} />
+                                    </button>
+                                )}
+                                <Badge tone={tone} shape="pill">
+                                    {label}
+                                </Badge>
+                            </div>
                         </div>
                         <div className="space-y-1 text-xs text-muted">
                             <p className={`flex items-center gap-1.5 min-w-0 ${diffCls('email')}`}>
@@ -403,13 +448,14 @@ function PotentialMatchCard({
  * side-by-side comparison, 3+ email group pair picker, merge modal launcher,
  * and reversible "Ignored pairs" management.
  */
-export default function DuplicateProfilesPanel({ onIssuesCountChange }: DuplicateProfilesPanelProps) {
+export default function DuplicateProfilesPanel({ onIssuesCountChange, onOpenStudentDetail }: DuplicateProfilesPanelProps) {
     const [scanning, setScanning] = useState(false);
     const [result, setResult] = useState<DuplicateScanResult | null>(null);
     const [scanError, setScanError] = useState<unknown>(null);
     const [markingKey, setMarkingKey] = useState<string | null>(null);
     const [restoringKey, setRestoringKey] = useState<string | null>(null);
     const [showIgnored, setShowIgnored] = useState(false);
+    const [search, setSearch] = useState('');
 
     const [selectedStudentForMerge, setSelectedStudentForMerge] = useState<Student | null>(null);
     const [targetStudentForMerge, setTargetStudentForMerge] = useState<Student | null>(null);
@@ -444,8 +490,43 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
         setMarkingKey(group.key);
         try {
             await markStudentsAsNonDuplicates(group.students.map(s => s.id));
+            const nowIso = new Date().toISOString();
+            setResult(prev => {
+                if (!prev) return prev;
+                const nextNonDupKeys = new Set(prev.nonDupKeys);
+                const existingIgnoredKeys = new Set(prev.ignoredPairs.map(p => p.pairKey));
+                const addedIgnored: IgnoredDuplicatePair[] = [];
+                for (let i = 0; i < group.students.length; i++) {
+                    for (let j = i + 1; j < group.students.length; j++) {
+                        const a = group.students[i];
+                        const b = group.students[j];
+                        const pairKey = makePairKey(a.id, b.id);
+                        nextNonDupKeys.add(pairKey);
+                        if (!existingIgnoredKeys.has(pairKey)) {
+                            existingIgnoredKeys.add(pairKey);
+                            addedIgnored.push({
+                                pairKey,
+                                studentAId: a.id,
+                                studentBId: b.id,
+                                studentA: a,
+                                studentB: b,
+                                createdAt: nowIso,
+                            });
+                        }
+                    }
+                }
+                const nextExact = prev.exactEmailGroups.filter(g => g.key !== group.key);
+                const nextPotential = prev.potentialMatches.filter(m => !nextNonDupKeys.has(m.pairKey));
+                onIssuesCountChangeRef.current?.(nextExact.length + nextPotential.length);
+                return {
+                    ...prev,
+                    exactEmailGroups: nextExact,
+                    potentialMatches: nextPotential,
+                    ignoredPairs: [...addedIgnored, ...prev.ignoredPairs],
+                    nonDupKeys: nextNonDupKeys,
+                };
+            });
             toast.success(`Marked ${group.key} profiles as not duplicates`);
-            await runScan();
         } catch (err) {
             toast.error(errorMessage(err, 'Could not mark profiles as non-duplicates'));
         } finally {
@@ -457,8 +538,39 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
         setMarkingKey(match.pairKey);
         try {
             await markPairAsNonDuplicates(match.studentA.id, match.studentB.id);
+            const nowIso = new Date().toISOString();
+            setResult(prev => {
+                if (!prev) return prev;
+                const nextNonDupKeys = new Set(prev.nonDupKeys);
+                nextNonDupKeys.add(match.pairKey);
+                const nextPotential = prev.potentialMatches.filter(m => m.pairKey !== match.pairKey);
+                const nextExact = prev.exactEmailGroups
+                    .map(g => ({
+                        ...g,
+                        unresolvedPairs: g.unresolvedPairs.filter(([a, b]) => makePairKey(a.id, b.id) !== match.pairKey),
+                    }))
+                    .filter(g => g.unresolvedPairs.length > 0);
+                const alreadyIgnored = prev.ignoredPairs.some(p => p.pairKey === match.pairKey);
+                const nextIgnored = alreadyIgnored
+                    ? prev.ignoredPairs
+                    : [{
+                        pairKey: match.pairKey,
+                        studentAId: match.studentA.id,
+                        studentBId: match.studentB.id,
+                        studentA: match.studentA,
+                        studentB: match.studentB,
+                        createdAt: nowIso,
+                    }, ...prev.ignoredPairs];
+                onIssuesCountChangeRef.current?.(nextExact.length + nextPotential.length);
+                return {
+                    ...prev,
+                    exactEmailGroups: nextExact,
+                    potentialMatches: nextPotential,
+                    ignoredPairs: nextIgnored,
+                    nonDupKeys: nextNonDupKeys,
+                };
+            });
             toast.success('Marked pair as not duplicates');
-            await runScan();
         } catch (err) {
             toast.error(errorMessage(err, 'Could not mark pair as non-duplicates'));
         } finally {
@@ -470,8 +582,18 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
         setRestoringKey(pair.pairKey);
         try {
             await restoreNonDuplicatePair(pair.studentAId, pair.studentBId);
-            toast.success('Pair restored to duplicate checks');
-            await runScan();
+            setResult(prev => {
+                if (!prev) return prev;
+                const nextNonDupKeys = new Set(prev.nonDupKeys);
+                nextNonDupKeys.delete(pair.pairKey);
+                const nextIgnored = prev.ignoredPairs.filter(p => p.pairKey !== pair.pairKey);
+                return {
+                    ...prev,
+                    ignoredPairs: nextIgnored,
+                    nonDupKeys: nextNonDupKeys,
+                };
+            });
+            toast.success('Pair restored to duplicate checks — run Scan again to re-check');
         } catch (err) {
             toast.error(errorMessage(err, 'Could not restore pair'));
         } finally {
@@ -484,6 +606,31 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
         setTargetStudentForMerge(studentB);
         setMergeModalOpen(true);
     };
+
+    const q = search.trim().toLowerCase();
+    const filteredExactGroups = useMemo(() => {
+        if (!result) return [];
+        if (!q) return result.exactEmailGroups;
+        return result.exactEmailGroups.filter(
+            g => g.key.toLowerCase().includes(q) || g.students.some(s => matchesStudentQuery(s, q)),
+        );
+    }, [result, q]);
+
+    const filteredPotentialMatches = useMemo(() => {
+        if (!result) return [];
+        if (!q) return result.potentialMatches;
+        return result.potentialMatches.filter(
+            m => matchesStudentQuery(m.studentA, q) || matchesStudentQuery(m.studentB, q) || m.reason.toLowerCase().includes(q),
+        );
+    }, [result, q]);
+
+    const filteredIgnoredPairs = useMemo(() => {
+        if (!result) return [];
+        if (!q) return result.ignoredPairs;
+        return result.ignoredPairs.filter(
+            p => matchesStudentQuery(p.studentA, q) || matchesStudentQuery(p.studentB, q),
+        );
+    }, [result, q]);
 
     const hasScanned = result !== null;
     const totalIssues = result ? result.exactEmailGroups.length + result.potentialMatches.length : 0;
@@ -582,6 +729,16 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
                             />
                         </div>
 
+                        {(totalIssues > 0 || result.ignoredPairs.length > 0) && (
+                            <SearchInput
+                                value={search}
+                                onChange={setSearch}
+                                placeholder="Filter scan results by name, email or phone…"
+                                aria-label="Filter duplicate results"
+                                wrapperClassName="max-w-md"
+                            />
+                        )}
+
                         {/* Clean state when 0 unresolved issues */}
                         {result.exactEmailGroups.length === 0 && result.potentialMatches.length === 0 && (
                             <div className={`${calloutCls.success} flex items-center gap-2.5 p-3.5 text-xs font-semibold`}>
@@ -592,18 +749,24 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
                             </div>
                         )}
 
+                        {q && totalIssues > 0 && filteredExactGroups.length === 0 && filteredPotentialMatches.length === 0 && (
+                            <p className="text-xs text-muted text-center py-4">
+                                No unresolved duplicate groups match “{search.trim()}”.
+                            </p>
+                        )}
+
                         {/* Exact Email Groups */}
-                        {result.exactEmailGroups.length > 0 && (
+                        {filteredExactGroups.length > 0 && (
                             <section className="space-y-3" aria-label="Shared email duplicate groups">
                                 <div className={`${calloutCls.warning} flex items-center gap-2 p-3 text-xs font-medium`}>
                                     <AlertTriangle size={14} className="shrink-0 text-status-requested" aria-hidden="true" />
                                     <span>
-                                        Found {result.exactEmailGroups.length}{' '}
-                                        {result.exactEmailGroups.length === 1 ? 'group' : 'groups'} of students sharing the same email address.
+                                        Found {filteredExactGroups.length}{' '}
+                                        {filteredExactGroups.length === 1 ? 'group' : 'groups'} of students sharing the same email address.
                                     </span>
                                 </div>
                                 <div className="divide-y divide-border-subtle border border-border-subtle rounded-xl overflow-hidden bg-surface">
-                                    {result.exactEmailGroups.map(group => (
+                                    {filteredExactGroups.map(group => (
                                         <EmailDuplicateGroupCard
                                             key={group.key}
                                             group={group}
@@ -612,6 +775,7 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
                                             disabled={busyGlobal}
                                             onMarkNotDuplicates={handleMarkGroupNotDuplicates}
                                             onReviewMerge={openMerge}
+                                            onOpenStudentDetail={onOpenStudentDetail}
                                         />
                                     ))}
                                 </div>
@@ -619,17 +783,17 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
                         )}
 
                         {/* Potential Profile Updates */}
-                        {result.potentialMatches.length > 0 && (
+                        {filteredPotentialMatches.length > 0 && (
                             <section className="space-y-3" aria-label="Potential profile update matches">
                                 <div className={`${calloutCls.info} flex items-center gap-2 p-3 text-xs font-medium`}>
                                     <Info size={14} className="shrink-0 text-status-invited" aria-hidden="true" />
                                     <span>
-                                        Found {result.potentialMatches.length} potential profile{' '}
-                                        {result.potentialMatches.length === 1 ? 'update' : 'updates'} (similar name with the same phone number or date of birth).
+                                        Found {filteredPotentialMatches.length} potential profile{' '}
+                                        {filteredPotentialMatches.length === 1 ? 'update' : 'updates'} (similar name with the same phone number or date of birth).
                                     </span>
                                 </div>
                                 <div className="divide-y divide-border-subtle border border-border-subtle rounded-xl overflow-hidden bg-surface">
-                                    {result.potentialMatches.map(match => (
+                                    {filteredPotentialMatches.map(match => (
                                         <PotentialMatchCard
                                             key={match.pairKey}
                                             match={match}
@@ -637,6 +801,7 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
                                             disabled={busyGlobal}
                                             onMarkNotDuplicates={handleMarkPairNotDuplicates}
                                             onReviewMerge={openMerge}
+                                            onOpenStudentDetail={onOpenStudentDetail}
                                         />
                                     ))}
                                 </div>
@@ -644,7 +809,7 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
                         )}
 
                         {/* Collapsible Ignored Pairs (Not Duplicates) */}
-                        {result.ignoredPairs.length > 0 && (
+                        {filteredIgnoredPairs.length > 0 && (
                             <div className="rounded-xl border border-border-subtle overflow-hidden bg-surface">
                                 <button
                                     type="button"
@@ -658,7 +823,7 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
                                             Ignored pairs (Not Duplicates)
                                         </span>
                                         <Badge tone="neutral" shape="pill" className="tabular-nums">
-                                            Ignored pairs · {result.ignoredPairs.length}
+                                            Ignored pairs · {filteredIgnoredPairs.length}
                                         </Badge>
                                     </div>
                                     <ChevronDown
@@ -670,7 +835,7 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
 
                                 {showIgnored && (
                                     <ul className="divide-y divide-border-subtle border-t border-border-subtle">
-                                        {result.ignoredPairs.map(pair => {
+                                        {filteredIgnoredPairs.map(pair => {
                                             const nameA = pair.studentA ? studentFullName(pair.studentA) : pair.studentAId;
                                             const nameB = pair.studentB ? studentFullName(pair.studentB) : pair.studentBId;
                                             const restoring = restoringKey === pair.pairKey;
@@ -681,12 +846,32 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange }: Duplicat
                                                 >
                                                     <div className="min-w-0 space-y-1">
                                                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                                            <span className="font-semibold text-primary">{nameA}</span>
+                                                            {onOpenStudentDetail ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => onOpenStudentDetail(pair.studentAId)}
+                                                                    className="font-semibold text-primary hover:text-brand-600 dark:hover:text-brand-400 hover:underline cursor-pointer"
+                                                                >
+                                                                    {nameA}
+                                                                </button>
+                                                            ) : (
+                                                                <span className="font-semibold text-primary">{nameA}</span>
+                                                            )}
                                                             {pair.studentA?.email && (
                                                                 <span className="text-muted">({pair.studentA.email})</span>
                                                             )}
                                                             <ArrowLeftRight size={12} className="text-muted shrink-0 mx-0.5" aria-hidden="true" />
-                                                            <span className="font-semibold text-primary">{nameB}</span>
+                                                            {onOpenStudentDetail ? (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => onOpenStudentDetail(pair.studentBId)}
+                                                                    className="font-semibold text-primary hover:text-brand-600 dark:hover:text-brand-400 hover:underline cursor-pointer"
+                                                                >
+                                                                    {nameB}
+                                                                </button>
+                                                            ) : (
+                                                                <span className="font-semibold text-primary">{nameB}</span>
+                                                            )}
                                                             {pair.studentB?.email && (
                                                                 <span className="text-muted">({pair.studentB.email})</span>
                                                             )}

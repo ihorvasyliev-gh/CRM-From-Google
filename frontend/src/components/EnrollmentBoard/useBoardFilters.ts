@@ -35,6 +35,8 @@ export interface UseBoardFiltersOptions {
     initialCourseFilter?: string;
     initialCourseDate?: string;
     initialInviteFilter?: InviteFilter;
+    /** Bumped by App when navigating to the kept EnrollmentBoard with fresh navState */
+    navKey?: string | number;
 }
 
 export function useBoardFilters({
@@ -44,6 +46,7 @@ export function useBoardFilters({
     initialCourseFilter,
     initialCourseDate,
     initialInviteFilter,
+    navKey,
 }: UseBoardFiltersOptions) {
     // Board filters survive navigating away and back within the tab (session) — preferences like sort
     // order are remembered across sessions (local). Explicit URL query params (?course=..., ?date=...,
@@ -114,12 +117,32 @@ export function useBoardFilters({
         } else if (initialCourseDate) {
             setSelectedCourseDate(initialCourseDate);
         }
-    }, [initialCourseFilter, initialCourseDate, setSelectedCourse, setSelectedVariant, setSelectedCourseDate]);
+    }, [initialCourseFilter, initialCourseDate, navKey, setSelectedCourse, setSelectedVariant, setSelectedCourseDate]);
 
     // Dashboard "Expired invites" link pre-selects the invite filter
     useEffect(() => {
         if (initialInviteFilter) setInviteFilter(initialInviteFilter);
-    }, [initialInviteFilter, setInviteFilter]);
+    }, [initialInviteFilter, navKey, setInviteFilter]);
+
+    // Keep ?course=, ?date=, ?invite= in sync with the URL when on the enrollments page
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const path = window.location.pathname;
+        if (!path.startsWith('/enrollments')) return;
+        const params = new URLSearchParams(window.location.search);
+        if (selectedCourse !== 'all') params.set('course', selectedCourse);
+        else params.delete('course');
+        if (selectedCourseDate !== 'all') params.set('date', selectedCourseDate);
+        else params.delete('date');
+        if (inviteFilter !== 'all') params.set('invite', inviteFilter);
+        else params.delete('invite');
+        const nextSearch = params.toString();
+        const nextUrl = nextSearch ? `${path}?${nextSearch}` : path;
+        const currentUrl = `${window.location.pathname}${window.location.search}`;
+        if (nextUrl !== currentUrl) {
+            window.history.replaceState(window.history.state, '', nextUrl);
+        }
+    }, [selectedCourse, selectedCourseDate, inviteFilter]);
 
     // Course date chips: upcoming dates + past dates that still have confirmed/invited students (excluding withdrawn/rejected)
     const today = todayISO();

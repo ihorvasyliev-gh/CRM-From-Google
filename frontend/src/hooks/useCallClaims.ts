@@ -16,6 +16,7 @@ import {
     isClaimActive,
     isOwnClaim,
     releaseOutcomeCall,
+    releaseOutcomeCallKeepalive,
     type CallClaimTargetType,
     type CallClaimsFetchResult,
     type ClaimCallResult,
@@ -221,6 +222,59 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
 
     // Heartbeat: keep an active claim alive while the user stays engaged in this tab
     const activeClaimTargetId = myClaim?.target_id ?? null;
+
+    const accessTokenRef = useRef<string | null>(null);
+    const activeClaimRef = useRef<{ available: boolean; targetId: string | null }>({
+        available: false,
+        targetId: null,
+    });
+
+    useEffect(() => {
+        activeClaimRef.current = { available, targetId: activeClaimTargetId };
+    }, [available, activeClaimTargetId]);
+
+    useEffect(() => {
+        const authClient = supabase?.auth;
+        if (!authClient || typeof authClient.getSession !== 'function') return;
+        let cancelled = false;
+        void authClient.getSession().then(res => {
+            if (!cancelled) accessTokenRef.current = res.data?.session?.access_token ?? null;
+        }).catch(() => {});
+        const sub = typeof authClient.onAuthStateChange === 'function'
+            ? authClient.onAuthStateChange((_event, session) => {
+                accessTokenRef.current = session?.access_token ?? null;
+            }).data?.subscription
+            : undefined;
+        return () => {
+            cancelled = true;
+            sub?.unsubscribe?.();
+        };
+    }, []);
+
+    // Release active claim immediately when the browser tab closes (pagehide) or when Outcomes
+    // is hidden in <Activity> / unmounted, so colleagues don't wait 10 minutes for TTL expiry.
+    useEffect(() => {
+        const handlePageHide = () => {
+            const { available: isAvail, targetId } = activeClaimRef.current;
+            if (!isAvail || !targetId) return;
+            releaseOutcomeCallKeepalive({
+                sessionId,
+                targetType,
+                targetId,
+                accessToken: accessTokenRef.current,
+            });
+        };
+        window.addEventListener('pagehide', handlePageHide);
+        return () => {
+            window.removeEventListener('pagehide', handlePageHide);
+            const { available: isAvail, targetId } = activeClaimRef.current;
+            if (isAvail && targetId) {
+                void releaseOutcomeCall({ sessionId, targetType, targetId })
+                    .then(() => broadcastClaimChanged())
+                    .catch(() => {});
+            }
+        };
+    }, [sessionId, targetType, broadcastClaimChanged]);
 
     useEffect(() => {
         if (!available || !activeClaimTargetId) return;

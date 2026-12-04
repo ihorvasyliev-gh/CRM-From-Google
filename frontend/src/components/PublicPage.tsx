@@ -1,6 +1,7 @@
 import { useEffect, type ComponentType, type ReactNode } from 'react';
 import { AlertCircle, Mail, Sparkles } from 'lucide-react';
 import { suggestEmailCorrection } from '../lib/emailValidation';
+import { DEFAULT_ORGANIZER_EMAIL, useOrgContact } from '../lib/orgContact';
 import FieldError from './ui/FieldError';
 
 /**
@@ -9,7 +10,7 @@ import FieldError from './ui/FieldError';
  * follow the phone's light/dark setting like the rest of the app.
  */
 
-export const ORGANIZER_EMAIL = 'ivasyliev@partnershipcork.ie';
+export const ORGANIZER_EMAIL = DEFAULT_ORGANIZER_EMAIL;
 
 export const publicInputCls =
     'w-full bg-surface text-primary text-[16px] sm:text-sm rounded-xl border border-border-strong px-4 py-3 ' +
@@ -207,15 +208,17 @@ export function PublicAlert({ children, action }: { children: ReactNode; action?
 }
 
 /** "Questions or difficulties?" + the coordinator's address, at the bottom of the card */
-export function ContactFooter({ prompt, subject }: { prompt: string; subject: string }) {
+export function ContactFooter({ prompt, subject, email }: { prompt: string; subject: string; email?: string }) {
+    const org = useOrgContact();
+    const targetEmail = email || org.organizerEmail;
     return (
         <div className="pt-4 border-t border-border-subtle text-center w-full">
             <p className="text-xs text-muted">{prompt}</p>
             <a
-                href={`mailto:${ORGANIZER_EMAIL}?subject=${encodeURIComponent(subject)}`}
+                href={`mailto:${targetEmail}?subject=${encodeURIComponent(subject)}`}
                 className="hit-area inline-flex items-center gap-1.5 text-sm text-brand-700 dark:text-brand-300 hover:text-brand-800 dark:hover:text-brand-200 font-medium mt-1 py-1 underline underline-offset-2 transition-colors"
             >
-                <Mail size={13} aria-hidden="true" /> {ORGANIZER_EMAIL}
+                <Mail size={13} aria-hidden="true" /> {targetEmail}
             </a>
         </div>
     );

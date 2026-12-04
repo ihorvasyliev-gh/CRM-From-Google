@@ -2,19 +2,23 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef, Suspense, us
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import { Routes, Route, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { LayoutDashboard, Users, BookOpen, GraduationCap, FileText, FileInput, LogOut, Menu, X, Sun, Moon, Settings as SettingsIcon, Bell, Briefcase, PieChart, Clock, Rows3, Search, HelpCircle, Receipt, CheckSquare } from 'lucide-react';
+import { LayoutDashboard, Users, BookOpen, GraduationCap, FileText, FileInput, LogOut, Menu, X, Sun, Moon, Settings as SettingsIcon, Bell, Briefcase, PieChart, Clock, Rows3, Search, HelpCircle, Receipt, CheckSquare, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
 import LoginPage from './components/LoginPage';
 import BulkEmailModal from './components/BulkEmailModal';
+import NotificationBell from './components/NotificationBell';
 import { useConfirmationNotifier } from './hooks/useConfirmationNotifier';
 import { useGlobalRealtimeSync } from './hooks/useGlobalRealtimeSync';
-import { fullName, Student, StudentPayload } from './lib/types';
-import { createStudent, fetchStudent, fetchStudentByEmail } from './lib/students';
+import { fullName, Student, StudentFormData, StudentPayload } from './lib/types';
+import { createStudent, deleteStudent, fetchStudent, fetchStudentByEmail, updateStudent } from './lib/students';
+import { applyStudentChange } from './lib/studentCache';
+import ConfirmDialog from './components/ConfirmDialog';
+import { deleteStudentMessage } from './components/Students/studentListData';
 import MobileBottomNav from './components/MobileBottomNav';
 import MobileFloatingActions from './components/MobileFloatingActions';
 import { canManagePdfForms, getUserRole } from './lib/roles';
 
-import { TooltipProvider } from './components/ui/Tooltip';
+import { TooltipProvider, CustomTooltip } from './components/ui/Tooltip';
 import { AppFallback } from './components/ui/PageFallbacks';
 import ErrorBoundary from './components/ErrorBoundary';
 import { IconButton } from './components/ui/Button';
@@ -31,8 +35,11 @@ import { useGlobalHotkeys } from './hooks/useGlobalHotkeys';
 import { useNotificationBanner } from './hooks/useNotificationBanner';
 import type { NavigateFn, NavState } from './lib/navigation';
 import { kbdLabel, shortcutLabel } from './lib/platform';
-import { ENROLLMENTS_KEY } from './lib/enrollmentCache';
+import { staffNameOf } from './lib/documentUtils';
+import { ENROLLMENTS_KEY, removeCachedEnrollments } from './lib/enrollmentCache';
 import type { EnrollmentWithRelations } from './lib/documentRender';
+import type { EnrollmentRow } from './hooks/useEnrollments';
+import type { TodoDraftSeed } from './components/Todos/TodoQuickAdd';
 
 // Lazy load heavy route components with retry logic to prevent "Failed to fetch dynamically imported module" errors
 const Dashboard = lazyWithRetry(() => import('./components/Dashboard'));
@@ -59,12 +66,45 @@ const KeyboardShortcutsModal = lazyWithRetry(() => import('./components/Keyboard
 const StudentModal = lazyWithRetry(() => import('./components/StudentModal'));
 const StudentDetail = lazyWithRetry(() => import('./components/StudentDetail'));
 const EnrollmentModal = lazyWithRetry(() => import('./components/EnrollmentModal'));
+const QuickTodoModal = lazyWithRetry(() => import('./components/Todos/QuickTodoModal'));
 const OutreachShell = lazyWithRetry(() => import('./components/OutreachShell'));
 import ViewerHeader from './components/Viewer/ViewerHeader';
 import { VIEWER_TABS, type ViewerTab } from './components/Viewer/viewerMeta';
 import { useStudentDrawer, useVisibleStudentIds } from './components/Viewer/studentDrawer';
 import { usePendingApprovalsCount } from './hooks/useApprovals';
 import { useAdminTodoStats, useTodoRealtimeNotifier } from './hooks/useTodos';
+
+const RECENT_STUDENTS_KEY = 'crm_recent_students';
+const SIDEBAR_COLLAPSED_KEY = 'sidebarCollapsed';
+
+interface RecentStudentEntry {
+    id: string;
+    name: string;
+    subtitle?: string;
+}
+
+function readRecentStudents(): RecentStudentEntry[] {
+    try {
+        const raw = localStorage.getItem(RECENT_STUDENTS_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter(
+            (e): e is RecentStudentEntry =>
+                !!e && typeof e === 'object' && typeof e.id === 'string' && typeof e.name === 'string',
+        ).slice(0, 5);
+    } catch {
+        return [];
+    }
+}
+
+function readSidebarCollapsed(): boolean {
+    try {
+        return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
+    } catch {
+        return false;
+    }
+}
 
 // `title` (page header) defaults to `label` (sidebar)
 const NAV_ITEMS: { key: string; label: string; title?: string; icon: typeof Users; subtitle: string; group: string }[] = [
@@ -88,9 +128,9 @@ const NAV_GROUPS = ['Workspace', 'Tools', 'Insights', 'System'] as const;
 /**
  * Admin pages kept alive once visited (React <Activity>): coming back shows them at once, with
  * their filters, search, drafts and scroll position. Pages that take their start from the
- * navigation (the board's course filter…) or the URL are mounted fresh each time instead.
+ * navigation (the board's course filter, todos…) react to `navKey` while staying mounted.
  */
-const KEPT_PAGES = new Set(['dashboard', 'students', 'todos', 'outcomes', 'analytics', 'documents', 'pdf-forms', 'settings', 'cheque-reqs']);
+const KEPT_PAGES = new Set(['dashboard', 'students', 'enrollments', 'todos', 'outcomes', 'analytics', 'documents', 'pdf-forms', 'settings', 'cheque-reqs']);
 
 const PAGE_SPINNER = (
     <div className="w-full flex-1 flex items-center justify-center min-h-[50vh]">
@@ -118,9 +158,15 @@ function PageView({ children }: { children: ReactNode }) {
 function App() {
     const { user, loading, signOut } = useAuth();
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readSidebarCollapsed);
+    const toggleSidebarCollapsed = useCallback(() => {
+        setSidebarCollapsed(prev => {
+            const next = !prev;
+            try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(next)); } catch { /* ignore */ }
+            return next;
+        });
+    }, []);
 
-    // Fire browser notifications for enrollment confirmations
-    useConfirmationNotifier();
     useGlobalRealtimeSync();
 
     const location = useLocation();
@@ -161,22 +207,34 @@ function App() {
     const [searchParams, setSearchParams] = useSearchParams();
     const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
     const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+    const [quickTodoOpen, setQuickTodoOpen] = useState(false);
+    const [quickTodoSeed, setQuickTodoSeed] = useState<TodoDraftSeed | null>(null);
+    const [recentStudents, setRecentStudents] = useState<RecentStudentEntry[]>(readRecentStudents);
     const [globalAddStudentOpen, setGlobalAddStudentOpen] = useState(false);
+    const [globalEditStudent, setGlobalEditStudent] = useState<StudentFormData | null>(null);
+    const [globalDeleteStudent, setGlobalDeleteStudent] = useState<Student | null>(null);
     const [globalEnrollModalOpen, setGlobalEnrollModalOpen] = useState(false);
     const [globalEnrollStudentId, setGlobalEnrollStudentId] = useState<string | undefined>();
     const [globalStudentDetail, setGlobalStudentDetail] = useState<Student | null>(null);
     const [studentDetailActions, setStudentDetailActions] = useState<{
         onEdit?: (student: Student) => void;
         onDelete?: (student: Student) => void;
+        studentList?: Student[];
     } | null>(null);
     const viewerDrawer = useStudentDrawer();
     const viewerListIds = useVisibleStudentIds();
+
+    const openQuickTodo = useCallback((seed?: Omit<TodoDraftSeed, 'key'>) => {
+        setQuickTodoSeed(seed ? { ...seed, key: Date.now() } : { key: Date.now(), focus: true });
+        setQuickTodoOpen(true);
+    }, []);
 
     // Dialogs (lazy chunks) mount on their first opening and stay while they animate out;
     // the key gives each opening a fresh dialog
     const approvalsMount = useDialogMount(approvalsModalOpen);
     const paletteMount = useDialogMount(commandPaletteOpen);
     const shortcutsMount = useDialogMount(shortcutsModalOpen);
+    const quickTodoMount = useDialogMount(quickTodoOpen);
     const addStudentMount = useDialogMount(globalAddStudentOpen);
     const enrollMount = useDialogMount(globalEnrollModalOpen);
     const viewerDrawerMount = useDialogMount(!!viewerDrawer.currentId);
@@ -210,7 +268,11 @@ function App() {
         setApprovalsModalOpen(false);
         setCommandPaletteOpen(false);
         setShortcutsModalOpen(false);
+        setQuickTodoOpen(false);
+        setQuickTodoSeed(null);
         setGlobalAddStudentOpen(false);
+        setGlobalEditStudent(null);
+        setGlobalDeleteStudent(null);
         setGlobalEnrollModalOpen(false);
         setGlobalEnrollStudentId(undefined);
         setGlobalStudentDetail(null);
@@ -257,14 +319,25 @@ function App() {
         }, { replace: !studentId });
     }, [setSearchParams]);
 
+    const recordRecentStudent = useCallback((student: Student) => {
+        const name = fullName(student) || student.email || 'Student';
+        const subtitle = student.email || student.phone || undefined;
+        setRecentStudents(prev => {
+            const next = [{ id: student.id, name, subtitle }, ...prev.filter(s => s.id !== student.id)].slice(0, 5);
+            try { localStorage.setItem(RECENT_STUDENTS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+            return next;
+        });
+    }, []);
+
     const openStudentRecord = useCallback((
         student: Student,
-        actions?: { onEdit?: (s: Student) => void; onDelete?: (s: Student) => void },
+        actions?: { onEdit?: (s: Student) => void; onDelete?: (s: Student) => void; studentList?: Student[] },
     ) => {
         setGlobalStudentDetail(student);
         setStudentDetailActions(actions ?? null);
+        recordRecentStudent(student);
         syncStudentUrl(student.id);
-    }, [syncStudentUrl]);
+    }, [recordRecentStudent, syncStudentUrl]);
 
     const closeStudentDetail = useCallback(() => {
         setGlobalStudentDetail(null);
@@ -287,6 +360,12 @@ function App() {
             toast.error('Could not open student details');
         }
     }, [queryClient, openStudentRecord]);
+
+    // Fire notifications and feed the header NotificationBell for online enrollment confirmations
+    useConfirmationNotifier({
+        onNavigate: navigate,
+        onOpenStudentDetail: handleOpenStudentDetail,
+    });
 
     const handleOpenStudentByEmail = useCallback(async (email: string) => {
         const normalized = email.trim().toLowerCase();
@@ -353,19 +432,93 @@ function App() {
         navigate,
         toggleCommandPalette: () => setCommandPaletteOpen(prev => !prev),
         toggleShortcuts: () => setShortcutsModalOpen(prev => !prev),
-        openAddStudent: () => setGlobalAddStudentOpen(true),
+        openAddStudent: () => openGlobalAddStudent(),
         openAddEnrollment: () => setGlobalEnrollModalOpen(true),
+        openQuickTodo: () => openQuickTodo(),
+        openApprovals: () => setApprovalsModalOpen(true),
         toggleDarkMode,
         toggleDensity,
     });
 
-    const handleSaveNewStudent = async (formData: StudentPayload) => {
+    const openGlobalAddStudent = () => {
+        setGlobalEditStudent(null);
+        setGlobalAddStudentOpen(true);
+    };
+
+    const openGlobalEditStudent = (student: Student) => {
+        setGlobalEditStudent({
+            id: student.id,
+            first_name: student.first_name || '',
+            last_name: student.last_name || '',
+            email: student.email || '',
+            phone: student.phone || '',
+            address: student.address || '',
+            eircode: student.eircode || '',
+            dob: student.dob || '',
+        });
+        setGlobalAddStudentOpen(true);
+    };
+
+    const handleSaveGlobalStudent = async (formData: StudentPayload): Promise<Student | null> => {
+        const { id, ...fields } = formData;
+        if (id) {
+            const saved = await updateStudent(id, fields);
+            const normalizedFields = {
+                id,
+                first_name: fields.first_name,
+                last_name: fields.last_name,
+                email: fields.email ?? '',
+                phone: fields.phone ?? '',
+                address: fields.address ?? null,
+                eircode: fields.eircode ?? null,
+                dob: fields.dob ?? null,
+            };
+            const fallback: Student = {
+                ...(globalStudentDetail ?? {
+                    created_at: new Date().toISOString(),
+                }),
+                ...normalizedFields,
+            };
+            const updated = applyStudentChange(queryClient, saved ?? normalizedFields)
+                ?? saved
+                ?? fallback;
+            if (globalStudentDetail?.id === id) {
+                setGlobalStudentDetail(updated);
+            }
+            queryClient.invalidateQueries({ queryKey: ['students'] });
+            toast.success(`Saved changes to ${fullName(formData)}`);
+            setGlobalAddStudentOpen(false);
+            setGlobalEditStudent(null);
+            return updated;
+        }
         const created = await createStudent(formData);
         queryClient.invalidateQueries({ queryKey: ['students'] });
         queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
         toast.success(`${fullName(formData)} added`);
         setGlobalAddStudentOpen(false);
         return created;
+    };
+
+    const handleConfirmGlobalDeleteStudent = async () => {
+        if (!globalDeleteStudent) return;
+        const target = globalDeleteStudent;
+        setGlobalDeleteStudent(null);
+        try {
+            await deleteStudent(target.id);
+        } catch (err) {
+            console.error('Failed to delete student:', err);
+            toast.error(`Could not delete ${fullName(target)}. Please try again.`);
+            return;
+        }
+        removeCachedEnrollments(queryClient, e => e.student_id === target.id);
+        queryClient.invalidateQueries({ queryKey: ['students'] });
+        queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
+        queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });
+        queryClient.invalidateQueries({ queryKey: ['outcomes_graduates'] });
+        if (globalStudentDetail?.id === target.id) {
+            closeStudentDetail();
+        }
+        toast.success(`Deleted ${fullName(target)}`);
     };
 
     // "Save and enroll": the new student, already chosen, in the enrollment dialog
@@ -405,7 +558,7 @@ function App() {
                     <Route path="/courses" element={<ViewerCourses />} />
                     <Route path="/courses/:courseId" element={<ViewerCourses />} />
                     <Route path="/external-lists" element={<OutreachLists />} />
-                    <Route path="/pdf-forms" element={<PdfForms canManage={canManagePdfForms(role)} />} />
+                    <Route path="/pdf-forms" element={<PdfForms canManage={canManagePdfForms(role)} crmRole="viewer" />} />
                     <Route path="/lookup" element={<Navigate to="/students" replace />} />
                     <Route path="*" element={<Navigate to="/home" replace />} />
                 </>
@@ -415,17 +568,7 @@ function App() {
                     <Route path="/dashboard" element={null} />
                     <Route path="/students" element={null} />
                     <Route path="/courses" element={<CourseList />} />
-                    <Route path="/enrollments" element={
-                        <EnrollmentBoard
-                            initialCourseFilter={navState?.courseId}
-                            initialCourseDate={navState?.courseDate}
-                            initialInviteFilter={navState?.inviteFilter}
-                            initialStatus={navState?.status}
-                            onOpenApprovals={() => setApprovalsModalOpen(true)}
-                            onNavigate={navigate}
-                            onOpenStudentDetail={handleOpenStudentDetail}
-                        />
-                    } />
+                    <Route path="/enrollments" element={null} />
                     <Route path="/todos" element={null} />
                     <Route path="/outcomes" element={null} />
                     <Route path="/documents" element={null} />
@@ -469,122 +612,200 @@ function App() {
                 )}
 
                 {/* Sidebar */}
-                {!isViewer && (
-                    <aside aria-label="Sidebar" className={`
-                    fixed lg:sticky top-0 left-0 h-screen w-[224px] z-60 lg:z-40
-                    flex flex-col transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]
-                    bg-surface border-r border-border-subtle
-                    ${sidebarOpen ? 'translate-x-0 shadow-float' : '-translate-x-full lg:translate-x-0'}
-                `}>
-                    {/* Logo */}
-                    <div className="h-14 px-4 flex items-center justify-between shrink-0 border-b border-border-subtle">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="w-8 h-8 bg-linear-to-br from-brand-500 via-brand-600 to-violet-500 rounded-xl flex items-center justify-center text-white font-bold text-xs shadow-xs shadow-brand-500/25 ring-1 ring-inset ring-white/15 shrink-0">
-                                C
-                            </div>
-                            <div className="min-w-0 leading-tight">
-                                <h1 className="text-sm font-bold text-primary tracking-tight truncate">CCP CRM</h1>
-                                <p className="text-xs text-muted font-medium truncate">Management system</p>
-                            </div>
-                        </div>
-                        <button
-                            onClick={() => setSidebarOpen(false)}
-                            aria-label="Close menu"
-                            className="lg:hidden text-muted hover:text-primary p-1.5 rounded-lg hover:bg-surface-elevated transition-colors"
-                        >
-                            <X size={18} />
-                        </button>
-                    </div>
-
-                    {/* Nav */}
-                    <nav className="flex-1 px-3 py-3 overflow-y-auto" aria-label="Main">
-                        {NAV_GROUPS.map(group => (
-                            <div key={group} className="mb-4 last:mb-0">
-                                <p className="px-2.5 mb-1.5 text-xs font-semibold text-muted uppercase tracking-wider">{group}</p>
-                                <div className="space-y-0.5">
-                                    {NAV_ITEMS.filter(item => item.group === group).map(item => {
-                                        const Icon = item.icon;
-                                        const isActive = activeTab === item.key;
-                                        const shortcut = NAV_ITEMS.indexOf(item) + 1;
-                                        return (
-                                            <button
-                                                key={item.key}
-                                                onClick={() => navigate(item.key)}
-                                                onMouseEnter={() => handleTabMouseEnter(item.key)}
-                                                onMouseLeave={handleTabMouseLeave}
-                                                aria-current={isActive ? 'page' : undefined}
-                                                className={`w-full flex items-center gap-2.5 h-9 px-2.5 rounded-xl text-[13px] transition-colors group relative ${
-                                                    isActive
-                                                        ? 'bg-brand-500/10 text-brand-600 dark:text-brand-400 font-semibold'
-                                                        : 'text-muted font-medium hover:text-primary hover:bg-surface-elevated'
-                                                }`}
-                                            >
-                                                {isActive && (
-                                                    <span aria-hidden className="absolute -left-3 top-1/2 -translate-y-1/2 w-[3px] h-5 bg-brand-500 rounded-r-full" />
-                                                )}
-                                                <Icon size={17} className="shrink-0" />
-                                                <span className="flex-1 text-left truncate">{item.label}</span>
-                                                {item.key === 'todos' && todoStats.available && todoStats.openCount > 0 ? (
-                                                    <span
-                                                        title={
-                                                            todoStats.overdueCount > 0
-                                                                ? `${todoStats.openCount} open (${todoStats.overdueCount} overdue)`
-                                                                : `${todoStats.openCount} open`
-                                                        }
-                                                        className={`px-1.5 min-w-[20px] h-5 inline-flex items-center justify-center rounded-full text-[11px] font-bold tabular-nums shrink-0 ${
-                                                            todoStats.overdueCount > 0
-                                                                ? 'bg-danger/15 text-status-rejected border border-danger/25'
-                                                                : isActive
-                                                                    ? 'bg-brand-500/20 text-brand-600 dark:text-brand-400'
-                                                                    : 'bg-surface-elevated text-muted border border-border-subtle'
-                                                        }`}
-                                                    >
-                                                        {todoStats.openCount > 99 ? '99+' : todoStats.openCount}
-                                                    </span>
-                                                ) : (
-                                                    shortcut <= 9 && <span aria-hidden className="hidden lg:inline text-xs font-mono text-muted/70 opacity-0 group-hover:opacity-100 transition-opacity">{shortcut}</span>
-                                                )}
-                                            </button>
-                                        );
-                                    })}
+                {!isViewer && (() => {
+                    const displayName = staffNameOf(user) || user.email || 'Administrator';
+                    const showEmailSubtitle = Boolean(user.email && displayName.toLowerCase() !== user.email.toLowerCase());
+                    const initials = displayName.trim()[0]?.toUpperCase() || 'A';
+                    return (
+                        <aside aria-label="Sidebar" className={`
+                        fixed lg:sticky top-0 left-0 h-screen z-60 lg:z-40
+                        flex flex-col transition-[transform,width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]
+                        bg-surface border-r border-border-subtle shrink-0
+                        ${sidebarCollapsed ? 'w-[224px] lg:w-[68px]' : 'w-[224px]'}
+                        ${sidebarOpen ? 'translate-x-0 shadow-float' : '-translate-x-full lg:translate-x-0'}
+                    `}>
+                        {/* Logo */}
+                        <div className={`h-14 flex items-center shrink-0 border-b border-border-subtle ${
+                            sidebarCollapsed ? 'px-4 lg:px-2 lg:justify-center justify-between' : 'px-4 justify-between'
+                        }`}>
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="w-8 h-8 bg-linear-to-br from-brand-500 via-brand-600 to-violet-500 rounded-xl flex items-center justify-center text-white font-bold text-xs shadow-xs shadow-brand-500/25 ring-1 ring-inset ring-white/15 shrink-0">
+                                    C
+                                </div>
+                                <div className={`min-w-0 leading-tight ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+                                    <h1 className="text-sm font-bold text-primary tracking-tight truncate">CCP CRM</h1>
+                                    <p className="text-xs text-muted font-medium truncate">Management system</p>
                                 </div>
                             </div>
-                        ))}
-                    </nav>
-
-                    {/* Account, and on phones the preferences (the desktop top bar has them) */}
-                    <div className="p-3 border-t border-border-subtle shrink-0 space-y-2">
-                        <div className="flex items-center gap-1 lg:hidden">
-                            <IconButton size="sm" label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleDarkMode}>
-                                {darkMode ? <Sun size={15} /> : <Moon size={15} />}
-                            </IconButton>
-                            <IconButton
-                                size="sm"
-                                label={density === 'compact' ? 'Switch to comfortable view' : 'Switch to compact view'}
-                                onClick={toggleDensity}
-                                active={density === 'compact'}
+                            <button
+                                type="button"
+                                onClick={() => setSidebarOpen(false)}
+                                aria-label="Close menu"
+                                className="lg:hidden text-muted hover:text-primary p-1.5 rounded-lg hover:bg-surface-elevated transition-colors"
                             >
-                                <Rows3 size={15} />
-                            </IconButton>
+                                <X size={18} />
+                            </button>
+                            {!sidebarCollapsed && (
+                                <button
+                                    type="button"
+                                    onClick={toggleSidebarCollapsed}
+                                    aria-label="Collapse sidebar"
+                                    title="Collapse sidebar"
+                                    className="hidden lg:inline-flex items-center justify-center w-7 h-7 text-muted hover:text-primary rounded-lg hover:bg-surface-elevated transition-colors cursor-pointer shrink-0"
+                                >
+                                    <PanelLeftClose size={16} />
+                                </button>
+                            )}
                         </div>
-                        <div className="flex items-center gap-2.5 pl-2 pr-1 py-2 bg-surface-elevated/60 rounded-xl border border-border-subtle">
-                            <div className="w-8 h-8 bg-linear-to-br from-brand-500 to-violet-500 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0">
-                                {(user.email?.[0] || 'A').toUpperCase()}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-xs font-medium text-primary truncate" title={user.email ?? undefined}>{user.email}</p>
-                                <div className="flex items-center gap-1.5 mt-0.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-success" />
-                                    <span className="text-xs text-muted font-medium">Administrator</span>
+
+                        {/* Nav */}
+                        <nav className={`flex-1 py-3 overflow-y-auto ${sidebarCollapsed ? 'px-3 lg:px-2' : 'px-3'}`} aria-label="Main">
+                            {sidebarCollapsed && (
+                                <div className="hidden lg:flex justify-center mb-2">
+                                    <CustomTooltip content="Expand sidebar" side="right">
+                                        <button
+                                            type="button"
+                                            onClick={toggleSidebarCollapsed}
+                                            aria-label="Expand sidebar"
+                                            className="inline-flex items-center justify-center w-9 h-8 rounded-xl text-muted hover:text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
+                                        >
+                                            <PanelLeftOpen size={16} />
+                                        </button>
+                                    </CustomTooltip>
                                 </div>
+                            )}
+                            {NAV_GROUPS.map((group, groupIdx) => (
+                                <div key={group} className="mb-4 last:mb-0">
+                                    <p className={`px-2.5 mb-1.5 text-xs font-semibold text-muted uppercase tracking-wider ${sidebarCollapsed ? 'lg:hidden' : ''}`}>{group}</p>
+                                    {sidebarCollapsed && groupIdx > 0 && (
+                                        <div className="hidden lg:block mx-2 my-2 border-t border-border-subtle/70" aria-hidden="true" />
+                                    )}
+                                    <div className="space-y-0.5">
+                                        {NAV_ITEMS.filter(item => item.group === group).map(item => {
+                                            const Icon = item.icon;
+                                            const isActive = activeTab === item.key;
+                                            const shortcut = NAV_ITEMS.indexOf(item) + 1;
+                                            const showTodoCount = item.key === 'todos' && todoStats.available && todoStats.openCount > 0;
+                                            const btn = (
+                                                <button
+                                                    key={item.key}
+                                                    onClick={() => navigate(item.key)}
+                                                    onMouseEnter={() => handleTabMouseEnter(item.key)}
+                                                    onMouseLeave={handleTabMouseLeave}
+                                                    aria-current={isActive ? 'page' : undefined}
+                                                    aria-label={sidebarCollapsed ? item.label : undefined}
+                                                    className={`w-full flex items-center gap-2.5 h-9 rounded-xl text-[13px] transition-colors group relative ${
+                                                        sidebarCollapsed ? 'px-2.5 lg:px-0 lg:justify-center' : 'px-2.5'
+                                                    } ${
+                                                        isActive
+                                                            ? 'bg-brand-500/10 text-brand-600 dark:text-brand-400 font-semibold'
+                                                            : 'text-muted font-medium hover:text-primary hover:bg-surface-elevated'
+                                                    }`}
+                                                >
+                                                    {isActive && (
+                                                        <span aria-hidden className={`absolute top-1/2 -translate-y-1/2 w-[3px] h-5 bg-brand-500 rounded-r-full ${sidebarCollapsed ? '-left-3 lg:-left-2' : '-left-3'}`} />
+                                                    )}
+                                                    <Icon size={17} className="shrink-0" />
+                                                    <span className={`flex-1 text-left truncate ${sidebarCollapsed ? 'lg:hidden' : ''}`}>{item.label}</span>
+                                                    {showTodoCount && sidebarCollapsed && (
+                                                        <span
+                                                            aria-hidden="true"
+                                                            className={`hidden lg:block absolute top-1.5 right-2 w-2 h-2 rounded-full ${
+                                                                todoStats.overdueCount > 0 ? 'bg-danger' : 'bg-brand-500'
+                                                            }`}
+                                                        />
+                                                    )}
+                                                    {showTodoCount ? (
+                                                        <span
+                                                            title={
+                                                                todoStats.overdueCount > 0
+                                                                    ? `${todoStats.openCount} open (${todoStats.overdueCount} overdue)`
+                                                                    : `${todoStats.openCount} open`
+                                                            }
+                                                            className={`px-1.5 min-w-[20px] h-5 inline-flex items-center justify-center rounded-full text-[11px] font-bold tabular-nums shrink-0 ${
+                                                                sidebarCollapsed ? 'lg:hidden' : ''
+                                                            } ${
+                                                                todoStats.overdueCount > 0
+                                                                    ? 'bg-danger/15 text-status-rejected border border-danger/25'
+                                                                    : isActive
+                                                                        ? 'bg-brand-500/20 text-brand-600 dark:text-brand-400'
+                                                                        : 'bg-surface-elevated text-muted border border-border-subtle'
+                                                            }`}
+                                                        >
+                                                            {todoStats.openCount > 99 ? '99+' : todoStats.openCount}
+                                                        </span>
+                                                    ) : (
+                                                        shortcut <= 9 && (
+                                                            <span aria-hidden className={`hidden lg:inline text-xs font-mono text-muted/70 opacity-0 group-hover:opacity-100 transition-opacity ${sidebarCollapsed ? 'lg:hidden!' : ''}`}>
+                                                                {shortcut}
+                                                            </span>
+                                                        )
+                                                    )}
+                                                </button>
+                                            );
+                                            if (sidebarCollapsed) {
+                                                const tip = shortcut <= 9 ? `${item.label} (${shortcut})` : item.label;
+                                                return (
+                                                    <CustomTooltip key={item.key} content={tip} side="right">
+                                                        {btn}
+                                                    </CustomTooltip>
+                                                );
+                                            }
+                                            return btn;
+                                        })}
+                                    </div>
+                                </div>
+                            ))}
+                        </nav>
+
+                        {/* Account, and on phones the preferences (the desktop top bar has them) */}
+                        <div className={`border-t border-border-subtle shrink-0 space-y-2 ${sidebarCollapsed ? 'p-3 lg:p-2' : 'p-3'}`}>
+                            <div className="flex items-center gap-1 lg:hidden">
+                                <IconButton size="sm" label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleDarkMode}>
+                                    {darkMode ? <Sun size={15} /> : <Moon size={15} />}
+                                </IconButton>
+                                <IconButton
+                                    size="sm"
+                                    label={density === 'compact' ? 'Switch to comfortable view' : 'Switch to compact view'}
+                                    onClick={toggleDensity}
+                                    active={density === 'compact'}
+                                >
+                                    <Rows3 size={15} />
+                                </IconButton>
                             </div>
-                            <IconButton size="sm" tone="danger" label="Sign out" onClick={signOut}>
-                                <LogOut size={15} />
-                            </IconButton>
+                            <div className={`flex items-center bg-surface-elevated/60 rounded-xl border border-border-subtle ${
+                                sidebarCollapsed ? 'gap-2.5 pl-2 pr-1 py-2 lg:flex-col lg:gap-1.5 lg:px-1 lg:py-2' : 'gap-2.5 pl-2 pr-1 py-2'
+                            }`}>
+                                <CustomTooltip content={`${displayName} — Profile & settings`} side="right">
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate('settings?tab=general')}
+                                        className={`flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg hover:bg-surface-elevated/80 transition-colors cursor-pointer ${
+                                            sidebarCollapsed ? 'lg:flex-none lg:p-0' : 'py-0.5 -my-0.5'
+                                        }`}
+                                    >
+                                        <div className="w-8 h-8 bg-linear-to-br from-brand-500 to-violet-500 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0">
+                                            {initials}
+                                        </div>
+                                        <div className={`flex-1 min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+                                            <p className="text-xs font-semibold text-primary truncate" title={displayName}>{displayName}</p>
+                                            <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                                                <span className="w-1.5 h-1.5 rounded-full bg-success shrink-0" />
+                                                <span className="text-[11px] text-muted font-medium truncate" title={user.email ?? undefined}>
+                                                    {showEmailSubtitle ? user.email : 'Administrator'}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </button>
+                                </CustomTooltip>
+                                <IconButton size="sm" tone="danger" label="Sign out" onClick={signOut}>
+                                    <LogOut size={15} />
+                                </IconButton>
+                            </div>
                         </div>
-                    </div>
-                </aside>
-                )}
+                    </aside>
+                    );
+                })()}
 
                 {/* Main Content */}
                 {/* Only the board manages its own (per-column) scrolling; every other page scrolls here.
@@ -650,6 +871,7 @@ function App() {
                                 <IconButton label="Search" onClick={() => setCommandPaletteOpen(true)}>
                                     <Search size={18} />
                                 </IconButton>
+                                <NotificationBell onNavigate={navigate} onOpenStudentDetail={handleOpenStudentDetail} />
                                 <NetworkStatusIndicator />
                                 {pendingApprovalsCount > 0 ? (
                                     <button
@@ -680,7 +902,7 @@ function App() {
                                     <button
                                         onClick={() => setApprovalsModalOpen(true)}
                                         className="flex items-center gap-2 h-8 px-3 mr-1 bg-warning/10 hover:bg-warning/20 border border-warning/30 text-status-requested rounded-xl text-xs font-semibold transition-colors"
-                                        title="Review pending course completion requests"
+                                        title="Review pending course completion requests (A)"
                                     >
                                         <span className="relative flex w-2 h-2">
                                             <span className="absolute inline-flex h-full w-full rounded-full bg-warning opacity-75 animate-ping-few" />
@@ -701,6 +923,8 @@ function App() {
                                         {kbdLabel('Mod', 'K')}
                                     </kbd>
                                 </button>
+
+                                <NotificationBell onNavigate={navigate} onOpenStudentDetail={handleOpenStudentDetail} />
 
                                 <NetworkStatusIndicator showLabel />
 
@@ -739,11 +963,32 @@ function App() {
                                             onOpenStudentDetail={handleOpenStudentDetail}
                                             pendingApprovalsCount={pendingApprovalsCount}
                                             onOpenApprovals={() => setApprovalsModalOpen(true)}
-                                            onAddStudent={() => setGlobalAddStudentOpen(true)}
+                                            onAddStudent={() => openGlobalAddStudent()}
                                             onAddEnrollment={() => setGlobalEnrollModalOpen(true)}
+                                            onQuickTodo={seed => openQuickTodo(seed)}
                                         />
                                     )}
-                                    {tab === 'students' && <StudentList onNavigate={navigate} onOpenStudentDetail={openStudentRecord} />}
+                                    {tab === 'students' && (
+                                        <StudentList
+                                            onNavigate={navigate}
+                                            onOpenStudentDetail={openStudentRecord}
+                                            navState={activeTab === 'students' ? navState : null}
+                                            navKey={activeTab === 'students' ? location.key : undefined}
+                                        />
+                                    )}
+                                    {tab === 'enrollments' && (
+                                        <EnrollmentBoard
+                                            initialCourseFilter={activeTab === 'enrollments' ? navState?.courseId : undefined}
+                                            initialCourseDate={activeTab === 'enrollments' ? navState?.courseDate : undefined}
+                                            initialInviteFilter={activeTab === 'enrollments' ? navState?.inviteFilter : undefined}
+                                            initialStatus={activeTab === 'enrollments' ? navState?.status : undefined}
+                                            navKey={activeTab === 'enrollments' ? location.key : undefined}
+                                            onOpenApprovals={() => setApprovalsModalOpen(true)}
+                                            onNavigate={navigate}
+                                            onOpenStudentDetail={handleOpenStudentDetail}
+                                            onQuickTodo={seed => openQuickTodo(seed)}
+                                        />
+                                    )}
                                     {tab === 'todos' && (
                                         <Todos
                                             onNavigate={navigate}
@@ -759,15 +1004,35 @@ function App() {
                                         />
                                     )}
                                     {tab === 'analytics' && <Analytics onOpenStudentDetail={handleOpenStudentDetail} />}
-                                    {tab === 'documents' && <DocumentGenerator />}
-                                    {tab === 'pdf-forms' && <PdfForms canManage={canManagePdfForms(role)} admin={role === 'admin'} />}
-                                    {tab === 'cheque-reqs' && <ChequeRequisitions />}
+                                    {tab === 'documents' && (
+                                        <DocumentGenerator
+                                            onOpenStudentDetail={handleOpenStudentDetail}
+                                            navState={activeTab === 'documents' ? navState : null}
+                                            navKey={activeTab === 'documents' ? location.key : undefined}
+                                        />
+                                    )}
+                                    {tab === 'pdf-forms' && (
+                                        <PdfForms
+                                            canManage={canManagePdfForms(role)}
+                                            admin={role === 'admin'}
+                                            crmRole={role === 'admin' ? 'admin' : undefined}
+                                            onNavigate={navigate}
+                                        />
+                                    )}
+                                    {tab === 'cheque-reqs' && (
+                                        <ChequeRequisitions
+                                            navState={activeTab === 'cheque-reqs' ? navState : null}
+                                            navKey={activeTab === 'cheque-reqs' ? location.key : undefined}
+                                        />
+                                    )}
                                     {tab === 'settings' && (
                                         <Settings
                                             darkMode={darkMode}
                                             onDarkModeChange={setDarkMode}
                                             density={density}
                                             onDensityChange={setDensity}
+                                            onOpenStudentDetail={handleOpenStudentDetail}
+                                            onNavigate={navigate}
                                         />
                                     )}
                                 </PageView>
@@ -799,7 +1064,7 @@ function App() {
                 have their own add button, and the other pages are not about adding */}
             {showFab && (
                 <MobileFloatingActions
-                    onOpenAddStudent={() => setGlobalAddStudentOpen(true)}
+                    onOpenAddStudent={() => openGlobalAddStudent()}
                     onOpenEnrollment={() => setGlobalEnrollModalOpen(true)}
                     isViewer={isViewer}
                 />
@@ -812,6 +1077,11 @@ function App() {
                         key={approvalsMount.key}
                         open={approvalsModalOpen}
                         onClose={() => setApprovalsModalOpen(false)}
+                        onOpenStudentDetail={studentId => {
+                            setApprovalsModalOpen(false);
+                            void handleOpenStudentDetail(studentId);
+                        }}
+                        onNavigate={navigate}
                     />
                 </Suspense>
             )}
@@ -834,15 +1104,38 @@ function App() {
                                 openStudentRecord(student);
                             }
                         }}
-                        onOpenAddStudent={() => setGlobalAddStudentOpen(true)}
+                        onOpenStudentById={studentId => {
+                            if (isViewer) {
+                                viewerDrawer.open(studentId);
+                            } else {
+                                void handleOpenStudentDetail(studentId);
+                            }
+                        }}
+                        onOpenAddStudent={() => openGlobalAddStudent()}
+                        onOpenAddEnrollment={() => setGlobalEnrollModalOpen(true)}
+                        onOpenQuickTodo={() => openQuickTodo()}
                         onOpenApprovals={() => setApprovalsModalOpen(true)}
                         onOpenShortcuts={() => setShortcutsModalOpen(true)}
+                        recentStudents={isViewer ? [] : recentStudents}
                         darkMode={darkMode}
                         toggleDarkMode={toggleDarkMode}
                         density={density}
                         toggleDensity={toggleDensity}
                         isViewer={isViewer}
                         pendingApprovalsCount={pendingApprovalsCount}
+                    />
+                </Suspense>
+            )}
+
+            {/* Global Quick To-Do Modal (hotkey T, + To-Do buttons) */}
+            {!isViewer && quickTodoMount.mounted && (
+                <Suspense fallback={null}>
+                    <QuickTodoModal
+                        key={quickTodoMount.key}
+                        open={quickTodoOpen}
+                        seed={quickTodoSeed}
+                        onClose={() => setQuickTodoOpen(false)}
+                        onNavigate={navigate}
                     />
                 </Suspense>
             )}
@@ -859,16 +1152,24 @@ function App() {
                 </Suspense>
             )}
 
-            {/* Global Add Student Modal */}
+            {/* Global Add / Edit Student Modal */}
             {addStudentMount.mounted && (
                 <Suspense fallback={null}>
                     <StudentModal
                         key={addStudentMount.key}
                         open={globalAddStudentOpen}
-                        student={null}
-                        onSave={handleSaveNewStudent}
-                        onSaveAndEnroll={enrollNewStudent}
-                        onClose={() => setGlobalAddStudentOpen(false)}
+                        student={globalEditStudent}
+                        onSave={handleSaveGlobalStudent}
+                        onSaveAndEnroll={globalEditStudent ? undefined : enrollNewStudent}
+                        onOpenExisting={studentId => {
+                            setGlobalAddStudentOpen(false);
+                            setGlobalEditStudent(null);
+                            void handleOpenStudentDetail(studentId);
+                        }}
+                        onClose={() => {
+                            setGlobalAddStudentOpen(false);
+                            setGlobalEditStudent(null);
+                        }}
                     />
                 </Suspense>
             )}
@@ -907,34 +1208,70 @@ function App() {
                             onPrev={prevId ? () => viewerDrawer.open(prevId) : undefined}
                             onNext={nextId ? () => viewerDrawer.open(nextId) : undefined}
                             position={idx >= 0 ? { index: idx, total: viewerListIds.length } : undefined}
-                            onOpenCourse={(courseId: string) => navigateFn(`/courses/${courseId}`)}
+                            onOpenCourse={(courseId: string, opts?: { date?: string | null; status?: string | null }) => {
+                                const params = new URLSearchParams();
+                                if (opts?.status && ['confirmed', 'invited', 'requested', 'completed'].includes(opts.status)) {
+                                    params.set('status', opts.status);
+                                }
+                                if (opts?.date) params.set('date', opts.date);
+                                const qs = params.toString();
+                                navigateFn(qs ? `/courses/${courseId}?${qs}` : `/courses/${courseId}`);
+                            }}
                         />
                     </Suspense>
                 );
             })()}
 
             {/* Global Student Detail Modal (URL driven: ?student=<id>) */}
-            {!isViewer && shownStudentDetail && (
-                <Suspense fallback={null}>
-                    <StudentDetail
-                        open={!!globalStudentDetail}
-                        student={shownStudentDetail}
-                        onClose={closeStudentDetail}
-                        onEdit={studentDetailActions?.onEdit}
-                        onDelete={studentDetailActions?.onDelete ? () => {
-                            const target = shownStudentDetail;
-                            closeStudentDetail();
-                            studentDetailActions.onDelete?.(target);
-                        } : undefined}
-                        onNavigate={navigate}
-                        onStudentUpdated={setGlobalStudentDetail}
-                        onEnroll={() => {
-                            setGlobalEnrollStudentId(shownStudentDetail.id);
-                            setGlobalEnrollModalOpen(true);
-                        }}
-                    />
-                </Suspense>
-            )}
+            {!isViewer && shownStudentDetail && (() => {
+                const navList = studentDetailActions?.studentList;
+                const navIdx = navList ? navList.findIndex(s => s.id === shownStudentDetail.id) : -1;
+                const prevStudent = navList && navIdx > 0 ? navList[navIdx - 1] : undefined;
+                const nextStudent = navList && navIdx >= 0 && navIdx < navList.length - 1 ? navList[navIdx + 1] : undefined;
+                return (
+                    <Suspense fallback={null}>
+                        <StudentDetail
+                            open={!!globalStudentDetail}
+                            student={shownStudentDetail}
+                            onClose={closeStudentDetail}
+                            onEdit={studentDetailActions?.onEdit ?? openGlobalEditStudent}
+                            onDelete={() => {
+                                const target = shownStudentDetail;
+                                if (studentDetailActions?.onDelete) {
+                                    closeStudentDetail();
+                                    studentDetailActions.onDelete(target);
+                                } else {
+                                    setGlobalDeleteStudent(target);
+                                }
+                            }}
+                            onNavigate={navigate}
+                            onStudentUpdated={setGlobalStudentDetail}
+                            onQuickTodo={seed => openQuickTodo(seed)}
+                            onPrev={prevStudent ? () => openStudentRecord(prevStudent, studentDetailActions ?? undefined) : undefined}
+                            onNext={nextStudent ? () => openStudentRecord(nextStudent, studentDetailActions ?? undefined) : undefined}
+                            navLabel={navList && navIdx >= 0 ? `${navIdx + 1} / ${navList.length}` : undefined}
+                            onEnroll={() => {
+                                setGlobalEnrollStudentId(shownStudentDetail.id);
+                                setGlobalEnrollModalOpen(true);
+                            }}
+                        />
+                    </Suspense>
+                );
+            })()}
+
+            <ConfirmDialog
+                open={!!globalDeleteStudent}
+                title={`Delete ${fullName(globalDeleteStudent) || 'student'}?`}
+                message={deleteStudentMessage(
+                    globalDeleteStudent,
+                    globalDeleteStudent
+                        ? (queryClient.getQueryData<EnrollmentRow[]>(ENROLLMENTS_KEY)?.filter(e => e.student_id === globalDeleteStudent.id))
+                        : undefined,
+                )}
+                confirmLabel="Delete student"
+                onConfirm={handleConfirmGlobalDeleteStudent}
+                onCancel={() => setGlobalDeleteStudent(null)}
+            />
         </TooltipProvider>
         </NetworkStatusProvider>
     );

@@ -1,8 +1,9 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { QueryClientContext } from '@tanstack/react-query';
-import { AlertCircle, Check, FileArchive, Printer, Square } from 'lucide-react';
+import { AlertCircle, Check, ExternalLink, FileArchive, FileType2, Printer, Square } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { Segmented } from '../ui/Tabs';
 import Switch from '../ui/Switch';
 import { calloutCls, panelCls } from '../ui/styles';
 import GenerationReport from '../DocumentGenerator/GenerationReport';
@@ -12,7 +13,7 @@ import { errorMessage } from '../../lib/errors';
 import { refreshCachedEnrollments } from '../../lib/enrollmentCache';
 import {
     courseDateOf, generateSelectionArchive, isAbortError, summarizeGeneration,
-    type GenerationPhase, type GenerationResult,
+    type DocumentOutputFormat, type GenerationPhase, type GenerationResult,
 } from '../../lib/documentUtils';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 
@@ -22,6 +23,7 @@ const PHASE_LABELS: Record<GenerationPhase, string> = {
     refreshing: 'Refreshing participants…',
     downloading: 'Downloading templates…',
     rendering: 'Rendering…',
+    converting: 'Converting to PDF…',
     packing: 'Packing ZIP…',
 };
 
@@ -30,10 +32,24 @@ const PHASE_LABELS: Record<GenerationPhase, string> = {
  * an optional combined file for printing, progress with cancel, and the same report as the Documents page.
  * `onClose(done)` — done is true when a run finished without errors (the board then clears the selection).
  */
-export default function GenerateDocsModal({ open, selected, onClose }: { open: boolean; selected: EnrollmentRow[]; onClose: (done: boolean) => void }) {
+export default function GenerateDocsModal({
+    open,
+    selected,
+    onClose,
+    onOpenStudio,
+}: {
+    open: boolean;
+    selected: EnrollmentRow[];
+    onClose: (done: boolean) => void;
+    onOpenStudio?: () => void;
+}) {
     // Safely reads the app's QueryClient when inside QueryClientProvider without crashing standalone modal renders
     const queryClient = useContext(QueryClientContext);
     const [combined, setCombined] = usePersistentState('doc_gen_combined', false, { storage: 'local' });
+    const [outputFormat, setOutputFormat] = usePersistentState<DocumentOutputFormat>('doc_gen_format', 'docx', {
+        storage: 'local',
+        validate: (v): v is DocumentOutputFormat => v === 'docx' || v === 'pdf',
+    });
     const [includeAttendance, setIncludeAttendance] = useState(true);
     const [includeLabels, setIncludeLabels] = useState(true);
     const [includeSicap, setIncludeSicap] = useState(true);
@@ -88,6 +104,7 @@ export default function GenerateDocsModal({ open, selected, onClose }: { open: b
                 includeLabels,
                 includeSicap,
                 includeExcel,
+                outputFormat,
                 signal: controller.signal,
                 onProgress: (d, total) => setProgress({ done: d, total }),
                 onPhase: setPhase,
@@ -131,6 +148,12 @@ export default function GenerateDocsModal({ open, selected, onClose }: { open: b
         </>
     ) : (
         <>
+            {onOpenStudio && (
+                <Button variant="ghost" onClick={onOpenStudio} className="mr-auto">
+                    <ExternalLink size={14} />
+                    Open in Studio
+                </Button>
+            )}
             <Button variant="secondary" onClick={() => onClose(false)}>Cancel</Button>
             <Button variant="success" onClick={generate} disabled={!selected.length}>
                 <FileArchive size={15} />
@@ -187,6 +210,23 @@ export default function GenerateDocsModal({ open, selected, onClose }: { open: b
                     </div>
                 </div>
 
+                <div className={`${panelCls} px-3 py-2.5 flex flex-wrap items-center justify-between gap-2`}>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
+                        <FileType2 size={13} />
+                        Document format
+                    </span>
+                    <Segmented<DocumentOutputFormat>
+                        size="sm"
+                        ariaLabel="Document output format"
+                        value={outputFormat}
+                        onChange={next => { if (!generating) setOutputFormat(next); }}
+                        options={[
+                            { value: 'docx', label: 'Word (.docx)' },
+                            { value: 'pdf', label: 'PDF (.pdf)' },
+                        ]}
+                    />
+                </div>
+
                 <Switch
                     size="sm"
                     role="checkbox"
@@ -198,7 +238,9 @@ export default function GenerateDocsModal({ open, selected, onClose }: { open: b
                             <Printer size={13} /> Also one combined file per student
                         </span>
                     }
-                    description="All templates for each person in a single .docx, one after another on new pages — for printing. Saved in the Combined folder of the ZIP."
+                    description={outputFormat === 'pdf'
+                        ? 'All templates for each person in a single .pdf, one after another on new pages — for printing. Saved in the Combined folder of the ZIP.'
+                        : 'All templates for each person in a single .docx, one after another on new pages — for printing. Saved in the Combined folder of the ZIP.'}
                 />
 
                 {generating && (

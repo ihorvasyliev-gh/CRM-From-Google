@@ -197,7 +197,7 @@ describe('StudentDetailDrawer Component', () => {
         await screen.findByText('Barista Training');
 
         fireEvent.click(screen.getAllByRole('button', { name: /Open course/i })[0]);
-        expect(onOpenCourse).toHaveBeenCalledWith('c-2');
+        expect(onOpenCourse).toHaveBeenCalledWith('c-2', { date: '2026-01-15', status: 'confirmed' });
     });
 
     it('steps through the list with the arrows and ↑ / ↓ keys', async () => {
