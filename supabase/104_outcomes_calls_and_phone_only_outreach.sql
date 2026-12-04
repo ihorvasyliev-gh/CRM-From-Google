@@ -87,7 +87,7 @@ RETURNS TEXT AS $$
     WHERE p_email IS NOT NULL
       AND btrim(p_email) <> ''
       AND lower(trim(s.email)) = lower(trim(p_email))
-    ORDER BY (es.status = 'responded') DESC, es.last_responded_at DESC NULLS LAST, es.updated_at DESC NULLS LAST
+    ORDER BY (es.status = 'responded') DESC, es.last_responded_at DESC NULLS LAST, es.last_invited_at DESC NULLS LAST, es.id DESC
     LIMIT 1;
 $$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public;
 
@@ -103,7 +103,7 @@ RETURNS BOOLEAN AS $$
       AND btrim(p_email) <> ''
       AND lower(trim(s.email)) = lower(trim(p_email))
       AND es.status = 'responded'
-    ORDER BY es.last_responded_at DESC NULLS LAST, es.updated_at DESC NULLS LAST
+    ORDER BY es.last_responded_at DESC NULLS LAST, es.last_invited_at DESC NULLS LAST, es.id DESC
     LIMIT 1;
 $$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public;
 
