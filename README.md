@@ -18,7 +18,7 @@ and leave as invitations, certificates and outcome surveys.
   <img src="https://img.shields.io/badge/Tailwind_CSS-4-38B2AC?style=flat-square&logo=tailwind-css&logoColor=white" alt="Tailwind CSS 4"/>
   <img src="https://img.shields.io/badge/Supabase-PostgreSQL-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase"/>
   <img src="https://img.shields.io/badge/Apps_Script-sync-4285F4?style=flat-square&logo=google&logoColor=white" alt="Google Apps Script"/>
-  <img src="https://img.shields.io/badge/Vitest-1000%2B_tests-729B1B?style=flat-square&logo=vitest&logoColor=white" alt="1000+ tests"/>
+  <img src="https://img.shields.io/badge/Vitest-1600%2B_tests-729B1B?style=flat-square&logo=vitest&logoColor=white" alt="1600+ tests"/>
   <img src="https://img.shields.io/badge/Cloudflare-Pages-F38020?style=flat-square&logo=cloudflarepages&logoColor=white" alt="Cloudflare Pages"/>
 </p>
 
@@ -48,7 +48,7 @@ A student fills in the registration form. Moments later their card is on the boa
 Everyone on the team sees the same board, live. Nothing is copied between spreadsheets by hand, and student data never leaves the browser to make a document.
 
 > [!TIP]
-> Press <kbd>Ctrl</kbd> <kbd>K</kbd> anywhere to find a student or a course, and <kbd>?</kbd> for every keyboard shortcut.
+> Press <kbd>Ctrl</kbd> <kbd>K</kbd> anywhere to find a student, course or action, <kbd>T</kbd> to add a quick team to-do, and <kbd>?</kbd> for every keyboard shortcut.
 
 ---
 
@@ -61,21 +61,22 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 ### 📋 Enrollment board
 - Drag cards from **Requested → Invited → Confirmed → Completed**; **Withdrawn** and **Rejected** stay to one side
 - Live for every coordinator (Supabase Realtime)
-- One queue per language: a student can wait for Ukrainian and English at once, each with its own place
-- Bulk invite, move, copy emails, make documents, delete, with **Undo**
-- Priority stars, notes, queue positions and student flags
+- One queue per language with in-place language editing (`course_variant`) and shareable cohort URL filters
+- **Session schedule manager**: edit or remove saved course dates, add consecutive multi-day dates, and smart completion dates
+- Bulk & cohort actions: invite with live email preview, follow-up for invited / due-in-48h students, reminders synced with the dashboard, WhatsApp/SMS templates, Excel roster export, documents, `/certificates` handoff, delete — with **Undo** (<kbd>Ctrl</kbd> <kbd>Z</kbd>)
+- Priority stars, notes, queue positions and preset student flags
 - Duplicate enrollments blocked in the database, the UI and the sync
 
 </td>
 <td width="50%" valign="top">
 
 ### ✉️ Invitations & public pages
-- Outlook-ready emails and reminders, a template per course
-- Short links (`/c/:token`) to confirm in one tap
-- **Several dates in one invite**: the student picks a session
+- Outlook-ready emails and reminders, a template per course, plus configurable organizer contact in **Settings → General**
+- Short links (`/c/:token`) to confirm in one tap, showing course details, English-level notice, and printable/copyable confirmation details
+- **Several dates in one invite**: the student picks a session; post-invite re-copy and 48h follow-up links
 - **Capacity**: a live "places left" count, and the form closes when the course is full
 - Google Calendar and `.ics` once confirmed; the place links to Google Maps
-- A reminder on the dashboard 7 days before a session
+- Shared 7-day & day-before session reminders on the dashboard (synced with the board, with Undo)
 
 </td>
 </tr>
@@ -83,23 +84,20 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 <td valign="top">
 
 ### 👥 Students & data quality
-- Instant search by name, email, phone, Eircode or notes
-- Duplicate finder (email, phone, fuzzy and swapped names) with a **merge tool**
-- "Not a duplicate" is remembered
-- Phone numbers stored in international format (`+353…`, `+44…`, `+380…`)
-- A shared unsubscribe list that every bulk email respects
+- Instant search by name, email, phone, Eircode or notes, plus data-hygiene filters (`No email`, `No phone`, `No Eircode`, `No DOB`, `Has flags`)
+- Duplicate finder (email, phone, fuzzy and swapped names) with a safe **merge tool** and remembered "Not a duplicate" choices
+- Full profile drawer (`J`/`K` Prev/Next, flags, enrollment notes, opt-out badge, linked To-Dos, inline `/c/:token` copy, 1-click `.docx`/`.pdf` document generation)
+- Bulk copy emails/phones and merge 2 selected; international phone formatting (`+353…`, `+44…`, `+380…`) and shared unsubscribe list
 
 </td>
 <td valign="top">
 
 ### 📄 Documents
-- Letters and certificates from `.docx` templates, plus attendance sheets and address labels
-- Templates are checked on upload: broken tags rejected, unknown placeholders listed
-- Optional single file per template, ready to print
-- Per-course presets, custom variables (fixed text, or dates such as `{expire}` = course date + 2 years) and shared Excel columns
-- Rendered in a Web Worker: the page stays smooth and a run can be cancelled
-- A one-person trial run, a progress bar and a report of what was made
-- Styled Excel exports (header filters, frozen header, zebra rows)
+- Letters and certificates from `.docx` templates in **Word (`.docx`) or PDF (`.pdf`)**, plus attendance sheets and address labels
+- Multi-file template upload with tag checks, live `.docx` preview, Archive Tree manifest and clickable Recent Runs restore
+- Optional single file per template, copyable per-course presets, custom variables (fixed text or date math like `{expire}`), and shared Excel columns
+- 1-click bridges from Enrollment Board, Courses and Student Detail, plus opening participants straight in `/certificates`
+- Rendered in a Web Worker (one-person trial run, progress bar, cancel) + styled Excel exports
 
 </td>
 </tr>
@@ -107,20 +105,39 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 <td valign="top">
 
 ### 🎓 Graduate outcomes
-- Survey graduates; track who answered, who works, in what field, full- or part-time
-- A public self-report page (`/status`)
-- **External lists** (e.g. Action 11 from IRIS): import from Excel, survey, export
+- Survey graduates; track who answered, who works, in what field, full- or part-time, with smart follow-up filters, selection KPIs and single-request batch Undo
+- **Focus Call Mode**: Back/Undo, keyboard shortcuts, call attempt counter, call notes and live multi-caller claim locks
+- Public self-report page (`/status`) with `?list=` pre-validation, `?email=` pre-fill and multi-person family submission
+- **External lists** (e.g. Action 11 from IRIS): import from Excel, inline contact editing, **phone-only contacts**, `In CRM` outcome hints and Excel exports
 
 </td>
 <td valign="top">
 
 ### 📊 Analytics
-- One page for a chosen period and course: people registered, people who completed, course runs and the share working after the course
-- By month, by course, the queue today, the outcome survey and who registered (language, area, age), each opening the list of people behind it
-- A short summary in words, written from the figures (no AI service)
-- **PDF report** on one or two A4 pages: the same figures with the summary and conclusions in sentences, to print or save as PDF
-- Excel export of the figures and the people behind them · Course combinations: who completed a given set of courses
-- **Ignore in reports**: a course run that isn't part of your programme (e.g. people sent to another team's course) is left out of every figure, and can be counted again
+- One page for a chosen period, course and language: people registered, people who completed, course runs and a unified share working after the course
+- Interactive drill-downs by month, course, queue, outcomes and demographics, plus **Year-over-Year (YoY)** comparison and **Course combinations**
+- Plain-language summary written from the figures (no AI service) and a 1–2 page A4 **PDF report**
+- Multi-sheet Excel export of figures and underlying rosters · **Ignore in reports** toggle per course run
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### ✅ Team To-Do & Notifications
+- Shared team tasks linked to students and courses, with a global quick-add modal (<kbd>T</kbd> from anywhere)
+- Inline triage, checklists, task duplication, due/overdue filters and bulk actions
+- Realtime sync across admins with an unsaved-changes guard
+- Header **Notification bell** (in-app feed) + Web Push for new confirmations, with self-push suppression and a test push button in Settings
+
+</td>
+<td valign="top">
+
+### 🩺 Sync Health & Audit
+- **Sync Health** monitor in **Settings → Data & Hygiene** and stale/error alerts on the dashboard powered by Apps Script v2.6 run logs (migration 107)
+- Automatic 2-minute lock-contention retry and hourly safety-net sync in Google Sheets
+- **Audit Log** inspector with structured JSON details, clickable entity links, filters and export
+- Unified archive/restore (`archived_at`) across courses, templates and presets
 
 </td>
 </tr>
@@ -128,13 +145,13 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 <td colspan="2" valign="top">
 
 ### 🧾 PDF Forms
-Fill flat PDF forms (such as the SICAP CO and individual registration forms) from a spreadsheet, one form per row, made for people who are not "computer people":
+Fill flat PDF forms (such as the SICAP CO and individual registration forms) from a spreadsheet or a live CRM cohort, one form per row, made for people who are not "computer people":
 
-- **Three plain steps:** your spreadsheet → who needs a form → download. Drop a spreadsheet on the page and the right form opens.
+- **Three plain steps:** your spreadsheet (or a **CRM course roster**) → who needs a form → download. Drop a spreadsheet on the page and the right form opens, or pick a live course directly without exporting Excel.
 - **Guided set-up:** the blank PDF, an example spreadsheet, check and save. Fields are matched to columns and checkbox labels automatically, and the editor shows the example's real answers in the boxes, so a wrong link is obvious.
 - **Messy spreadsheets welcome:** several sheets, titles above the header, repeated or missing column names, totals, hidden rows, Windows-encoded CSV.
 - **New revision of the PDF?** Fields follow their labels onto the new layout; anything uncertain is flagged.
-- **PDF → Word:** turn a PDF form into a Word template for Documents, laid out exactly like the PDF, with placeholders on its blanks.
+- **PDF → Word:** turn a PDF form into a Word template for Documents, laid out exactly like the PDF, with placeholders on its blanks — and **Save to Documents** in one click (with optional course preset linking).
 
 <details>
 <summary><b>Everything PDF Forms handles</b></summary>
@@ -142,17 +159,19 @@ Fill flat PDF forms (such as the SICAP CO and individual registration forms) fro
 <br/>
 
 **Filling**
+- Fill directly from a **CRM course roster** (admins and viewers) or from Excel/CSV
 - One PDF per row (ZIP) and/or one combined file for printing; a warning when the ZIP gets big
-- Large spreadsheets (hundreds of registrations): search and pick the people you need
-- "Select one option" questions tick the first answer and warn about the rest; a box can be ticked on every form (e.g. CO type "Local community group")
+- Large spreadsheets (hundreds of registrations): search, `Shift+Click` range select, and pick the people you need
+- "Select one option" questions tick the first answer and warn about the rest; `Prev/Next` warning review lets you jump straight to flagged rows; a box can be ticked on every form (e.g. CO type "Local community group")
 - Any form can be checked and edited before it is made
 - Date blanks (`__/__/20__`, `——/——/——`) get day, month and year from a date column; the registration date is today and "LDC Staff Member" is whoever is signed in
 - Eircode is added to the address when the form has no Eircode box; long answers are written between the ruled lines of "Describe …" boxes
 
 **Setting up a form**
 - Checkboxes and table cells are read from the PDF itself: click a cell to place a field, click boxes to build a question
+- Editor ergonomics: zoom controls, field search, `Ctrl+D` duplicate, Undo / Redo; a field's settings open beside the page, the rest is in three tabs (Fields · Spreadsheet · More settings)
 - Column names may differ between files (similar names match, and matches can be remembered); answers match loosely ("Youth (Aged <18 Years)" ticks "Youth")
-- Values are chosen from lists, never typed as codes; Undo / Redo; a field's settings open beside the page, the rest is in three tabs (Fields · Spreadsheet · More settings)
+- Values are chosen from lists, never typed as codes
 
 **Reading spreadsheets**
 - The sheet with the form's columns is used, or pick another; header rows below a title or blank lines are found
@@ -163,7 +182,7 @@ Fill flat PDF forms (such as the SICAP CO and individual registration forms) fro
 - Every line of text, shaded cell, border and logo is placed at the PDF's own coordinates, so the `.docx` prints like the PDF and stays editable
 - Blanks are found automatically (empty cells, `____` lines, `__/__/20__` dates, checkboxes); a blank whose label says what it asks gets the matching placeholder (`{firstName}`, `{mobileNumber}`, `{dateOfBirth}`, `{registeredAt}`…)
 - Click a blank, then a placeholder (custom variables included for admins), or type fixed text; ticked boxes become real Word check boxes
-- Add the file in **Documents → Word templates**: each student gets their own copy
+- Save straight into **Documents → Word templates** in one click (and optionally link to a course preset), or download the `.docx`
 
 The spreadsheet and the PDF never leave the browser.
 
@@ -182,7 +201,7 @@ Drop a supplier invoice (PDF, Word, a scan or a photo) and the SICAP cheque requ
 - **Learns each supplier:** the payee name and address, quote details and the wording of the description are taken from the last requisition for the same supplier (matched by VAT number, IBAN, email domain, email address, phone number or a close name; two different VAT numbers or IBANs are never one supplier, contacts in the customer's block are ours, not the supplier's, and the payee's note says which requisition it came from and why). Only short, general description wording is learnt, never sentences typed about one event.
 - **Pick a value on the invoice:** the pointer button in a field, then a click on the invoice's text (or a box drawn round it, or Word text selected) fills it. Where the amount, PO number or item was picked is kept with the requisition, and the supplier's next invoice is read there: beside the same label ("Gross Amount", a column header), so more lines above don't throw it.
 - **Checks before you submit:** a missing PO number or "SICAP" on the invoice, lines that don't add up to the total, people named against the quantity charged, an invoice already done, and the €5,000 a year (excl. VAT) three-quotations rule.
-- **Kept to download again:** every requisition is kept (migration 88), with each supplier's total for the year.
+- **Workflow & history:** auto-advances `Draft → Ready` once checks pass, prompts for a quick Cheque/EFT reference when marking `Paid`, lets you remove items from the batch queue, and keeps every requisition (migration 88) with bulk status updates, extended supplier/status filters and each supplier's total for the year.
 - **The invoice as it looks:** beside the form, a PDF shows its pages, with pdf.js's text layer over them so its text can be selected and copied into the form, and a Word invoice is laid out as Word shows it (docx-preview, with logos, text boxes, page borders and line spacing put right), scaled to the panel.
 - **Scans and photos too:** a scanned PDF or a phone photo is read by OCR (Tesseract, in the browser): the lighting is evened out and a tilted photo is levelled first. Everything read off a picture is marked to check, since a letter or digit can be misread.
 - **A link without signing in:** `/cheque` (**Copy the public link** on the page) does the same for anyone with the link: read the invoice, check the form, download it. Nothing is saved, and nothing from the CRM is shown: no history, supplier memory or totals for the year.
@@ -192,6 +211,7 @@ The invoice is read in the browser and never uploaded; the OCR engine and its En
 ### 🎓 Certificates without signing in
 `/certificates` is open to anyone with the link. Choose a Word template with `{placeholders}` (`{firstName} {lastName}`, `{courseDate}`, `{tutor}` …): each one becomes a box. Names are typed for each person (or pasted as a list, straight from Excel), the rest is typed once for everyone, and any field can be switched to "each person". A preview shows the certificate as the PDF will look; downloads are Word (the template filled in) or PDF, everyone in one file or a file each in a ZIP. The PDF is drawn in the browser (docx-preview, with pictures anchored to the page put in their places) with the fonts on the device.
 
+- **1-click handoff from CRM:** send participants straight from the Enrollment Board, Viewer Roster or Documents Studio into `/certificates` with names, course and date pre-filled — while `/certificates` itself stays completely anonymous with zero CRM/auth imports.
 - **Certificates kept in Settings:** admins add Word templates in **Settings → Certificates** (migration 89): a name, how long each one is valid (none, or 1–5 years), on/off, order, and a link that opens the page with that certificate chosen (`/certificates?template=<id>`). The page lists the ones that are on; anyone can still bring their own Word file.
 - **Dates:** picked on a calendar or typed (a span like `21–23/09/2026` is printed as typed). The expiry date (`{expire}`, `{expiryDate}`) counts 1–5 years from the course date to the same day, or takes a date of its own; `{courseMonth}` follows the course date.
 - **Numbers and the tutor:** `{certNo}` counts up from the first number typed (`ASC-2026-009`, `…010`); the tutor is remembered in the browser for next time.
@@ -201,7 +221,7 @@ The invoice is read in the browser and never uploaded; the OCR engine and its En
 </tr>
 </table>
 
-**And everywhere:** <kbd>Ctrl</kbd> <kbd>K</kbd> command palette · keyboard shortcuts (<kbd>?</kbd>) · light and dark themes · compact density · pages that stay as you left them · smooth page transitions, dialogs that animate in and out and keep keyboard focus, lists that glide instead of jumping (reduced motion respected) · stacked, swipeable notifications · mobile bottom navigation · offline / sync indicator · web push for new confirmations.
+**And everywhere:** <kbd>Ctrl</kbd> <kbd>K</kbd> command palette · global Quick To-Do (<kbd>T</kbd>) · keyboard shortcuts (<kbd>?</kbd>) · collapsible sidebar · header notification bell · light and dark themes · compact density · pages that stay as you left them · smooth page transitions, dialogs that animate in and out and keep keyboard focus, lists that glide instead of jumping (reduced motion respected) · stacked, swipeable notifications · mobile bottom navigation · offline / sync indicator · web push with self-push suppression.
 
 ---
 
@@ -265,10 +285,10 @@ Roles live in Supabase `auth.users.app_metadata.role`. New sign-ups join as **vi
 
 | Role | Sees | Can |
 | :-- | :-- | :-- |
-| 🧑‍💼 **Admin** | Everything | Manage students, courses, enrollments, templates, analytics, cheque requisitions, settings and user roles |
-| 👀 **Viewer** | Home · Students · Courses · External Lists · PDF Forms | Read rosters, request course completion for admin approval, fill PDF forms |
-| 📋 **External Lists** | External Lists · PDF Forms | Import, survey and export outreach contacts; fill PDF forms |
-| 🧾 **PDF Forms** | PDF Forms | Set up PDF form templates (forms, new revisions, column links) and fill them |
+| 🧑‍💼 **Admin** | Everything | Manage students, courses, enrollments, team to-dos, templates, analytics, cheque requisitions, sync health, audit log, settings and user roles |
+| 👀 **Viewer** | Home · Students · Courses · External Lists · PDF Forms | Read rosters (with session schedules, venues & enrollment notes), bulk copy/export directory, request course completion for admin approval, send rosters to `/certificates`, fill PDF forms from CRM cohorts or spreadsheets, edit own display name |
+| 📋 **External Lists** | External Lists · PDF Forms | Import, edit (including phone-only contacts), survey and export outreach contacts; fill PDF forms; edit own display name |
+| 🧾 **PDF Forms** | PDF Forms | Set up PDF form templates (forms, new revisions, column links) and fill them; edit own display name |
 
 > [!NOTE]
 > Public pages (`/confirm`, `/c/:token`, `/status`) never touch tables directly. They call hardened `SECURITY DEFINER` functions with a pinned `search_path`, and anonymous `EXECUTE` is revoked everywhere else. The public cheque requisition page (`/cheque`) makes no database calls at all; `/certificates` only reads the certificate templates switched on in Settings (migration 89), signed out.
@@ -290,7 +310,7 @@ Roles live in Supabase `auth.users.app_metadata.role`. New sign-ups join as **vi
 | **PDF forms** | `pdf-lib` (+ `@pdf-lib/fontkit`, Arimo font), `pdfjs-dist` |
 | **Invoice OCR** | `tesseract.js` (WebAssembly, English model shipped with the app) for scanned and photographed invoices |
 | **Backend** | Supabase: PostgreSQL, Row Level Security, RPCs, Realtime, Storage, an Edge Function for web push |
-| **Automation** | Google Apps Script (registration form sync, CRM Mirror sheet) |
+| **Automation** | Google Apps Script v2.6 (registration form sync, CRM Mirror sheet, sync run telemetry) |
 | **Quality** | Vitest 5 + Testing Library (VM pool, ~20 s), ESLint 10 (zero warnings), `tsc` strict, GitHub Actions CI on every pull request |
 | **Build & hosting** | Vite 8 (Rolldown, long-lived vendor chunks), Cloudflare Pages with strict security headers and a CSP |
 | **Backups** | Nightly encrypted Supabase backup to Cloudflare R2 (GitHub Actions) |
@@ -327,7 +347,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-public-key
 </details>
 
 <details>
-<summary><b>⚙️ Google Apps Script</b></summary>
+<summary><b>⚙️ Google Apps Script (v2.6)</b></summary>
 
 <br/>
 
@@ -336,8 +356,14 @@ VITE_SUPABASE_ANON_KEY=your-anon-public-key
 3. In **Project Settings → Script Properties**, add:
    - `SUPABASE_URL`: your project URL
    - `SUPABASE_KEY`: the `service_role` or `sb_secret_…` key (the sync bypasses RLS, so keep it secret)
-   - `ALERT_EMAIL` *(optional)*: email address to receive throttled error alerts when sync errors occur
-4. Reload the sheet and choose **🔄 CRM Sync → 🛠 Settings: Triggers** to install the form and hourly mirror triggers.
+   - `ALERT_EMAIL` *(optional)*: email address to receive throttled error and archived-course alerts
+4. Reload the sheet and choose **🔄 CRM Sync → 🛠 Settings: Triggers** to install the form submit trigger, the hourly safety-net catch-up (`syncAllRecent`), and the hourly `CRM Mirror` refresh.
+
+**Built-in reliability & observability (v2.6):**
+- Every run logs status, counts and errors to `sync_runs` (migration 107), visible in **Settings → Data & Hygiene → Sync Health** and as stale/error banners on the Dashboard.
+- Lock contention automatically schedules a one-shot 2-minute retry (`syncAllRecentRetry_`), while the hourly safety-net catches anything missed.
+- Course matching prefers active courses over archived ones and alerts `ALERT_EMAIL` if a registration hits an archived course.
+- `CRM Mirror` includes `Unsubscribed`, `Invite Expiry` and `Session Time & Venue` columns; use **🔄 CRM Sync → 🩺 Sync Health Check** to inspect trigger and connection health right from Google Sheets.
 
 Employment outcome responses are submitted directly through the CRM's public `/status` page; the old Google Form script is archived in [`google-apps-script/legacy/EmploymentFormSync.gs`](google-apps-script/legacy/EmploymentFormSync.gs).
 
@@ -405,6 +431,7 @@ Security headers, the CSP and cache rules ship from [`frontend/public/_headers`]
 | Invitation link says **expired** | Past the `response_days` window | Resend the invitation from the board |
 | Confirmation page says **course full** | Capacity reached | Raise `max_capacity` on the course, or offer another date |
 | Apps Script timeout | A very large backfill | Use **Export ALL answers**; it batches and resumes on its own |
+| Google Form responses not appearing / stale sync banner | Trigger missing, lock contention or script error | Check **Settings → Data & Hygiene → Sync Health** for recent run errors, or run **🔄 CRM Sync → 🩺 Sync Health Check** in Google Sheets |
 | Template placeholders left empty | A misspelled tag | Upload and generation list unknown placeholders; use a name from **Documents → Available variables** (e.g. `{firstName}`, `{courseTitle}`, `{courseDate}`) or add a custom variable |
 | Student missing from a bulk email | They unsubscribed | See **Settings → Unsubscribed emails** |
 | Browser console on the live site shows nothing | Production keeps the console silent ([`quietConsole.ts`](frontend/src/lib/quietConsole.ts)) | Run `localStorage.setItem('crm:debug', '1')` in the console and reload to see warnings and errors; `localStorage.removeItem('crm:debug')` turns it off |
@@ -420,31 +447,39 @@ CRM-From-Google/
 │   ├── public/                    _headers (CSP, caching), service worker, boot scripts, logos
 │   └── src/
 │       ├── components/
-│       │   ├── Analytics/         overview, PDF report, figures + wording
-│       │   ├── ChequeRequisitions/ requisition editor, invoice preview
-│       │   ├── Dashboard/         KPIs, activity feed, reminders
-│       │   ├── DocumentGenerator/ templates, presets, generation report
+│       │   ├── Analytics/         overview, YoY, drill-downs, PDF report, figures + wording
+│       │   ├── Certificates/      anonymous public certificate generator
+│       │   ├── ChequeRequisitions/ requisition editor, history, invoice preview
+│       │   ├── ConfirmationPage/  public /c/:token session confirmation
+│       │   ├── Dashboard/         KPIs, activity feed, reminders, sync health alerts
+│       │   ├── DocumentGenerator/ templates, presets, .docx/.pdf output, report
 │       │   ├── EmailEditor/       TipTap editor for email templates
-│       │   ├── EnrollmentBoard/   columns, cards, filters, bulk bar, invite dialogs
-│       │   ├── PdfForms/          form editor, fill view, PDF → Word
+│       │   ├── EnrollmentBoard/   columns, cards, filters, bulk bar, sessions, invites
+│       │   ├── PdfForms/          form editor, fill view (Excel & CRM roster), PDF → Word
+│       │   ├── Settings/          general, data & hygiene, sync health, audit log, roles
+│       │   ├── Students/          directory filters, bulk actions, profile drawer
+│       │   ├── Todos/             team to-do list, quick-add, detail modal
 │       │   ├── Viewer/            read-only viewer portal
 │       │   └── ui/                Modal, Button, Badge, Tabs, Tooltip, StatTile…
 │       ├── contexts/              auth, network status
 │       ├── hooks/                 data, realtime, modal and presence hooks
 │       ├── lib/                   Supabase queries, email templates, documents
+│       │   ├── certificates/      certificate rendering and CRM handoff helpers
 │       │   ├── chequeReq/         invoice reading, requisition draft and checks, Word output
-│       │   ├── pdfForms/          spreadsheet reading, field mapping, PDF filling
+│       │   ├── pdfForms/          spreadsheet reading, CRM roster adapter, field mapping, PDF filling
 │       │   └── pdfToDocx/         PDF → Word conversion
-│       ├── App.tsx                admin shell, navigation, shortcuts
+│       ├── App.tsx                admin shell, navigation, shortcuts, notification bell
 │       └── main.tsx               routes, public pages, query client
 ├── supabase/
 │   ├── schema.sql                 base schema
 │   ├── NN_*.sql                   numbered migrations, applied in order
 │   └── functions/                 send-push-notification Edge Function
 ├── google-apps-script/
-│   ├── Code.gs                    registration form ⇄ Supabase ⇄ CRM Mirror
+│   ├── Code.gs                    v2.6 registration form ⇄ Supabase ⇄ CRM Mirror + sync logs
 │   └── legacy/
 │       └── EmploymentFormSync.gs  archived employment form sync (replaced by /status)
+├── docs/
+│   └── QOL_PLAN.md                roadmap & specification for QOL improvements
 ├── backups/                       backup scripts and guide
 └── .github/workflows/             CI (lint, tests, build) and the nightly backup to Cloudflare R2
 ```
