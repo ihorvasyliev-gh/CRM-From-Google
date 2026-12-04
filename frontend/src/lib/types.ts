@@ -244,6 +244,10 @@ export interface EmploymentStatusRow {
     last_responded_at: string | null;
     /** Phoned and didn't pick up (migration 90); the status is left as it was */
     called_no_answer_at?: string | null;
+    /** Number of unanswered call attempts (migration 104) */
+    call_attempts?: number;
+    /** Optional call / coordinator notes (migration 104) */
+    notes?: string | null;
 }
 
 export interface StudentFlag {

@@ -332,7 +332,7 @@ describe('StudentDetail Component', () => {
         });
         expect(mockDb.updateCalls[0]).toEqual({
             table: 'employment_status',
-            payload: { called_no_answer_at: expect.any(String) },
+            payload: { called_no_answer_at: expect.any(String), call_attempts: 1 },
         });
     });
 

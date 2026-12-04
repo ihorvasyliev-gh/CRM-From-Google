@@ -1,24 +1,28 @@
 import { useState, useMemo, useCallback } from 'react';
-import { 
-    Copy, 
-    Check, 
-    ExternalLink, 
-    Sparkles, 
-    MapPin, 
-    GraduationCap, 
-    CheckCircle2, 
-    FileSpreadsheet, 
-    Users, 
+import {
+    Briefcase,
+    Copy,
+    Check,
+    ExternalLink,
+    Mail,
+    Sparkles,
+    MapPin,
+    GraduationCap,
+    CheckCircle2,
+    FileSpreadsheet,
+    Users,
     Award,
     Calendar,
-    X
+    X,
 } from 'lucide-react';
 import type { EnrollmentWithRelations } from '../../lib/documentUtils';
-import type { Student } from '../../lib/types';
+import type { EmploymentStatusRow, Student } from '../../lib/types';
 import { getAvatarGradient } from '../../lib/types';
 import { formatDisplayDate } from '../../lib/dateUtils';
+import { employmentTypeLabel, hasOutcomeAnswer } from '../../lib/employmentTypes';
 import { copyEmailsToClipboard, isUnknownDistrict } from './analyticsUtils';
-import { fetchOptedOutEmails, skippedNote } from '../../lib/emailOptOut';
+import { fetchOptedOutEmails, normalizeEmail, skippedNote } from '../../lib/emailOptOut';
+import { openBulkEmailModal } from '../../lib/mailtoHelper';
 import { toast } from '../../lib/toast';
 import Card, { SectionHeader } from '../ui/Card';
 import Badge from '../ui/Badge';
@@ -36,19 +40,23 @@ import {
     filterMultiCourseProfiles,
     exportMultiCourseExcelReport,
     type StudentMultiCourseProfile,
-    type AvailableCourseSummary
+    type AvailableCourseSummary,
 } from './multiCourseUtils';
 
 interface MultiCourseCompletersTabProps {
     allEnrollments: EnrollmentWithRelations[];
     filteredEnrollments: EnrollmentWithRelations[];
+    employmentStatuses?: EmploymentStatusRow[];
     onOpenStudent: (student: Student) => void;
 }
+
+type EmploymentOutcomeFilter = 'all' | 'working' | 'not_working' | 'unknown';
 
 export default function MultiCourseCompletersTab({
     allEnrollments,
     filteredEnrollments,
-    onOpenStudent
+    employmentStatuses = [],
+    onOpenStudent,
 }: MultiCourseCompletersTabProps) {
     // 1. Filter and Scope States
     const [useAllTimeData, setUseAllTimeData] = useState(true);
@@ -56,6 +64,7 @@ export default function MultiCourseCompletersTab({
     const [matchMode, setMatchMode] = useState<'all' | 'any'>('all');
     const [searchQuery, setSearchQuery] = useState('');
     const [districtFilter, setDistrictFilter] = useState<string>('all');
+    const [employmentFilter, setEmploymentFilter] = useState<EmploymentOutcomeFilter>('all');
     const [courseSearch, setCourseSearch] = useState('');
     const [currentPage, setCurrentPage] = useState(1);
     const [copied, setCopied] = useState(false);
@@ -66,6 +75,14 @@ export default function MultiCourseCompletersTab({
     // Source enrollments based on scope toggle
     const sourceEnrollments = useAllTimeData ? allEnrollments : filteredEnrollments;
 
+    const statusByStudent = useMemo(() => {
+        const map = new Map<string, EmploymentStatusRow>();
+        for (const es of employmentStatuses) {
+            if (!map.has(es.student_id)) map.set(es.student_id, es);
+        }
+        return map;
+    }, [employmentStatuses]);
+
     // 2. Available Courses for Selection
     const availableCourses: AvailableCourseSummary[] = useMemo(() => {
         return extractAvailableCompletedCourses(sourceEnrollments);
@@ -75,6 +92,30 @@ export default function MultiCourseCompletersTab({
     const studentProfiles: StudentMultiCourseProfile[] = useMemo(() => {
         return buildStudentMultiCourseProfiles(sourceEnrollments);
     }, [sourceEnrollments]);
+
+    // Auto-detect top-3 real course pairs from the data
+    const topCoursePairs = useMemo(() => {
+        const pairCounts = new Map<string, { ids: [string, string]; names: [string, string]; count: number }>();
+        for (const p of studentProfiles) {
+            if (p.completedCourses.size < 2) continue;
+            const list = Array.from(p.completedCourses.values()).sort((a, b) => a.courseId.localeCompare(b.courseId));
+            for (let i = 0; i < list.length; i++) {
+                for (let j = i + 1; j < list.length; j++) {
+                    const key = `${list[i].courseId}|${list[j].courseId}`;
+                    const existing = pairCounts.get(key);
+                    if (existing) existing.count++;
+                    else pairCounts.set(key, {
+                        ids: [list[i].courseId, list[j].courseId],
+                        names: [list[i].courseName, list[j].courseName],
+                        count: 1,
+                    });
+                }
+            }
+        }
+        return [...pairCounts.values()]
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 3);
+    }, [studentProfiles]);
 
     // 4. Unique Districts for Filter Dropdown
     const availableDistricts = useMemo(() => {
@@ -89,13 +130,21 @@ export default function MultiCourseCompletersTab({
 
     // 5. Filtered Profiles
     const filteredProfiles = useMemo(() => {
-        return filterMultiCourseProfiles(studentProfiles, {
+        const base = filterMultiCourseProfiles(studentProfiles, {
             selectedCourseIds,
             matchMode,
             searchQuery,
-            districtFilter
+            districtFilter,
         });
-    }, [studentProfiles, selectedCourseIds, matchMode, searchQuery, districtFilter]);
+        if (employmentFilter === 'all') return base;
+        return base.filter(p => {
+            const es = statusByStudent.get(p.studentId);
+            const answered = es ? hasOutcomeAnswer({ tracking_status: es.status, is_working: es.is_working }) : false;
+            if (employmentFilter === 'working') return answered && es?.is_working === true;
+            if (employmentFilter === 'not_working') return answered && es?.is_working === false;
+            return !answered;
+        });
+    }, [studentProfiles, selectedCourseIds, matchMode, searchQuery, districtFilter, employmentFilter, statusByStudent]);
 
     // Pagination (clamped so toggling data scope never leaves user on an empty trailing page)
     const totalPages = Math.ceil(filteredProfiles.length / itemsPerPage) || 1;
@@ -119,6 +168,12 @@ export default function MultiCourseCompletersTab({
         setSelectedCourseIds([]);
         setCurrentPage(1);
     };
+
+    const hasSecurityAndSafePass = useMemo(() => {
+        const hasSec = availableCourses.some(c => c.name.toLowerCase().includes('security'));
+        const hasSp = availableCourses.some(c => c.name.toLowerCase().includes('safe pass') || c.name.toLowerCase().includes('safepass'));
+        return hasSec && hasSp;
+    }, [availableCourses]);
 
     // Quick Popular Preset: Security + Safe Pass
     const handleSelectSecurityAndSafePass = () => {
@@ -165,7 +220,7 @@ export default function MultiCourseCompletersTab({
         return {
             totalMatching,
             percentage,
-            topDistrict: topCount > 0 ? `${topDistrict} (${topCount})` : 'Varied'
+            topDistrict: topCount > 0 ? `${topDistrict} (${topCount})` : 'Varied',
         };
     }, [filteredProfiles, studentProfiles]);
 
@@ -190,6 +245,43 @@ export default function MultiCourseCompletersTab({
         }
     };
 
+    const handleSendBulkEmail = async () => {
+        const rawEmails = filteredProfiles.map(p => p.email).filter(Boolean);
+        try {
+            const optedOut = await fetchOptedOutEmails(rawEmails);
+            const seen = new Set<string>();
+            const eligible: string[] = [];
+            let skipped = 0;
+            for (const em of rawEmails) {
+                const key = normalizeEmail(em);
+                if (!key || seen.has(key)) continue;
+                seen.add(key);
+                if (optedOut.has(key)) {
+                    skipped++;
+                    continue;
+                }
+                eligible.push(em.trim());
+            }
+            if (eligible.length === 0) {
+                toast.info(skipped > 0 ? `All matching graduates are unsubscribed (${skipped})` : 'No valid email addresses found');
+                return;
+            }
+            const courseLabel = availableCourses
+                .filter(c => selectedCourseIds.includes(c.id))
+                .map(c => c.name)
+                .join(' + ');
+            openBulkEmailModal({
+                emails: eligible,
+                subject: courseLabel ? `Cork City Partnership — ${courseLabel}` : 'Cork City Partnership — Course Graduates Update',
+                html: '<p>Hello,</p><p>We are reaching out from Cork City Partnership regarding upcoming training and employment opportunities.</p><p>Kind regards,<br/>Cork City Partnership</p>',
+                title: `Bulk Email (${eligible.length} graduates${skipped > 0 ? ` · ${skipped} unsubscribed skipped` : ''})`,
+            });
+        } catch (err) {
+            console.error('Failed to open bulk email:', err);
+            toast.error('Could not prepare bulk email');
+        }
+    };
+
     const handleExportExcel = async () => {
         try {
             setIsExporting(true);
@@ -209,10 +301,12 @@ export default function MultiCourseCompletersTab({
                 description="Find graduates who completed a specific combination of courses (e.g. Safe Pass and Security)"
                 actions={
                     <>
-                        <Button variant="brand-soft" onClick={handleSelectSecurityAndSafePass} title="Quick select Security + Safe Pass combination">
-                            <Sparkles size={13} />
-                            Security + Safe Pass
-                        </Button>
+                        {hasSecurityAndSafePass && (
+                            <Button variant="brand-soft" onClick={handleSelectSecurityAndSafePass} title="Quick select Security + Safe Pass combination">
+                                <Sparkles size={13} />
+                                Security + Safe Pass
+                            </Button>
+                        )}
                         <Button
                             variant={useAllTimeData ? 'secondary' : 'brand-soft'}
                             onClick={() => {
@@ -227,6 +321,38 @@ export default function MultiCourseCompletersTab({
                     </>
                 }
             />
+
+            {/* Top real course pair presets */}
+            {topCoursePairs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs font-medium text-muted mr-1">Top pairs:</span>
+                    {topCoursePairs.map(pair => {
+                        const active = selectedCourseIds.length === 2
+                            && selectedCourseIds.includes(pair.ids[0])
+                            && selectedCourseIds.includes(pair.ids[1])
+                            && matchMode === 'all';
+                        return (
+                            <button
+                                key={pair.ids.join('|')}
+                                type="button"
+                                onClick={() => {
+                                    setSelectedCourseIds([...pair.ids]);
+                                    setMatchMode('all');
+                                    setCurrentPage(1);
+                                }}
+                                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors cursor-pointer ${
+                                    active
+                                        ? 'bg-brand-500 text-white border-brand-500'
+                                        : 'bg-surface text-primary border-border-subtle hover:border-brand-500/40'
+                                }`}
+                            >
+                                <span>{pair.names[0]} + {pair.names[1]}</span>
+                                <span className={`tabular-nums text-[11px] ${active ? 'text-white/80' : 'text-muted'}`}>({pair.count})</span>
+                            </button>
+                        );
+                    })}
+                </div>
+            )}
 
             {/* Course selection */}
             <Card
@@ -314,6 +440,10 @@ export default function MultiCourseCompletersTab({
                 className="overflow-hidden"
                 action={
                     <div className="flex items-center gap-2">
+                        <Button variant="secondary" size="sm" onClick={() => { void handleSendBulkEmail(); }} disabled={filteredProfiles.length === 0}>
+                            <Mail size={13} />
+                            <span className="hidden sm:inline">Send Bulk Email</span>
+                        </Button>
                         <Button variant="secondary" size="sm" onClick={handleCopyEmails} disabled={filteredProfiles.length === 0}>
                             {copied ? <Check size={13} className="text-status-confirmed" /> : <Copy size={13} />}
                             <span className="hidden sm:inline">{copied ? 'Copied!' : 'Copy emails'}</span>
@@ -344,13 +474,30 @@ export default function MultiCourseCompletersTab({
                             setDistrictFilter(v);
                             setCurrentPage(1);
                         }}
-                        className="w-full sm:w-52"
+                        className="w-full sm:w-48"
                     >
                         <option value="all">All districts</option>
                         {availableDistricts.map(d => (
                             <option key={d} value={d}>{d}</option>
                         ))}
                     </SelectField>
+                    {employmentStatuses.length > 0 && (
+                        <SelectField
+                            label="Employment"
+                            icon={<Briefcase size={14} />}
+                            value={employmentFilter}
+                            onChange={v => {
+                                setEmploymentFilter(v as EmploymentOutcomeFilter);
+                                setCurrentPage(1);
+                            }}
+                            className="w-full sm:w-48"
+                        >
+                            <option value="all">All outcomes</option>
+                            <option value="working">Working</option>
+                            <option value="not_working">Not working</option>
+                            <option value="unknown">Pending / Not contacted</option>
+                        </SelectField>
+                    )}
                 </div>
 
                 {paginatedProfiles.length === 0 ? (
@@ -360,7 +507,7 @@ export default function MultiCourseCompletersTab({
                         title="No graduates match this combination"
                         description={selectedCourseIds.length > 0 && matchMode === 'all'
                             ? 'No student has completed all of the selected courses. Try "Completed any" or pick different courses.'
-                            : 'Try changing your search keywords or district filter.'}
+                            : 'Try changing your search keywords or filters.'}
                     />
                 ) : (
                     <div className={tableWrapCls}>
@@ -371,74 +518,99 @@ export default function MultiCourseCompletersTab({
                                     <th className={thCls}>Contact</th>
                                     <th className={thCls}>District</th>
                                     <th className={thCls}>Completed courses</th>
+                                    {employmentStatuses.length > 0 && <th className={thCls}>Employment</th>}
                                     <th className={`${thCls} text-right`}>Total</th>
                                     <th className={thCls}><span className="sr-only">Actions</span></th>
                                 </tr>
                             </thead>
                             <tbody className={tbodyCls}>
-                                {paginatedProfiles.map(profile => (
-                                    <tr key={profile.studentId} className={`${trCls} group`}>
-                                        <td className={tdCls}>
-                                            <div className="flex items-center gap-2.5">
-                                                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-xs bg-linear-to-br ${getAvatarGradient(profile.fullName)} shrink-0`}>
-                                                    {profile.firstName ? profile.firstName[0] : 'S'}
+                                {paginatedProfiles.map(profile => {
+                                    const es = statusByStudent.get(profile.studentId);
+                                    const answered = es ? hasOutcomeAnswer({ tracking_status: es.status, is_working: es.is_working }) : false;
+                                    return (
+                                        <tr key={profile.studentId} className={`${trCls} group`}>
+                                            <td className={tdCls}>
+                                                <div className="flex items-center gap-2.5">
+                                                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-white font-bold text-xs bg-linear-to-br ${getAvatarGradient(profile.fullName)} shrink-0`}>
+                                                        {profile.firstName ? profile.firstName[0] : 'S'}
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <p className="text-[13px] font-semibold text-primary truncate">{profile.fullName}</p>
+                                                        {profile.eircode && <span className="text-xs text-muted">{profile.eircode}</span>}
+                                                    </div>
                                                 </div>
-                                                <div className="min-w-0">
-                                                    <p className="text-[13px] font-semibold text-primary truncate">{profile.fullName}</p>
-                                                    {profile.eircode && <span className="text-xs text-muted">{profile.eircode}</span>}
+                                            </td>
+                                            <td className={tdCls}>
+                                                <p className="text-xs text-primary truncate max-w-[200px]" title={profile.email}>{profile.email || '—'}</p>
+                                                <p className="text-xs text-muted tabular-nums">{profile.phone || '—'}</p>
+                                            </td>
+                                            <td className={tdCls}>
+                                                <Badge>{profile.district}</Badge>
+                                                {profile.address && (
+                                                    <p className="text-xs text-muted truncate max-w-[180px] mt-1" title={profile.address}>{profile.address}</p>
+                                                )}
+                                            </td>
+                                            <td className={tdCls}>
+                                                <div className="flex flex-wrap gap-1.5 max-w-md">
+                                                    {Array.from(profile.completedCourses.values()).map(course => {
+                                                        const isSelectedMatch = selectedCourseIds.includes(course.courseId);
+                                                        const dateStr = course.completedDate ? formatDisplayDate(course.completedDate) : 'Completed';
+                                                        return (
+                                                            <span
+                                                                key={course.courseId}
+                                                                className={`inline-flex items-center gap-1.5 px-2 h-6 rounded-md text-xs border ${
+                                                                    isSelectedMatch ? 'bg-success/10 border-success/30' : 'bg-surface-elevated border-border-subtle'
+                                                                }`}
+                                                            >
+                                                                <CheckCircle2 size={11} className={isSelectedMatch ? 'text-status-confirmed' : 'text-muted'} />
+                                                                <span className="font-semibold text-primary">{course.courseName}</span>
+                                                                {course.variant && course.variant !== 'Default' && (
+                                                                    <span className="text-muted">({course.variant})</span>
+                                                                )}
+                                                                <span className="text-muted tabular-nums">{dateStr}</span>
+                                                            </span>
+                                                        );
+                                                    })}
                                                 </div>
-                                            </div>
-                                        </td>
-                                        <td className={tdCls}>
-                                            <p className="text-xs text-primary truncate max-w-[200px]" title={profile.email}>{profile.email || '—'}</p>
-                                            <p className="text-xs text-muted tabular-nums">{profile.phone || '—'}</p>
-                                        </td>
-                                        <td className={tdCls}>
-                                            <Badge>{profile.district}</Badge>
-                                            {profile.address && (
-                                                <p className="text-xs text-muted truncate max-w-[180px] mt-1" title={profile.address}>{profile.address}</p>
-                                            )}
-                                        </td>
-                                        <td className={tdCls}>
-                                            <div className="flex flex-wrap gap-1.5 max-w-md">
-                                                {Array.from(profile.completedCourses.values()).map(course => {
-                                                    const isSelectedMatch = selectedCourseIds.includes(course.courseId);
-                                                    const dateStr = course.completedDate ? formatDisplayDate(course.completedDate) : 'Completed';
-                                                    return (
-                                                        <span
-                                                            key={course.courseId}
-                                                            className={`inline-flex items-center gap-1.5 px-2 h-6 rounded-md text-xs border ${
-                                                                isSelectedMatch ? 'bg-success/10 border-success/30' : 'bg-surface-elevated border-border-subtle'
-                                                            }`}
-                                                        >
-                                                            <CheckCircle2 size={11} className={isSelectedMatch ? 'text-status-confirmed' : 'text-muted'} />
-                                                            <span className="font-semibold text-primary">{course.courseName}</span>
-                                                            {course.variant && course.variant !== 'Default' && (
-                                                                <span className="text-muted">({course.variant})</span>
+                                            </td>
+                                            {employmentStatuses.length > 0 && (
+                                                <td className={tdCls}>
+                                                    {answered && es?.is_working ? (
+                                                        <div>
+                                                            <Badge tone="success">Working</Badge>
+                                                            {(es.employment_type || es.field_of_work) && (
+                                                                <p className="text-[11px] text-muted mt-0.5 truncate max-w-[140px]">
+                                                                    {[es.employment_type ? employmentTypeLabel(es.employment_type) : '', es.field_of_work].filter(Boolean).join(' · ')}
+                                                                </p>
                                                             )}
-                                                            <span className="text-muted tabular-nums">{dateStr}</span>
-                                                        </span>
-                                                    );
-                                                })}
-                                            </div>
-                                        </td>
-                                        <td className={`${tdCls} text-right`}>
-                                            <Badge tone="completed" shape="pill" className="tabular-nums">{profile.completedCount}</Badge>
-                                        </td>
-                                        <td className={`${tdCls} text-right`}>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => profile.student && onOpenStudent(profile.student)}
-                                                disabled={!profile.student}
-                                                className="text-brand-600 dark:text-brand-400"
-                                            >
-                                                View
-                                                <ExternalLink size={12} />
-                                            </Button>
-                                        </td>
-                                    </tr>
-                                ))}
+                                                        </div>
+                                                    ) : answered && es?.is_working === false ? (
+                                                        <Badge tone="warning">Not working</Badge>
+                                                    ) : es?.status === 'pending' ? (
+                                                        <span className="text-xs text-muted">Pending</span>
+                                                    ) : (
+                                                        <span className="text-xs text-muted">—</span>
+                                                    )}
+                                                </td>
+                                            )}
+                                            <td className={`${tdCls} text-right`}>
+                                                <Badge tone="completed" shape="pill" className="tabular-nums">{profile.completedCount}</Badge>
+                                            </td>
+                                            <td className={`${tdCls} text-right`}>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={() => profile.student && onOpenStudent(profile.student)}
+                                                    disabled={!profile.student}
+                                                    className="text-brand-600 dark:text-brand-400"
+                                                >
+                                                    View
+                                                    <ExternalLink size={12} />
+                                                </Button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
                             </tbody>
                         </table>
                     </div>

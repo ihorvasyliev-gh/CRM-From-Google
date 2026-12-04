@@ -38,11 +38,23 @@ export interface PeriodTotals {
     completions: number;
 }
 
+export interface PreviousOutcomeTotals {
+    period: ReportPeriod;
+    graduates: number;
+    asked: number;
+    responded: number;
+    working: number;
+    responseRate: number | null;
+    employmentRate: number | null;
+}
+
 export interface Insights {
     period: ReportPeriod;
     summary: SummaryReport;
-    /** The period before, to compare with; null when it holds nothing (or was not asked for) */
+    /** The period before (or same period last year), to compare with; null when it holds nothing (or was not asked for) */
     previous: PeriodTotals | null;
+    /** Employment survey comparison for the comparison period, when surveys exist in it */
+    previousOutcomes?: PreviousOutcomeTotals | null;
     /** What became of the period's registrations (one per person per course), as of today */
     fates: { total: number; completed: number; confirmed: number; invited: number; waiting: number; left: number };
     /** Enrollments by today's status, whatever the period */
@@ -93,6 +105,17 @@ export function previousPeriod(period: ReportPeriod): ReportPeriod {
         start: day(s.getFullYear(), s.getMonth(), s.getDate() - days),
         end: day(s.getFullYear(), s.getMonth(), s.getDate() - 1),
     };
+}
+
+/** Same calendar dates one year earlier (clamps Feb 29 → Feb 28 in non-leap years). */
+export function yoyPeriod(period: ReportPeriod): ReportPeriod {
+    const shiftYear = (iso: string) => {
+        const d = dayDate(iso);
+        const targetYear = d.getFullYear() - 1;
+        const maxDay = new Date(targetYear, d.getMonth() + 1, 0).getDate();
+        return toDayKey(new Date(targetYear, d.getMonth(), Math.min(d.getDate(), maxDay)));
+    };
+    return { start: shiftYear(period.start), end: shiftYear(period.end) };
 }
 
 export const inPeriod = (day: string | null, period: ReportPeriod): day is string =>
@@ -188,6 +211,8 @@ export function normalizeFieldOfWork(raw: string | null | undefined): string {
 export interface InsightOptions {
     /** Compare with the period before (off for "All time") */
     compare?: boolean;
+    /** Whether to compare with the immediately preceding period or the same period last year */
+    compareMode?: 'previous' | 'yoy';
     today?: Date;
 }
 
@@ -195,14 +220,20 @@ export function buildInsights(
     allEnrollments: EnrollmentWithRelations[],
     employmentStatuses: EmploymentStatusRow[],
     period: ReportPeriod,
-    { compare = true, today = new Date() }: InsightOptions = {},
+    { compare = true, compareMode = 'previous', today = new Date() }: InsightOptions = {},
 ): Insights {
     const enrollments = allEnrollments.filter(e => isReportable(e) && courseOf(e));
     const summary = buildSummaryReport(enrollments, period);
 
+    const statusByStudent = new Map<string, EmploymentStatusRow>();
+    for (const es of employmentStatuses) {
+        if (!statusByStudent.has(es.student_id)) statusByStudent.set(es.student_id, es);
+    }
+
     let previous: PeriodTotals | null = null;
+    let previousOutcomes: PreviousOutcomeTotals | null = null;
     if (compare) {
-        const before = previousPeriod(period);
+        const before = compareMode === 'yoy' ? yoyPeriod(period) : previousPeriod(period);
         const s = buildSummaryReport(enrollments, before);
         if (s.registrations > 0 || s.completions > 0) {
             previous = {
@@ -212,6 +243,34 @@ export function buildInsights(
                 peopleCompleted: s.peopleCompleted,
                 completions: s.completions,
             };
+        }
+        const prevGrads = new Set<string>();
+        for (const e of enrollments) {
+            if (completedIn(e, before)) prevGrads.add(personOf(e));
+        }
+        if (prevGrads.size > 0) {
+            let asked = 0;
+            let responded = 0;
+            let working = 0;
+            for (const p of prevGrads) {
+                const row = statusByStudent.get(p);
+                if (!row || (row.status !== 'pending' && row.status !== 'responded')) continue;
+                asked++;
+                if (!hasOutcomeAnswer({ tracking_status: row.status, is_working: row.is_working })) continue;
+                responded++;
+                if (row.is_working) working++;
+            }
+            if (asked > 0) {
+                previousOutcomes = {
+                    period: before,
+                    graduates: prevGrads.size,
+                    asked,
+                    responded,
+                    working,
+                    responseRate: Math.round((responded / asked) * 100),
+                    employmentRate: responded > 0 ? Math.round((working / responded) * 100) : null,
+                };
+            }
         }
     }
 
@@ -272,10 +331,6 @@ export function buildInsights(
     for (const rank of furthest.values()) fates[FATE_KEYS[rank]]++;
 
     // The employment survey among the period's graduates
-    const statusByStudent = new Map<string, EmploymentStatusRow>();
-    for (const es of employmentStatuses) {
-        if (!statusByStudent.has(es.student_id)) statusByStudent.set(es.student_id, es);
-    }
     const outcomes = {
         graduates: graduateCourses.size,
         asked: 0,
@@ -323,6 +378,7 @@ export function buildInsights(
         period,
         summary,
         previous,
+        ...(previousOutcomes ? { previousOutcomes } : {}),
         fates,
         queue: {
             ...queue,

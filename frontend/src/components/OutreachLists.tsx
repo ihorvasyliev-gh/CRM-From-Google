@@ -1,7 +1,10 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { Briefcase, Mail, Loader2, X, Pencil, Upload, Download, Plus, Users, AlertCircle, MailCheck, Clock, Trash2, UserPlus } from 'lucide-react';
+import {
+    Briefcase, Check, Copy, Link2, Mail, Loader2, X, Pencil, Upload, Download, Plus, Users,
+    AlertCircle, MailCheck, Clock, Trash2, UserPlus, StickyNote, UserCog, ArrowDownToLine,
+} from 'lucide-react';
 import StatTile from './ui/StatTile';
 import { buildStatusEmailBodyHtml, buildStatusEmailSubject } from '../lib/emailTemplates';
 import { fetchOptedOutEmails, listEmailOptOutsSafe, normalizeEmail } from '../lib/emailOptOut';
@@ -13,11 +16,12 @@ import OutcomeCallModeModal, { type CallModePerson } from './OutcomeCallModeModa
 import { useOutcomeCallSession } from '../hooks/useOutcomeCallSession';
 import { setContactCallMark, callMarkErrorMessage } from '../lib/callMark';
 import { copyEligibleEmails, copySurveyAndOpenMailto } from '../lib/surveyEmail';
-import { formatLocalDate, formatDisplayDate, todayISO } from '../lib/dateUtils';
+import { daysBetween, formatLocalDate, formatDisplayDate, todayISO } from '../lib/dateUtils';
 import { fullName, getAvatarGradient } from '../lib/types';
 import { showToast } from '../lib/toast';
 import OutcomeEditModal, { type OutcomeValues } from './OutcomeEditModal';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
+import { usePersistentState } from '../hooks/usePersistentState';
 import OutreachImportModal from './OutreachImportModal';
 import OutreachAddContactModal from './OutreachAddContactModal';
 import ConfirmDialog from './ConfirmDialog';
@@ -30,6 +34,7 @@ import { SortHeader } from './OutcomeTableSort';
 import { sortOutcomeRows, type OutcomeSort } from '../lib/outcomeSort';
 import {
     computeOutcomeStats,
+    EMPLOYMENT_TYPES,
     formatAllSkippedMessage,
     formatSkippedSummary,
     isNotWorkingOutcome,
@@ -55,6 +60,36 @@ type StatusFilter = 'all' | OutreachContact['status'];
 type EmploymentFilter = 'all' | 'working' | 'not_working';
 /** "Called, no answer" mark (only people who haven't responded can carry it) */
 type CallFilter = 'all' | 'called' | 'not_called';
+type CrmFilter = 'all' | 'in_crm' | 'external';
+type PendingAgeFilter = 'all' | '14d' | '30d';
+type ContactabilityFilter = 'all' | 'has_phone' | 'call_only' | 'email_eligible';
+type EmpTypeFilter = 'all' | 'full_time' | 'part_time' | 'self_employed' | 'ce_tus';
+
+const VALID_STATUS = new Set<string>(['all', 'not_contacted', 'pending', 'responded']);
+const VALID_EMP = new Set<string>(['all', 'working', 'not_working']);
+const VALID_CALL = new Set<string>(['all', 'called', 'not_called']);
+const VALID_CRM = new Set<string>(['all', 'in_crm', 'external']);
+const VALID_AGE = new Set<string>(['all', '14d', '30d']);
+const VALID_CONTACT = new Set<string>(['all', 'has_phone', 'call_only', 'email_eligible']);
+const VALID_EMPTYPE = new Set<string>(['all', 'full_time', 'part_time', 'self_employed', 'ce_tus']);
+const VALID_SORT_KEYS = new Set<string>(['name', 'ref', 'tracking', 'employment', 'updated']);
+
+const isStatusFilter = (v: unknown): v is StatusFilter => typeof v === 'string' && VALID_STATUS.has(v);
+const isEmploymentFilter = (v: unknown): v is EmploymentFilter => typeof v === 'string' && VALID_EMP.has(v);
+const isCallFilter = (v: unknown): v is CallFilter => typeof v === 'string' && VALID_CALL.has(v);
+const isCrmFilter = (v: unknown): v is CrmFilter => typeof v === 'string' && VALID_CRM.has(v);
+const isPendingAgeFilter = (v: unknown): v is PendingAgeFilter => typeof v === 'string' && VALID_AGE.has(v);
+const isContactabilityFilter = (v: unknown): v is ContactabilityFilter => typeof v === 'string' && VALID_CONTACT.has(v);
+const isEmpTypeFilter = (v: unknown): v is EmpTypeFilter => typeof v === 'string' && VALID_EMPTYPE.has(v);
+const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
+const isNullableString = (v: unknown): v is string | null => v === null || typeof v === 'string';
+const isNullableSort = (v: unknown): v is OutcomeSort | null =>
+    v === null || (
+        typeof v === 'object' && v !== null
+        && typeof (v as { key?: unknown }).key === 'string'
+        && VALID_SORT_KEYS.has((v as { key: string }).key)
+        && ((v as { dir?: unknown }).dir === 'asc' || (v as { dir?: unknown }).dir === 'desc')
+    );
 
 const CALL_FILTERS: { value: CallFilter; label: string }[] = [
     { value: 'all', label: 'All calls' },
@@ -78,6 +113,17 @@ const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
     { value: 'responded', label: 'Responded' },
 ];
 
+function sentAgeDays(sentAt: string | null | undefined, todayIso: string): number | null {
+    if (!sentAt) return null;
+    const d = daysBetween(sentAt.slice(0, 10), todayIso);
+    return Number.isFinite(d) && d >= 0 ? d : null;
+}
+
+function isMissingColumnError(err: { code?: string; message?: string } | null | undefined): boolean {
+    if (!err) return false;
+    return err.code === '42703' || err.code === 'PGRST204' || /column .* does not exist/i.test(err.message || '');
+}
+
 export interface OutreachListsProps {
     onOpenStudentByEmail?: (email: string) => void;
 }
@@ -93,7 +139,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         queryFn: fetchOutreachListsFn,
     });
 
-    const [listId, setListId] = useState<string | null>(null);
+    const [listId, setListId] = usePersistentState<string | null>('outcomes.lists.activeId', null, { validate: isNullableString });
     const activeList = lists.find(l => l.id === listId) ?? null;
 
     // Default to "Action 11" (or the first list) once lists load
@@ -101,7 +147,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         if (lists.length > 0 && !lists.some(l => l.id === listId)) {
             setListId((lists.find(l => l.name === 'Action 11') ?? lists[0]).id);
         }
-    }, [lists, listId]);
+    }, [lists, listId, setListId]);
 
     const { data: contacts = [], isLoading: contactsLoading, refetch: refetchContacts } = useQuery({
         queryKey: ['outreach_contacts', listId],
@@ -120,21 +166,34 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
 
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const lastClickedIdRef = useRef<string | null>(null);
+    const callHistorySnapshotsRef = useRef<Map<string, OutreachContact>>(new Map());
     const [searchQuery, setSearchQuery] = useState('');
     const debouncedSearchQuery = useDebounce(searchQuery, 300);
-    const [filterStatus, setFilterStatus] = useState<StatusFilter>('all');
-    const [filterEmployment, setFilterEmployment] = useState<EmploymentFilter>('all');
-    const [filterCall, setFilterCall] = useState<CallFilter>('all');
+    const [filterStatus, setFilterStatus] = usePersistentState<StatusFilter>('outcomes.lists.status', 'all', { validate: isStatusFilter });
+    const [filterEmployment, setFilterEmployment] = usePersistentState<EmploymentFilter>('outcomes.lists.employment', 'all', { validate: isEmploymentFilter });
+    const [filterCall, setFilterCall] = usePersistentState<CallFilter>('outcomes.lists.call', 'all', { validate: isCallFilter });
+    const [filterCrm, setFilterCrm] = usePersistentState<CrmFilter>('outcomes.lists.crm', 'all', { validate: isCrmFilter });
+    const [filterPendingAge, setFilterPendingAge] = usePersistentState<PendingAgeFilter>('outcomes.lists.pendingAge', 'all', { validate: isPendingAgeFilter });
+    const [filterFollowUpDue, setFilterFollowUpDue] = usePersistentState<boolean>('outcomes.lists.followUpDue', false, { validate: isBoolean });
+    const [filterContactability, setFilterContactability] = usePersistentState<ContactabilityFilter>('outcomes.lists.contactability', 'all', { validate: isContactabilityFilter });
+    const [filterEmpType, setFilterEmpType] = usePersistentState<EmpTypeFilter>('outcomes.lists.empType', 'all', { validate: isEmpTypeFilter });
     // null: newest added first, as loaded
-    const [sort, setSort] = useState<OutcomeSort | null>(null);
+    const [sort, setSort] = usePersistentState<OutcomeSort | null>('outcomes.lists.sort', null, { validate: isNullableSort });
     const [callBusy, setCallBusy] = useState<Set<string>>(new Set());
-    const [bulkAction, setBulkAction] = useState<'sending' | 'marking' | null>(null);
+    const [bulkAction, setBulkAction] = useState<'sending' | 'marking' | 'clearing' | 'resetting' | 'removing' | null>(null);
     const [exporting, setExporting] = useState(false);
     const [showImport, setShowImport] = useState(false);
     const [showAddContact, setShowAddContact] = useState(false);
+    const [editingDetails, setEditingDetails] = useState<OutreachContact | null>(null);
     const [confirmDeleteList, setConfirmDeleteList] = useState(false);
+    const [confirmBulkReset, setConfirmBulkReset] = useState(false);
+    const [confirmBulkRemove, setConfirmBulkRemove] = useState(false);
     const [editing, setEditing] = useState<OutreachContact | null>(null);
     const [newListName, setNewListName] = useState<string | null>(null);
+    const [renamingListName, setRenamingListName] = useState<string | null>(null);
+    const [copiedSurveyLink, setCopiedSurveyLink] = useState(false);
+    const [copiedEmailId, setCopiedEmailId] = useState<string | null>(null);
+    const [copyingCrmId, setCopyingCrmId] = useState<string | null>(null);
     const [filterSheetOpen, setFilterSheetOpen] = useState(false);
     // Highlights the row just dialed on a phone so it's easy to spot when returning from the dialer
     const [lastDialedId, setLastDialedId] = useState<string | null>(null);
@@ -147,18 +206,17 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         if (!callsFilterApplicable && filterCall !== 'all') {
             setFilterCall('all');
         }
-    }, [callsFilterApplicable, filterCall]);
+    }, [callsFilterApplicable, filterCall, setFilterCall]);
 
-    // Selection and filters belong to one list
-    useEffect(() => {
+    function handleSelectList(nextId: string) {
+        if (nextId === listId) return;
+        setListId(nextId);
         setSelectedIds(new Set());
         lastClickedIdRef.current = null;
         setLastDialedId(null);
-        setFilterStatus('all');
-        setFilterEmployment('all');
-        setFilterCall('all');
         setSearchQuery('');
-    }, [listId]);
+        setRenamingListName(null);
+    }
 
     function handleSelectStatus(next: StatusFilter) {
         setFilterStatus(next);
@@ -186,6 +244,16 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         setFilterStatus('all');
         setFilterEmployment('all');
         setFilterCall('all');
+        setFilterCrm('all');
+        setFilterPendingAge('all');
+        setFilterFollowUpDue(false);
+        setFilterContactability('all');
+        setFilterEmpType('all');
+    }
+
+    function clearAllFilters() {
+        clearSheetFilters();
+        setSearchQuery('');
     }
 
     const activeMobileFilters: ActiveOutcomeFilter[] = [];
@@ -213,6 +281,48 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
             onRemove: () => setFilterCall('all'),
         });
     }
+    if (filterCrm !== 'all') {
+        activeMobileFilters.push({
+            id: 'crm',
+            label: 'CRM',
+            value: filterCrm === 'in_crm' ? 'In CRM' : 'External only',
+            onRemove: () => setFilterCrm('all'),
+        });
+    }
+    if (filterPendingAge !== 'all') {
+        activeMobileFilters.push({
+            id: 'pendingAge',
+            label: 'Pending age',
+            value: filterPendingAge === '30d' ? '> 30 days' : '> 14 days',
+            onRemove: () => setFilterPendingAge('all'),
+        });
+    }
+    if (filterFollowUpDue) {
+        activeMobileFilters.push({
+            id: 'followUpDue',
+            label: 'Follow-up',
+            value: 'Not working > 3m',
+            onRemove: () => setFilterFollowUpDue(false),
+        });
+    }
+    if (filterContactability !== 'all') {
+        activeMobileFilters.push({
+            id: 'contactability',
+            label: 'Contact',
+            value: filterContactability === 'has_phone' ? 'Has phone' : filterContactability === 'call_only' ? 'Call-only' : 'Email eligible',
+            onRemove: () => setFilterContactability('all'),
+        });
+    }
+    if (filterEmpType !== 'all') {
+        activeMobileFilters.push({
+            id: 'empType',
+            label: 'Work type',
+            value: EMPLOYMENT_TYPES.find(t => t.value === filterEmpType)?.label ?? filterEmpType,
+            onRemove: () => setFilterEmpType('all'),
+        });
+    }
+
+    const hasActiveFilters = activeMobileFilters.length > 0 || searchQuery.trim() !== '';
 
     // Stable object so the edit modal doesn't reset its form on every re-render
     const editingPerson = useMemo(() => editing ? { ...editing, tracking_status: editing.status } : null, [editing]);
@@ -222,12 +332,16 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
     const shownPerson = useLastPresent(editingPerson);
     const importMount = useDialogMount(showImport && !!activeList);
     const shownList = useLastPresent(activeList);
-    const addContactMount = useDialogMount(showAddContact && !!activeList);
+    const addContactOpen = (showAddContact || !!editingDetails) && !!activeList;
+    const addContactMount = useDialogMount(addContactOpen);
+    const shownEditingDetails = useLastPresent(editingDetails);
 
     const existingEmails = useMemo(
         () => new Set(contacts.map(c => normalizeEmail(c.email)).filter(Boolean)),
         [contacts],
     );
+
+    const today = todayISO();
 
     const filtered = useMemo(() => {
         let result = contacts;
@@ -241,6 +355,40 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         if (callsFilterApplicable && filterCall !== 'all') {
             result = result.filter(c => c.status !== 'responded' && !!c.called_no_answer_at === (filterCall === 'called'));
         }
+        if (filterCrm === 'in_crm') {
+            result = result.filter(c => c.in_crm);
+        } else if (filterCrm === 'external') {
+            result = result.filter(c => !c.in_crm);
+        }
+        if (filterPendingAge !== 'all') {
+            const minDays = filterPendingAge === '30d' ? 30 : 14;
+            result = result.filter(c => {
+                if (c.status !== 'pending') return false;
+                const age = sentAgeDays(c.last_invited_at, today);
+                return age !== null && age >= minDays;
+            });
+        }
+        if (filterFollowUpDue) {
+            result = result.filter(c => {
+                if (!isNotWorkingOutcome({ tracking_status: c.status, is_working: c.is_working })) return false;
+                const refDate = c.last_responded_at || c.created_at;
+                if (!refDate) return false;
+                return daysBetween(refDate.slice(0, 10), today) >= 90;
+            });
+        }
+        if (filterContactability !== 'all') {
+            result = result.filter(c => {
+                const hasPhone = !!c.phone?.trim();
+                const hasEmail = !!c.email?.trim();
+                const isOptedOut = hasEmail && optedOutSet.has(normalizeEmail(c.email));
+                if (filterContactability === 'has_phone') return hasPhone;
+                if (filterContactability === 'call_only') return hasPhone && (!hasEmail || isOptedOut);
+                return hasEmail && !isOptedOut && !isWorkingOutcome({ tracking_status: c.status, is_working: c.is_working });
+            });
+        }
+        if (filterEmpType !== 'all') {
+            result = result.filter(c => isWorkingOutcome({ tracking_status: c.status, is_working: c.is_working }) && c.employment_type === filterEmpType);
+        }
         if (debouncedSearchQuery.trim()) {
             result = result.filter(c => matchesOutcomeSearch({
                 firstName: c.first_name,
@@ -248,7 +396,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 email: c.email,
                 phone: c.phone,
                 fieldOfWork: c.field_of_work,
-                extra: [c.external_ref],
+                extra: [c.external_ref, c.notes],
             }, debouncedSearchQuery));
         }
         if (!sort) return result;
@@ -259,10 +407,13 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
             sent_at: c.last_invited_at,
             updated_at: c.last_responded_at,
         }));
-    }, [contacts, filterStatus, filterEmployment, callsFilterApplicable, filterCall, debouncedSearchQuery, sort]);
+    }, [
+        contacts, filterStatus, filterEmployment, callsFilterApplicable, filterCall, filterCrm,
+        filterPendingAge, filterFollowUpDue, filterContactability, filterEmpType, optedOutSet,
+        today, debouncedSearchQuery, sort,
+    ]);
 
     const orderedIds = useMemo(() => filtered.map(c => c.id), [filtered]);
-    const today = todayISO();
 
     const callQueueCandidates = useMemo(
         () => filtered.map(c => ({
@@ -280,6 +431,26 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         retryNoAnswer: retryNoAnswerMode,
         todayIso: today,
     });
+
+    // Esc clears selection when no modal is open
+    useEffect(() => {
+        if (
+            selectedIds.size === 0 || editing || callSession.callModeOpen || showImport
+            || addContactOpen || confirmDeleteList || confirmBulkReset || confirmBulkRemove || filterSheetOpen
+        ) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape') return;
+            const target = e.target as HTMLElement | null;
+            if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.tagName === 'SELECT') return;
+            setSelectedIds(new Set());
+            lastClickedIdRef.current = null;
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [
+        selectedIds.size, editing, callSession.callModeOpen, showImport,
+        addContactOpen, confirmDeleteList, confirmBulkReset, confirmBulkRemove, filterSheetOpen,
+    ]);
 
     const currentCallContact = useMemo(
         () => (callSession.currentCallId ? contacts.find(c => c.id === callSession.currentCallId) ?? null : null),
@@ -300,6 +471,8 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
             employment_type: currentCallContact.employment_type,
             last_sent_at: currentCallContact.last_invited_at,
             called_no_answer_at: currentCallContact.called_no_answer_at ?? null,
+            call_attempts: currentCallContact.call_attempts,
+            notes: currentCallContact.notes,
             external_ref: currentCallContact.external_ref,
             list_name: activeList?.name ?? null,
         };
@@ -308,13 +481,18 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
     // Rows render in steps as the table is scrolled (imported lists can be hundreds of contacts)
     const { visible: visibleContacts, hasMore, sentinelRef } = useProgressiveList(
         filtered,
-        `${listId}|${filterStatus}|${filterEmployment}|${filterCall}|${debouncedSearchQuery}|${sort?.key}|${sort?.dir}`,
+        `${listId}|${filterStatus}|${filterEmployment}|${filterCall}|${filterCrm}|${filterPendingAge}|${filterFollowUpDue}|${filterContactability}|${filterEmpType}|${debouncedSearchQuery}|${sort?.key}|${sort?.dir}`,
     );
 
     const stats = useMemo(
         () => computeOutcomeStats(contacts.map(c => ({ tracking_status: c.status, is_working: c.is_working }))),
         [contacts],
     );
+    const filteredStats = useMemo(
+        () => computeOutcomeStats(filtered.map(c => ({ tracking_status: c.status, is_working: c.is_working }))),
+        [filtered],
+    );
+    const displayStats = hasActiveFilters ? filteredStats : stats;
 
     const statusCounts: Record<StatusFilter, number> = {
         all: stats.total,
@@ -339,49 +517,95 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         return counts;
     }, [contacts]);
 
-    const selectedBulkItems = useMemo<BulkSelectedItem[]>(
-        () => contacts
-            .filter(c => selectedIds.has(c.id))
-            .map(c => ({
-                id: c.id,
-                name: fullName(c) || c.email || '—',
-                subtitle: fullName(c) ? (c.email || undefined) : undefined,
-            })),
+    const selectedContacts = useMemo(
+        () => contacts.filter(c => selectedIds.has(c.id)),
         [contacts, selectedIds],
+    );
+
+    const selectedBulkItems = useMemo<BulkSelectedItem[]>(
+        () => selectedContacts.map(c => ({
+            id: c.id,
+            name: fullName(c) || c.email || '—',
+            subtitle: fullName(c) ? (c.email || undefined) : undefined,
+        })),
+        [selectedContacts],
+    );
+
+    const bulkSurveyPreview = useMemo(() => {
+        if (selectedContacts.length === 0) return undefined;
+        const { allowed, skippedWorking, skippedOptedOut, skippedNoEmail } = partitionForSurvey(
+            selectedContacts,
+            c => ({ email: c.email, tracking_status: c.status, is_working: c.is_working }),
+            optedOutSet,
+            { skipWorking: true },
+        );
+        const parts: string[] = [];
+        if (skippedWorking.length > 0) parts.push(`${skippedWorking.length} working`);
+        if (skippedOptedOut.length > 0) parts.push(`${skippedOptedOut.length} unsubscribed`);
+        if (skippedNoEmail.length > 0) parts.push(`${skippedNoEmail.length} no email`);
+        return {
+            eligible: allowed.length,
+            tooltip: parts.length > 0
+                ? `${allowed.length} eligible for survey (${parts.join(', ')} will be skipped)`
+                : `All ${allowed.length} eligible for survey`,
+        };
+    }, [selectedContacts, optedOutSet]);
+
+    const selectedCallableIds = useMemo(
+        () => selectedContacts
+            .filter(c => c.status !== 'responded' && !!c.phone?.trim())
+            .map(c => c.id),
+        [selectedContacts],
+    );
+
+    const hasNoAnswerSelected = useMemo(
+        () => selectedContacts.some(c => !!c.called_no_answer_at),
+        [selectedContacts],
     );
 
     /** Sets or clears "called, no answer"; the list shows it at once and goes back if saving fails. */
     async function toggleCallMark(contact: OutreachContact) {
         if (lastDialedId === contact.id) setLastDialedId(null);
         const calledAt = contact.called_no_answer_at ? null : new Date().toISOString();
-        const patch = (value: string | null | undefined) => queryClient.setQueryData<OutreachContact[]>(['outreach_contacts', contact.list_id], old =>
-            old?.map(c => c.id === contact.id ? { ...c, called_no_answer_at: value } : c));
+        const nextAttempts = calledAt ? (contact.call_attempts ?? 0) + 1 : (contact.call_attempts ?? 0);
+        const patch = (value: string | null | undefined, attempts: number) =>
+            queryClient.setQueryData<OutreachContact[]>(['outreach_contacts', contact.list_id], old =>
+                old?.map(c => c.id === contact.id ? { ...c, called_no_answer_at: value, call_attempts: attempts } : c));
         setCallBusy(prev => new Set(prev).add(contact.id));
-        patch(calledAt);
+        patch(calledAt, nextAttempts);
         try {
-            await setContactCallMark(contact.id, calledAt);
+            await setContactCallMark(contact.id, calledAt, { currentAttempts: contact.call_attempts ?? 0 });
             if (calledAt) callSession.releaseOnComplete(contact.id);
         } catch (err) {
             console.error(err);
-            patch(contact.called_no_answer_at);
+            patch(contact.called_no_answer_at, contact.call_attempts ?? 0);
             showToast(callMarkErrorMessage(err as { code?: string; message?: string }), 'error');
         } finally {
             setCallBusy(prev => { const next = new Set(prev); next.delete(contact.id); return next; });
         }
     }
 
-    async function handleMarkNoAnswerInCallMode(person: CallModePerson) {
+    async function handleMarkNoAnswerInCallMode(person: CallModePerson, notes?: string | null) {
         const contact = contacts.find(c => c.id === person.id);
         if (!contact) return;
+        callHistorySnapshotsRef.current.set(contact.id, { ...contact });
         const calledAt = new Date().toISOString();
-        const patch = (value: string | null | undefined) => queryClient.setQueryData<OutreachContact[]>(['outreach_contacts', contact.list_id], old =>
-            old?.map(c => c.id === contact.id ? { ...c, called_no_answer_at: value } : c));
-        patch(calledAt);
+        const nextAttempts = (contact.call_attempts ?? 0) + 1;
+        const nextNotes = notes !== undefined ? notes : contact.notes;
+        const patch = (value: string | null | undefined, attempts: number, patchNotes: string | null) =>
+            queryClient.setQueryData<OutreachContact[]>(['outreach_contacts', contact.list_id], old =>
+                old?.map(c => c.id === contact.id
+                    ? { ...c, called_no_answer_at: value, call_attempts: attempts, notes: patchNotes }
+                    : c));
+        patch(calledAt, nextAttempts, nextNotes);
         try {
-            await setContactCallMark(contact.id, calledAt);
+            await setContactCallMark(contact.id, calledAt, {
+                currentAttempts: contact.call_attempts ?? 0,
+                ...(notes !== undefined ? { notes } : {}),
+            });
             await callSession.advanceAfterAction(contact.id, 'noAnswer');
         } catch (err) {
-            patch(contact.called_no_answer_at);
+            patch(contact.called_no_answer_at, contact.call_attempts ?? 0, contact.notes);
             throw err;
         }
     }
@@ -389,10 +613,118 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
     async function handleSaveOutcomeInCallMode(person: CallModePerson, values: OutcomeValues) {
         const contact = contacts.find(c => c.id === person.id);
         if (!contact) return;
+        callHistorySnapshotsRef.current.set(contact.id, { ...contact });
         await saveContactOutcome(contact, values);
         void refetchContacts();
         showToast('Contact status has been updated.', 'success');
         await callSession.advanceAfterAction(contact.id, 'answered');
+    }
+
+    async function handleGoBackInCallMode() {
+        await callSession.goBack(async entry => {
+            if (entry.kind === 'skipped') return;
+            const snap = callHistorySnapshotsRef.current.get(entry.id);
+            if (!snap) return;
+            const fullPayload = {
+                status: snap.status,
+                is_working: snap.is_working,
+                started_month: snap.started_month,
+                field_of_work: snap.field_of_work,
+                employment_type: snap.employment_type,
+                last_invited_at: snap.last_invited_at,
+                last_responded_at: snap.last_responded_at,
+                called_no_answer_at: snap.called_no_answer_at ?? null,
+                call_attempts: snap.call_attempts ?? 0,
+                notes: snap.notes ?? null,
+            };
+            const { error } = await supabase.from('outreach_contacts').update(fullPayload).eq('id', snap.id);
+            if (error && isMissingColumnError(error)) {
+                const { call_attempts: _a, ...legacyPayload } = fullPayload;
+                const { error: retryErr } = await supabase.from('outreach_contacts').update(legacyPayload).eq('id', snap.id);
+                if (retryErr) throw retryErr;
+            } else if (error) {
+                throw error;
+            }
+            queryClient.setQueryData<OutreachContact[]>(['outreach_contacts', snap.list_id], old =>
+                old?.map(c => c.id === snap.id ? snap : c));
+            showToast('Last call action undone', 'info');
+        });
+    }
+
+    async function handleUpdatePhoneInCallMode(person: CallModePerson, nextPhone: string) {
+        const { error } = await supabase.from('outreach_contacts').update({ phone: nextPhone }).eq('id', person.id);
+        if (error) throw error;
+        queryClient.setQueryData<OutreachContact[]>(['outreach_contacts', listId], old =>
+            old?.map(c => c.id === person.id ? { ...c, phone: nextPhone } : c));
+        showToast('Phone number updated', 'success');
+    }
+
+    function handleEmailSurveyInCallMode(person: CallModePerson) {
+        if (!person.email?.trim() || !listId) return;
+        void copySurveyAndOpenMailto({
+            html: buildStatusEmailBodyHtml(`${window.location.origin}/status?list=${listId}`, undefined, 'outreach'),
+            subject: buildStatusEmailSubject(undefined, 'outreach'),
+            emails: [person.email],
+            noun: 'contact',
+            showToast,
+        });
+    }
+
+    async function handleCopyRowEmail(e: React.MouseEvent, id: string, email: string) {
+        e.stopPropagation();
+        try {
+            await navigator.clipboard?.writeText(email);
+            setCopiedEmailId(id);
+            setTimeout(() => setCopiedEmailId(prev => prev === id ? null : prev), 1500);
+        } catch {
+            showToast('Could not copy email', 'error');
+        }
+    }
+
+    async function handleCopySurveyLink() {
+        if (!listId) return;
+        try {
+            await navigator.clipboard?.writeText(`${window.location.origin}/status?list=${listId}`);
+            setCopiedSurveyLink(true);
+            showToast('Survey link copied', 'success');
+            setTimeout(() => setCopiedSurveyLink(false), 1800);
+        } catch {
+            showToast('Could not copy survey link', 'error');
+        }
+    }
+
+    async function handleCopyCrmResponse(e: React.MouseEvent, contact: OutreachContact) {
+        e.stopPropagation();
+        if (!contact.email?.trim()) return;
+        setCopyingCrmId(contact.id);
+        try {
+            const { data: es } = await supabase
+                .from('employment_status')
+                .select('is_working, started_month, field_of_work, employment_type, last_responded_at')
+                .ilike('email', contact.email.trim())
+                .maybeSingle();
+            const isWorking = es ? es.is_working : (contact.crm_is_working ?? null);
+            const { error } = await supabase
+                .from('outreach_contacts')
+                .update({
+                    status: 'responded',
+                    is_working: isWorking,
+                    started_month: es?.started_month ?? null,
+                    field_of_work: es?.field_of_work ?? null,
+                    employment_type: es?.employment_type ?? null,
+                    last_responded_at: es?.last_responded_at ?? new Date().toISOString(),
+                    called_no_answer_at: null,
+                })
+                .eq('id', contact.id);
+            if (error) throw error;
+            await refetchContacts();
+            showToast('Copied CRM response into this list', 'success');
+        } catch (err) {
+            console.error(err);
+            showToast('Could not copy CRM response', 'error');
+        } finally {
+            setCopyingCrmId(null);
+        }
     }
 
     function toggleSelect(id: string, shiftKey = false) {
@@ -423,8 +755,25 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         }
         setNewListName(null);
         await refetchLists();
-        setListId(data.id);
+        handleSelectList(data.id);
         showToast(`List "${name}" created`, 'success');
+    }
+
+    async function handleRenameList() {
+        if (!activeList) return;
+        const nextName = (renamingListName || '').trim();
+        if (!nextName || nextName === activeList.name) {
+            setRenamingListName(null);
+            return;
+        }
+        const { error } = await supabase.from('outreach_lists').update({ name: nextName }).eq('id', activeList.id);
+        if (error) {
+            showToast(error.code === '23505' ? 'A list with this name already exists' : 'Could not rename the list', 'error');
+            return;
+        }
+        setRenamingListName(null);
+        await refetchLists();
+        showToast(`Renamed list to "${nextName}"`, 'success');
     }
 
     async function handleDeleteList() {
@@ -440,6 +789,77 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         queryClient.removeQueries({ queryKey: ['outreach_contacts', id] });
         await refetchLists();
         showToast(`List "${name}" deleted`, 'success');
+    }
+
+    async function handleBulkClearNoAnswer() {
+        const targets = selectedContacts.filter(c => !!c.called_no_answer_at);
+        if (targets.length === 0) return;
+        setBulkAction('clearing');
+        try {
+            const { error } = await supabase
+                .from('outreach_contacts')
+                .update({ called_no_answer_at: null })
+                .in('id', targets.map(c => c.id));
+            if (error) throw error;
+            await refetchContacts();
+            showToast(`Cleared no-answer mark on ${targets.length} contact${targets.length === 1 ? '' : 's'}`, 'success');
+            setSelectedIds(new Set());
+        } catch (err) {
+            console.error(err);
+            showToast('Could not clear no-answer marks', 'error');
+        } finally {
+            setBulkAction(null);
+        }
+    }
+
+    async function handleBulkResetNotContacted() {
+        if (selectedContacts.length === 0) return;
+        setConfirmBulkReset(false);
+        setBulkAction('resetting');
+        try {
+            const ids = selectedContacts.map(c => c.id);
+            const { error } = await supabase
+                .from('outreach_contacts')
+                .update({
+                    status: 'not_contacted',
+                    is_working: null,
+                    started_month: null,
+                    field_of_work: null,
+                    employment_type: null,
+                    last_invited_at: null,
+                    last_responded_at: null,
+                    called_no_answer_at: null,
+                })
+                .in('id', ids);
+            if (error) throw error;
+            await refetchContacts();
+            showToast(`Reset ${ids.length} contact${ids.length === 1 ? '' : 's'} to Not Contacted`, 'success');
+            setSelectedIds(new Set());
+        } catch (err) {
+            console.error(err);
+            showToast('Could not reset contacts', 'error');
+        } finally {
+            setBulkAction(null);
+        }
+    }
+
+    async function handleBulkRemoveFromList() {
+        if (selectedContacts.length === 0) return;
+        setConfirmBulkRemove(false);
+        setBulkAction('removing');
+        try {
+            const ids = selectedContacts.map(c => c.id);
+            const { error } = await supabase.from('outreach_contacts').delete().in('id', ids);
+            if (error) throw error;
+            await refetchContacts();
+            showToast(`Removed ${ids.length} contact${ids.length === 1 ? '' : 's'} from the list`, 'success');
+            setSelectedIds(new Set());
+        } catch (err) {
+            console.error(err);
+            showToast('Could not remove selected contacts', 'error');
+        } finally {
+            setBulkAction(null);
+        }
     }
 
     async function handleCopyEmails() {
@@ -568,6 +988,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 started_month: values.started_month,
                 field_of_work: values.field_of_work,
                 employment_type: values.employment_type,
+                ...(values.notes !== undefined ? { notes: values.notes } : {}),
                 ...(values.tracking_status === 'responded'
                     ? { last_responded_at: new Date().toISOString(), called_no_answer_at: null }
                     : {}),
@@ -588,7 +1009,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
             return next;
         });
         await refetchContacts();
-        showToast(`${contact.first_name || contact.email} removed from the list`, 'success');
+        showToast(`${contact.first_name || contact.email || contact.phone || 'Contact'} removed from the list`, 'success');
     }
 
     if (listsLoading) {
@@ -612,7 +1033,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
     }
 
     return (
-        <div className="space-y-3 md:space-y-4 pb-8">
+        <div className={`space-y-3 md:space-y-4 ${selectedIds.size > 0 ? 'pb-24' : 'pb-8'}`}>
             {/* List picker */}
             <div className="bg-surface rounded-2xl border border-border-subtle shadow-card p-3 sm:p-3.5 flex flex-wrap items-center gap-2 sm:gap-3">
                 <Users size={16} className="text-brand-500" />
@@ -624,7 +1045,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                 type="button"
                                 role="tab"
                                 aria-selected={l.id === listId}
-                                onClick={() => setListId(l.id)}
+                                onClick={() => handleSelectList(l.id)}
                                 className={`px-3 py-1.5 text-sm font-semibold rounded-lg transition-all ${
                                     l.id === listId
                                         ? 'bg-brand-500 text-white shadow-xs'
@@ -638,7 +1059,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 ) : (
                     <select
                         value={listId ?? ''}
-                        onChange={e => setListId(e.target.value)}
+                        onChange={e => handleSelectList(e.target.value)}
                         aria-label="Contact list"
                         className="text-sm font-semibold bg-background border border-border-strong rounded-lg px-2.5 py-1.5 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
                     >
@@ -648,14 +1069,18 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
 
                 {newListName === null ? (
                     <button
-                        onClick={() => setNewListName('')}
-                        className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all"
+                        type="button"
+                        onClick={() => {
+                            setRenamingListName(null);
+                            setNewListName('');
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all cursor-pointer"
                     >
                         <Plus size={12} /> New list
                     </button>
                 ) : (
                     <form
-                        onSubmit={e => { e.preventDefault(); handleCreateList(); }}
+                        onSubmit={e => { e.preventDefault(); void handleCreateList(); }}
                         className="flex items-center gap-1.5"
                     >
                         <input
@@ -667,40 +1092,88 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                             aria-label="New list name"
                             className="text-sm bg-background border border-border-strong rounded-lg px-2.5 py-1.5 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 w-40"
                         />
-                        <button type="submit" disabled={!newListName.trim()} className="px-2.5 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg disabled:opacity-50">Create</button>
-                        <button type="button" onClick={() => setNewListName(null)} className="p-1.5 text-muted hover:text-primary"><X size={14} /></button>
+                        <button type="submit" disabled={!newListName.trim()} className="px-2.5 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg disabled:opacity-50 cursor-pointer">Create</button>
+                        <button type="button" onClick={() => setNewListName(null)} className="p-1.5 text-muted hover:text-primary cursor-pointer"><X size={14} /></button>
                     </form>
                 )}
 
-                {activeList && newListName === null && (
-                    <button
-                        onClick={() => setConfirmDeleteList(true)}
-                        title={`Delete the list "${activeList.name}"`}
-                        className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-red-500 bg-surface-elevated border border-border-subtle hover:border-red-500/30 rounded-lg transition-all"
+                {activeList && newListName === null && renamingListName === null && (
+                    <>
+                        <button
+                            type="button"
+                            onClick={() => setRenamingListName(activeList.name)}
+                            title={`Rename "${activeList.name}"`}
+                            className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all cursor-pointer"
+                        >
+                            <Pencil size={12} /> <span className="hidden sm:inline">Rename</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setConfirmDeleteList(true)}
+                            title={`Delete the list "${activeList.name}"`}
+                            className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-red-500 bg-surface-elevated border border-border-subtle hover:border-red-500/30 rounded-lg transition-all cursor-pointer"
+                        >
+                            <Trash2 size={12} /> <span className="hidden sm:inline">Delete list</span><span className="sm:hidden">Delete</span>
+                        </button>
+                    </>
+                )}
+
+                {activeList && renamingListName !== null && (
+                    <form
+                        onSubmit={e => { e.preventDefault(); void handleRenameList(); }}
+                        className="flex items-center gap-1.5"
                     >
-                        <Trash2 size={12} /> <span className="hidden sm:inline">Delete list</span><span className="sm:hidden">Delete</span>
-                    </button>
+                        <input
+                            autoFocus
+                            value={renamingListName}
+                            onChange={e => setRenamingListName(e.target.value)}
+                            onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setRenamingListName(null); } }}
+                            placeholder="Rename list"
+                            aria-label="Rename list"
+                            className="text-sm bg-background border border-border-strong rounded-lg px-2.5 py-1.5 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 w-40"
+                        />
+                        <button type="submit" disabled={!renamingListName.trim()} className="px-2.5 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg disabled:opacity-50 cursor-pointer">Save</button>
+                        <button type="button" onClick={() => setRenamingListName(null)} className="p-1.5 text-muted hover:text-primary cursor-pointer"><X size={14} /></button>
+                    </form>
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 sm:ml-auto">
+                    {activeList && (
+                        <button
+                            type="button"
+                            onClick={() => { void handleCopySurveyLink(); }}
+                            title="Copy direct status survey link for this list"
+                            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all cursor-pointer"
+                        >
+                            {copiedSurveyLink ? <Check size={12} className="text-emerald-500" /> : <Link2 size={12} />}
+                            <span className="hidden sm:inline">{copiedSurveyLink ? 'Link copied' : 'Copy survey link'}</span>
+                            <span className="sm:hidden">{copiedSurveyLink ? 'Copied' : 'Link'}</span>
+                        </button>
+                    )}
                     <button
+                        type="button"
                         onClick={handleExport}
                         disabled={exporting || filtered.length === 0}
-                        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all disabled:opacity-50"
+                        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all disabled:opacity-50 cursor-pointer"
                     >
                         {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Export<span className="hidden sm:inline"> Excel</span>
                     </button>
                     <button
-                        onClick={() => setShowAddContact(true)}
+                        type="button"
+                        onClick={() => {
+                            setEditingDetails(null);
+                            setShowAddContact(true);
+                        }}
                         disabled={!activeList}
-                        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all disabled:opacity-50"
+                        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all disabled:opacity-50 cursor-pointer"
                     >
                         <UserPlus size={12} /> Add<span className="hidden sm:inline"> person</span>
                     </button>
                     <button
+                        type="button"
                         onClick={() => setShowImport(true)}
                         disabled={!activeList}
-                        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg transition-all shadow-xs disabled:opacity-50"
+                        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                     >
                         <Upload size={12} /> Import<span className="hidden sm:inline"> from IRIS (Excel/CSV)</span>
                     </button>
@@ -713,8 +1186,12 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                     label="Contacts"
                     icon={Users}
                     tone="brand"
-                    value={stats.total}
-                    hint={stats.notContacted > 0 ? `${stats.notContacted} not contacted` : 'Everyone contacted'}
+                    value={displayStats.total}
+                    hint={
+                        hasActiveFilters
+                            ? `of ${stats.total} total${displayStats.notContacted > 0 ? ` · ${displayStats.notContacted} not contacted` : ''}`
+                            : (stats.notContacted > 0 ? `${stats.notContacted} not contacted` : 'Everyone contacted')
+                    }
                     compactMobile
                     className="shrink-0 w-[148px] snap-start md:w-auto"
                     onClick={() => {
@@ -727,8 +1204,8 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                     label="Response rate"
                     icon={MailCheck}
                     tone="completed"
-                    value={stats.responseRate !== null ? `${stats.responseRate}%` : '—'}
-                    hint={stats.asked > 0 ? `${stats.answered} of ${stats.asked} contacted` : 'No surveys sent yet'}
+                    value={displayStats.responseRate !== null ? `${displayStats.responseRate}%` : '—'}
+                    hint={displayStats.asked > 0 ? `${displayStats.answered} of ${displayStats.asked} contacted` : 'No surveys sent yet'}
                     compactMobile
                     className="shrink-0 w-[148px] snap-start md:w-auto"
                     onClick={() => {
@@ -741,8 +1218,8 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                     label="Currently working"
                     icon={Briefcase}
                     tone="success"
-                    value={stats.working}
-                    hint={stats.employmentRate !== null ? `${stats.employmentRate}% of answered` : 'No answers yet'}
+                    value={displayStats.working}
+                    hint={displayStats.employmentRate !== null ? `${displayStats.employmentRate}% of answered` : 'No answers yet'}
                     compactMobile
                     className="shrink-0 w-[148px] snap-start md:w-auto"
                     onClick={() => {
@@ -755,12 +1232,12 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                     label="Pending responses"
                     icon={Clock}
                     tone="warning"
-                    value={stats.pending}
+                    value={displayStats.pending}
                     hint={
-                        stats.resentNotWorking > 0
-                            ? `incl. ${stats.resentNotWorking} follow-up${stats.resentNotWorking === 1 ? '' : 's'}`
-                            : stats.notContacted > 0
-                                ? `${stats.notContacted} not contacted`
+                        displayStats.resentNotWorking > 0
+                            ? `incl. ${displayStats.resentNotWorking} follow-up${displayStats.resentNotWorking === 1 ? '' : 's'}`
+                            : displayStats.notContacted > 0
+                                ? `${displayStats.notContacted} not contacted`
                                 : undefined
                     }
                     compactMobile
@@ -868,35 +1345,94 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                             </button>
                         ))}
                     </div>
-                    {(filterStatus !== 'all' || filterEmployment !== 'all' || filterCall !== 'all') && (
+                    {hasActiveFilters && (
                         <button
                             type="button"
-                            onClick={clearSheetFilters}
-                            className="text-xs text-muted hover:text-primary flex items-center gap-1 transition-colors"
+                            onClick={clearAllFilters}
+                            className="text-xs text-muted hover:text-primary flex items-center gap-1 transition-colors cursor-pointer"
                         >
                             <X size={12} /> Clear filters
                         </button>
                     )}
                 </div>
-                {callsFilterApplicable && callCounts.all > 0 && (
-                    <div className="hidden md:flex flex-wrap gap-1" role="group" aria-label="Calls filter">
-                        {CALL_FILTERS.map(({ value, label }) => (
-                            <button
-                                key={value}
-                                type="button"
-                                aria-pressed={filterCall === value}
-                                onClick={() => setFilterCall(value)}
-                                className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-all ${
-                                    filterCall === value
-                                        ? 'bg-brand-500 text-white shadow-xs'
-                                        : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
-                                }`}
-                            >
-                                {label}{value !== 'all' && ` (${callCounts[value]})`}
-                            </button>
+
+                {/* Secondary smart filters (Calls, CRM, Pending age, Follow-up, Contactability, Work type) */}
+                <div className="hidden md:flex flex-wrap items-center gap-2">
+                    {callsFilterApplicable && callCounts.all > 0 && (
+                        <div className="flex flex-wrap gap-1" role="group" aria-label="Calls filter">
+                            {CALL_FILTERS.map(({ value, label }) => (
+                                <button
+                                    key={value}
+                                    type="button"
+                                    aria-pressed={filterCall === value}
+                                    onClick={() => setFilterCall(value)}
+                                    className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-all ${
+                                        filterCall === value
+                                            ? 'bg-brand-500 text-white shadow-xs'
+                                            : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
+                                    }`}
+                                >
+                                    {label}{value !== 'all' && ` (${callCounts[value]})`}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                    <select
+                        aria-label="Filter by CRM match"
+                        value={filterCrm}
+                        onChange={e => setFilterCrm(e.target.value as CrmFilter)}
+                        className="text-xs bg-background border border-border-subtle rounded-lg px-2 py-1 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
+                    >
+                        <option value="all">CRM: All</option>
+                        <option value="in_crm">In CRM only</option>
+                        <option value="external">External only</option>
+                    </select>
+                    <select
+                        aria-label="Filter by pending age"
+                        value={filterPendingAge}
+                        onChange={e => setFilterPendingAge(e.target.value as PendingAgeFilter)}
+                        className="text-xs bg-background border border-border-subtle rounded-lg px-2 py-1 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
+                    >
+                        <option value="all">Pending age: Any</option>
+                        <option value="14d">Pending &gt; 14d</option>
+                        <option value="30d">Pending &gt; 30d</option>
+                    </select>
+                    <button
+                        type="button"
+                        aria-pressed={filterFollowUpDue}
+                        onClick={() => setFilterFollowUpDue(v => !v)}
+                        title="Not working contacts last updated over 3 months ago"
+                        className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-all cursor-pointer ${
+                            filterFollowUpDue
+                                ? 'bg-brand-500 text-white shadow-xs'
+                                : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
+                        }`}
+                    >
+                        Follow-up due (&gt;3m)
+                    </button>
+                    <select
+                        aria-label="Filter by contactability"
+                        value={filterContactability}
+                        onChange={e => setFilterContactability(e.target.value as ContactabilityFilter)}
+                        className="text-xs bg-background border border-border-subtle rounded-lg px-2 py-1 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
+                    >
+                        <option value="all">Contact: Any</option>
+                        <option value="has_phone">Has phone</option>
+                        <option value="call_only">Call-only (no email)</option>
+                        <option value="email_eligible">Email eligible</option>
+                    </select>
+                    <select
+                        aria-label="Filter by work type"
+                        value={filterEmpType}
+                        onChange={e => setFilterEmpType(e.target.value as EmpTypeFilter)}
+                        className="text-xs bg-background border border-border-subtle rounded-lg px-2 py-1 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20"
+                    >
+                        <option value="all">Work type: Any</option>
+                        {EMPLOYMENT_TYPES.map(t => (
+                            <option key={t.value} value={t.value}>{t.label}</option>
                         ))}
-                    </div>
-                )}
+                    </select>
+                </div>
             </div>
 
             {/* Table */}
@@ -923,7 +1459,10 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                     <Upload size={14} /> Import Excel / CSV
                                 </button>
                                 <button
-                                    onClick={() => setShowAddContact(true)}
+                                    onClick={() => {
+                                        setEditingDetails(null);
+                                        setShowAddContact(true);
+                                    }}
                                     className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-primary bg-surface-elevated border border-border-subtle hover:border-border-strong rounded-xl transition-all"
                                 >
                                     <UserPlus size={14} /> Add person
@@ -971,8 +1510,10 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                     const isSelected = selectedIds.has(contact.id);
                                     const isJustDialed = lastDialedId === contact.id;
                                     const isOptedOut = optedOutSet.has(normalizeEmail(contact.email));
-                                    const displayName = fullName(contact) || contact.email || 'contact';
+                                    const displayName = fullName(contact) || contact.email || contact.phone || 'contact';
                                     const initials = `${contact.first_name?.[0] || contact.email?.[0] || ''}${contact.last_name?.[0] || ''}`.toUpperCase();
+                                    const sentDays = contact.status === 'pending' ? sentAgeDays(contact.last_invited_at, today) : null;
+                                    const crmRespondedUnsynced = contact.in_crm && contact.crm_outcome_status === 'responded' && contact.status !== 'responded';
                                     const claimState = callSession.claims.getTargetClaim(contact.id);
                                     const rowHighlight = claimState.isMine
                                         ? 'bg-emerald-500/8 hover:bg-emerald-500/12'
@@ -1004,13 +1545,13 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                             <td className="py-3 pl-1.5 pr-3 sm:px-4">
                                                 <div className="flex items-start sm:items-center gap-2.5 sm:gap-3">
                                                     <div className={`w-8 h-8 bg-linear-to-br ${getAvatarGradient(contact.id)} rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 mt-0.5 sm:mt-0`}>
-                                                        {initials}
+                                                        {initials || '?'}
                                                     </div>
                                                     <div className="min-w-0 flex-1">
                                                         <div className="font-semibold text-primary text-[13px] flex items-center flex-wrap gap-1.5 min-w-0">
                                                             <span className="truncate">{fullName(contact) || '—'}</span>
                                                             {contact.in_crm && (
-                                                                onOpenStudentByEmail ? (
+                                                                onOpenStudentByEmail && contact.email ? (
                                                                     <button
                                                                         type="button"
                                                                         onClick={e => {
@@ -1031,6 +1572,29 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                                                     </span>
                                                                 )
                                                             )}
+                                                            {crmRespondedUnsynced && (
+                                                                <button
+                                                                    type="button"
+                                                                    disabled={copyingCrmId === contact.id}
+                                                                    onClick={e => { void handleCopyCrmResponse(e, contact); }}
+                                                                    title={`Already responded in CRM (${contact.crm_is_working ? 'Working' : 'Not working'}). Click to copy response into this list.`}
+                                                                    className="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors cursor-pointer shrink-0"
+                                                                >
+                                                                    {copyingCrmId === contact.id
+                                                                        ? <Loader2 size={10} className="animate-spin" />
+                                                                        : <ArrowDownToLine size={10} />}
+                                                                    <span>CRM: {contact.crm_is_working ? 'Working' : 'Not working'} · Copy</span>
+                                                                </button>
+                                                            )}
+                                                            {contact.notes?.trim() && (
+                                                                <span
+                                                                    title={contact.notes}
+                                                                    className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-surface-elevated border border-border-subtle text-muted max-w-[140px] truncate"
+                                                                >
+                                                                    <StickyNote size={10} className="shrink-0" aria-hidden />
+                                                                    <span className="truncate">{contact.notes}</span>
+                                                                </span>
+                                                            )}
                                                             {claimState.claim && (
                                                                 <span className={isJustDialed && claimState.isMine ? 'hidden sm:inline-flex' : 'inline-flex'}>
                                                                     <CallClaimBadge
@@ -1049,7 +1613,20 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                                             )}
                                                         </div>
                                                         {contact.email && (
-                                                            <p className="text-xs text-muted truncate">{contact.email}</p>
+                                                            <div className="flex items-center gap-1 min-w-0 group/email">
+                                                                <p className="text-xs text-muted truncate">{contact.email}</p>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={e => { void handleCopyRowEmail(e, contact.id, contact.email); }}
+                                                                    title="Copy email"
+                                                                    aria-label={`Copy email for ${displayName}`}
+                                                                    className="opacity-0 group-hover/email:opacity-100 focus:opacity-100 p-0.5 rounded text-muted hover:text-primary transition-opacity cursor-pointer shrink-0"
+                                                                >
+                                                                    {copiedEmailId === contact.id
+                                                                        ? <Check size={11} className="text-emerald-500" />
+                                                                        : <Copy size={11} />}
+                                                                </button>
+                                                            </div>
                                                         )}
                                                         {(contact.phone?.trim() || !contact.email?.trim() || isOptedOut) && (
                                                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
@@ -1080,7 +1657,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                                                 )}
                                                                 {contact.status === 'pending' && contact.last_invited_at && (
                                                                     <span className="text-[11px] text-muted tabular-nums">
-                                                                        Sent {formatDisplayDate(contact.last_invited_at)}
+                                                                        Sent {formatDisplayDate(contact.last_invited_at)}{sentDays !== null && sentDays > 0 ? ` · ${sentDays}d ago` : ''}
                                                                     </span>
                                                                 )}
                                                             </div>
@@ -1135,11 +1712,25 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                             <td className="py-3 px-4 hidden sm:table-cell">
                                                 <TrackingBadge status={contact.status} />
                                                 {contact.status === 'pending' && contact.last_invited_at && (
-                                                    <p className="text-xs text-muted mt-0.5">Sent {formatDisplayDate(contact.last_invited_at)}</p>
+                                                    <p className="text-xs text-muted mt-0.5 tabular-nums">
+                                                        Sent {formatDisplayDate(contact.last_invited_at)}
+                                                        {sentDays !== null && sentDays > 0 && (
+                                                            <span className={sentDays >= 14 ? 'text-status-requested font-semibold' : ''}>
+                                                                {' · '}{sentDays}d ago
+                                                            </span>
+                                                        )}
+                                                    </p>
                                                 )}
-                                                {contact.status !== 'responded' && <div className="mt-1">
-                                                    <CallMarkButton status={contact.status} calledAt={contact.called_no_answer_at} busy={callBusy.has(contact.id)} onToggle={() => toggleCallMark(contact)} name={fullName(contact) || contact.email} />
-                                                </div>}
+                                                {contact.status !== 'responded' && (
+                                                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                                        <CallMarkButton status={contact.status} calledAt={contact.called_no_answer_at} busy={callBusy.has(contact.id)} onToggle={() => toggleCallMark(contact)} name={fullName(contact) || contact.email || contact.phone || 'contact'} />
+                                                        {(contact.call_attempts ?? 0) > 0 && (
+                                                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-surface-elevated border border-border-subtle text-muted tabular-nums">
+                                                                #{contact.call_attempts}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </td>
                                             <td className="py-3 px-4 hidden sm:table-cell">
                                                 <EmploymentBadge status={contact.status} row={contact} />
@@ -1165,6 +1756,19 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                                                             onToggle={() => { void callSession.toggleRowCalling(contact.id, displayName); }}
                                                         />
                                                     )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={e => {
+                                                            e.stopPropagation();
+                                                            setShowAddContact(false);
+                                                            setEditingDetails(contact);
+                                                        }}
+                                                        className="inline-flex items-center justify-center p-1.5 text-muted hover:text-primary bg-surface-elevated/60 hover:bg-surface-elevated border border-border-subtle rounded-lg transition-colors cursor-pointer"
+                                                        title="Edit contact details (name, email, phone, IRIS ID, notes)"
+                                                        aria-label={`Edit details for ${displayName}`}
+                                                    >
+                                                        <UserCog size={13} />
+                                                    </button>
                                                     <button
                                                         type="button"
                                                         onClick={e => {
@@ -1224,10 +1828,29 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
             <OutcomeBulkBar
                 selectedItems={selectedBulkItems}
                 busy={bulkAction !== null}
-                busyLabel={bulkAction === 'marking' ? 'Marking…' : bulkAction === 'sending' ? 'Moving…' : undefined}
+                busyLabel={
+                    bulkAction === 'marking'
+                        ? 'Marking…'
+                        : bulkAction === 'sending'
+                            ? 'Moving…'
+                            : bulkAction === 'clearing'
+                                ? 'Clearing…'
+                                : bulkAction === 'resetting'
+                                    ? 'Resetting…'
+                                    : bulkAction === 'removing'
+                                        ? 'Removing…'
+                                        : undefined
+                }
+                eligibleSummary={bulkSurveyPreview}
+                callableCount={selectedCallableIds.length}
+                hasNoAnswerSelected={hasNoAnswerSelected}
                 onCopyEmails={handleCopyEmails}
                 onMarkPending={() => moveSelectedToPending(false)}
                 onSendSurvey={() => moveSelectedToPending(true)}
+                onCallSelected={() => { void callSession.startCallModeForIds(selectedCallableIds); }}
+                onClearNoAnswer={() => { void handleBulkClearNoAnswer(); }}
+                onResetNotContacted={() => setConfirmBulkReset(true)}
+                onRemoveFromList={() => setConfirmBulkRemove(true)}
                 onDeselect={id => setSelectedIds(prev => {
                     const next = new Set(prev);
                     next.delete(id);
@@ -1269,9 +1892,21 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 claimsAvailable={callSession.claims.available}
                 activeColleagues={callSession.claims.activeColleagues}
                 skippedCount={callSession.skippedIds.size}
+                canGoBack={callSession.canGoBack}
+                includeCalledToday={callSession.includeCalledToday}
+                surveyUrl={listId ? `${window.location.origin}/status?list=${listId}` : undefined}
+                onOpenProfile={
+                    currentCallContact?.in_crm && currentCallContact.email && onOpenStudentByEmail
+                        ? () => onOpenStudentByEmail(currentCallContact.email)
+                        : undefined
+                }
                 onSaveOutcome={handleSaveOutcomeInCallMode}
                 onMarkNoAnswer={handleMarkNoAnswerInCallMode}
                 onSkip={person => callSession.advanceAfterAction(person.id, 'skipped')}
+                onGoBack={handleGoBackInCallMode}
+                onToggleIncludeCalledToday={callSession.toggleIncludeCalledToday}
+                onEmailSurvey={handleEmailSurveyInCallMode}
+                onUpdatePhone={handleUpdatePhoneInCallMode}
                 onCallSkipped={callSession.callSkippedContacts}
                 onClose={callSession.closeCallMode}
             />
@@ -1294,14 +1929,25 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
             {addContactMount.mounted && shownList && (
                 <OutreachAddContactModal
                     key={addContactMount.key}
-                    open={showAddContact && !!activeList}
+                    open={addContactOpen}
                     listId={shownList.id}
                     listName={shownList.name}
                     existingEmails={existingEmails}
-                    onClose={() => setShowAddContact(false)}
+                    editingContact={editingDetails ? shownEditingDetails : null}
+                    onClose={() => {
+                        setShowAddContact(false);
+                        setEditingDetails(null);
+                    }}
                     onAdded={({ name, alreadyOnList }) => {
                         refetchContacts();
-                        showToast(alreadyOnList ? `${name} is already on the list — details updated` : `${name} added to the list`, 'success');
+                        showToast(
+                            editingDetails
+                                ? `Updated details for ${name}`
+                                : alreadyOnList
+                                    ? `${name} is already on the list — details updated`
+                                    : `${name} added to the list`,
+                            'success',
+                        );
                     }}
                 />
             )}
@@ -1315,6 +1961,26 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 confirmLabel="Delete list"
                 onConfirm={handleDeleteList}
                 onCancel={() => setConfirmDeleteList(false)}
+            />
+
+            <ConfirmDialog
+                open={confirmBulkReset}
+                title="Reset to Not Contacted?"
+                message={`Reset ${selectedContacts.length} selected contact${selectedContacts.length === 1 ? '' : 's'} back to Not Contacted? Their recorded employment outcome and survey timestamps will be cleared.`}
+                confirmLabel="Reset"
+                variant="danger"
+                onConfirm={() => { void handleBulkResetNotContacted(); }}
+                onCancel={() => setConfirmBulkReset(false)}
+            />
+
+            <ConfirmDialog
+                open={confirmBulkRemove}
+                title="Remove selected contacts?"
+                message={`Remove ${selectedContacts.length} selected contact${selectedContacts.length === 1 ? '' : 's'} from "${activeList?.name ?? 'this list'}"? This can't be undone.`}
+                confirmLabel="Remove"
+                variant="danger"
+                onConfirm={() => { void handleBulkRemoveFromList(); }}
+                onCancel={() => setConfirmBulkRemove(false)}
             />
 
             <ConfirmDialog

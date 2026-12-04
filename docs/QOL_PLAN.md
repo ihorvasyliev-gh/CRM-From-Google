@@ -379,9 +379,9 @@
   5. Освобождать активный claim при `pagehide` (через `fetch(..., { keepalive: true })`) и при скрытии вкладки Outcomes в `<Activity>`.
 - **Файлы:** `supabase/104_outcomes_calls_and_phone_only_outreach.sql`, `frontend/src/components/OutcomeCallModeModal.tsx`, `frontend/src/hooks/useOutcomeCallSession.ts`, `frontend/src/hooks/useCallClaims.ts`, `frontend/src/lib/callClaims.ts`, `frontend/src/lib/callMark.ts`, `frontend/src/components/OutcomeBulkBar.tsx`, `frontend/src/components/OutcomesList.tsx`, `frontend/src/components/OutreachLists.tsx`
 - **Чек-лист готовности:**
-  - [ ] В Focus Call Mode работают «Back / Undo», хоткеи, счётчик попыток и заметки звонка.
-  - [ ] Из окна звонка можно скопировать ссылку на опрос, открыть CRM-профиль (`In CRM`) и поправить телефон.
-  - [ ] Закрытие вкладки или уход с Outcomes освобождает колл-лок без 10-минутного ожидания.
+  - [x] В Focus Call Mode работают «Back / Undo», хоткеи, счётчик попыток и заметки звонка.
+  - [x] Из окна звонка можно скопировать ссылку на опрос, открыть CRM-профиль (`In CRM`) и поправить телефон.
+  - [x] Закрытие вкладки или уход с Outcomes освобождает колл-лок без 10-минутного ожидания.
 
 #### `P2-8` · Полный паритет CRM Graduates ↔ External Lists, редактирование контактов и phone-only контакты
 - **Размер:** `L` · **Миграция БД:** Миграция 104
@@ -399,9 +399,9 @@
   5. Перевести `OutreachImportModal` на `FileDropzone`, добавить превью обнаруженных колонок + 5 примеров строк, выбор листа `.xlsx` и сброс `parsed` при правке текста.
 - **Файлы:** `supabase/104_outcomes_calls_and_phone_only_outreach.sql`, `frontend/src/components/OutcomesList.tsx`, `frontend/src/lib/outreachExport.ts`, `frontend/src/components/OutreachLists.tsx`, `frontend/src/components/OutreachAddContactModal.tsx`, `frontend/src/components/OutreachImportModal.tsx`, `frontend/src/lib/contactImport.ts`, `frontend/src/hooks/useOutreach.ts`
 - **Чек-лист готовности:**
-  - [ ] CRM Graduates экспортируются в `.xlsx` с учётом фильтров.
-  - [ ] External Lists поддерживает phone-only контакты, редактирование контактов/списков, сохранение фильтров и показывает статус `In CRM`.
-  - [ ] Импорт в External Lists поддерживает drag-and-drop, выбор листа и превью первых строк до сохранения.
+  - [x] CRM Graduates экспортируются в `.xlsx` с учётом фильтров.
+  - [x] External Lists поддерживает phone-only контакты, редактирование контактов/списков, сохранение фильтров и показывает статус `In CRM`.
+  - [x] Импорт в External Lists поддерживает drag-and-drop, выбор листа и превью первых строк до сохранения.
 
 #### `P2-9` · Outcomes: умные фильтры дожима, KPI по выборке, превью в BulkBar и паритет-фиксы
 - **Размер:** `M` · **Миграция БД:** Миграция 104 (батчевый Undo)
@@ -419,9 +419,9 @@
   5. Закрыть весь список паритет-багов (`pb-24`, `Clear filters`, `Shift+Click`, 1-click copy email, `Esc`, toggle `employmentType`, `max` на `MonthPicker`, «Copy survey link», `useGlobalHotkeys` в `OutreachShell`).
 - **Файлы:** `frontend/src/components/OutcomesList.tsx`, `frontend/src/components/OutreachLists.tsx`, `frontend/src/components/OutcomeBulkBar.tsx`, `frontend/src/components/OutcomeEditModal.tsx`, `frontend/src/components/OutreachShell.tsx`, `frontend/src/lib/outcomeUndo.ts`
 - **Чек-лист готовности:**
-  - [ ] KPI на Outcomes пересчитываются под выбранный курс/период (с показом общего total).
-  - [ ] Работают фильтры `Pending > 14d/30d`, `Call-only`, `Employment Type` и превью `eligible` в BulkBar.
-  - [ ] Undo массовой рассылки выполняется за 1 запрос вместо N последовательных.
+  - [x] KPI на Outcomes пересчитываются под выбранный курс/период (с показом общего total).
+  - [x] Работают фильтры `Pending > 14d/30d`, `Call-only`, `Employment Type` и превью `eligible` в BulkBar.
+  - [x] Undo массовой рассылки выполняется за 1 запрос вместо N последовательных.
 
 ---
 
@@ -443,9 +443,9 @@
   5. Добавить опциональную сворачиваемую секцию/переключатель **«External Lists (Action 11)»** в конце Overview (не смешивая с основными цифрами курсов по умолчанию).
 - **Файлы:** `frontend/src/components/Analytics.tsx`, `frontend/src/components/Analytics/Overview.tsx`, `frontend/src/components/Analytics/insights.ts`, `frontend/src/components/Analytics/analyticsExcel.ts`, `frontend/src/components/Analytics/SummaryReportModal.tsx`, `frontend/src/components/Analytics/DrillDownModal.tsx`, `frontend/src/components/Analytics/MultiCourseCompletersTab.tsx`
 - **Чек-лист готовности:**
-  - [ ] Все графики, бары и KPI на Overview кликабельны и открывают список стоящих за ними людей.
-  - [ ] Работают фильтр по языку, YoY-сравнение, лист `Course runs` в Excel и «Copy summary text».
-  - [ ] External Lists доступны как отдельный опциональный блок, не искажающий цифры курсов.
+  - [x] Все графики, бары и KPI на Overview кликабельны и открывают список стоящих за ними людей.
+  - [x] Работают фильтр по языку, YoY-сравнение, лист `Course runs` в Excel и «Copy summary text».
+  - [x] External Lists доступны как отдельный опциональный блок, не искажающий цифры курсов.
 
 ---
 

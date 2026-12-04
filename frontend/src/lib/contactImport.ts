@@ -14,13 +14,26 @@ export interface ImportedContact {
 
 export interface ParsedContacts {
     rows: ImportedContact[];
-    /** Rows whose email already appeared earlier in the same file */
+    /** Rows whose email (or phone-only key) already appeared earlier in the same file */
     duplicatesInFile: number;
-    /** Non-empty rows without a usable email address */
+    /** Non-empty rows without a usable email or phone */
     missingEmail: number;
+    /** Imported rows that have a phone number (>=5 digits) but no email address */
+    phoneOnlyCount?: number;
+    /** Detected column labels (e.g. ["First Name", "Last Name", "Email", "Phone"]) */
+    detectedColumns?: string[];
 }
 
 type Field = 'email' | 'first_name' | 'last_name' | 'full_name' | 'phone' | 'external_ref';
+
+const FIELD_LABELS: Record<Field, string> = {
+    first_name: 'First Name',
+    last_name: 'Last Name',
+    full_name: 'Full Name',
+    email: 'Email',
+    phone: 'Phone',
+    external_ref: 'IRIS ID',
+};
 
 const EMAIL_RE = /[^\s@<>()[\]",;:]+@[^\s@<>()[\]",;:]+\.[^\s@<>()[\]",;:]+/;
 
@@ -45,8 +58,9 @@ function headerField(raw: string): Field | null {
     return null;
 }
 
-/** Map of field → column index, taken from the first row that has an email header. */
+/** Map of field → column index, taken from the first row that has an email or phone header. */
 function findHeader(table: string[][]): { headerRow: number; columns: Partial<Record<Field, number>> } | null {
+    let phoneOnlyFallback: { headerRow: number; columns: Partial<Record<Field, number>> } | null = null;
     for (let r = 0; r < Math.min(table.length, HEADER_SCAN_ROWS); r++) {
         const columns: Partial<Record<Field, number>> = {};
         table[r].forEach((cell, c) => {
@@ -54,8 +68,11 @@ function findHeader(table: string[][]): { headerRow: number; columns: Partial<Re
             if (field && columns[field] === undefined) columns[field] = c;
         });
         if (columns.email !== undefined) return { headerRow: r, columns };
+        if (columns.phone !== undefined && !phoneOnlyFallback) {
+            phoneOnlyFallback = { headerRow: r, columns };
+        }
     }
-    return null;
+    return phoneOnlyFallback;
 }
 
 /** "Smith, Anna" → Anna Smith; "Anna Maria Smith" → Anna / Maria Smith */
@@ -74,11 +91,15 @@ export function extractEmail(value: string): string | null {
     return match ? match[0].toLowerCase() : null;
 }
 
+export function phoneDigits(value: string | null | undefined): string {
+    return (value ?? '').replace(/\D/g, '');
+}
+
 /** Turn a table of cells (first rows may be a title) into contacts. */
 export function tableToContacts(table: string[][]): ParsedContacts {
     const header = findHeader(table);
     if (!header) {
-        throw new Error('Could not find an "Email" column. Make sure the file has a header row with an Email column.');
+        throw new Error('Could not find an "Email" or "Phone" column. Make sure the file has a header row with an Email or Phone column.');
     }
 
     const { headerRow, columns } = header;
@@ -87,24 +108,39 @@ export function tableToContacts(table: string[][]): ParsedContacts {
         return index === undefined ? '' : (row[index] ?? '').trim();
     };
 
-    const seen = new Set<string>();
+    const detectedColumns = (Object.keys(columns) as Field[]).map(f => FIELD_LABELS[f]);
+    const seenEmail = new Set<string>();
+    const seenPhone = new Set<string>();
     const rows: ImportedContact[] = [];
     let duplicatesInFile = 0;
     let missingEmail = 0;
+    let phoneOnlyCount = 0;
 
     for (const row of table.slice(headerRow + 1)) {
         if (row.every(value => !value || !value.trim())) continue;
 
         const email = extractEmail(cell(row, 'email'));
+        const phone = cell(row, 'phone') || null;
+        const digits = phoneDigits(phone);
+
         if (!email) {
-            missingEmail++;
-            continue;
+            if (digits.length < 5) {
+                missingEmail++;
+                continue;
+            }
+            if (seenPhone.has(digits)) {
+                duplicatesInFile++;
+                continue;
+            }
+            seenPhone.add(digits);
+            phoneOnlyCount++;
+        } else {
+            if (seenEmail.has(email)) {
+                duplicatesInFile++;
+                continue;
+            }
+            seenEmail.add(email);
         }
-        if (seen.has(email)) {
-            duplicatesInFile++;
-            continue;
-        }
-        seen.add(email);
 
         let firstName = cell(row, 'first_name');
         let lastName = cell(row, 'last_name');
@@ -115,13 +151,13 @@ export function tableToContacts(table: string[][]): ParsedContacts {
         rows.push({
             first_name: firstName,
             last_name: lastName,
-            email,
-            phone: cell(row, 'phone') || null,
+            email: email ?? '',
+            phone,
             external_ref: cell(row, 'external_ref') || null,
         });
     }
 
-    return { rows, duplicatesInFile, missingEmail };
+    return { rows, duplicatesInFile, missingEmail, phoneOnlyCount, detectedColumns };
 }
 
 /** Parse CSV / TSV text (quoted fields, "" escapes, newlines inside quotes). */
@@ -171,10 +207,23 @@ export function parseDelimitedText(text: string): string[][] {
     return table;
 }
 
+export interface XlsxSheetTable {
+    name: string;
+    table: string[][];
+}
+
+/** Read all non-empty worksheets of an .xlsx file as text cells. */
+export async function readXlsxSheets(data: ArrayBuffer): Promise<XlsxSheetTable[]> {
+    const { readXlsxLite } = await loadChunk(() => import('./pdfForms/xlsxLite'));
+    return readXlsxLite(data)
+        .filter(sheet => sheet.table.some(row => row.some(cell => cell !== '')))
+        .map(sheet => ({ name: sheet.name, table: sheet.table }));
+}
+
 /** Read the first non-empty worksheet of an .xlsx file as text cells. */
 export async function readXlsxTable(data: ArrayBuffer): Promise<string[][]> {
-    const { readXlsxLite } = await loadChunk(() => import('./pdfForms/xlsxLite'));
-    return readXlsxLite(data).find(sheet => sheet.table.some(row => row.some(cell => cell !== '')))?.table ?? [];
+    const sheets = await readXlsxSheets(data);
+    return sheets[0]?.table ?? [];
 }
 
 export async function parseContactsFile(file: File): Promise<ParsedContacts> {

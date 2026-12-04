@@ -1,6 +1,7 @@
 import { Suspense, useState } from 'react';
 import { LogOut, Moon, Sun, Upload, Mail, CheckCircle, X, HelpCircle, ListChecks, FileInput } from 'lucide-react';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
+import { useGlobalHotkeys } from '../hooks/useGlobalHotkeys';
 import { IconButton } from './ui/Button';
 import NetworkStatusIndicator from './ui/NetworkStatusIndicator';
 import ErrorBoundary from './ErrorBoundary';
@@ -54,6 +55,7 @@ export default function OutreachShell({ role, darkMode, toggleDarkMode, userEmai
     const [guideHidden, setGuideHidden] = useState(readGuideHidden);
     const [storedTab, setStoredTab] = useState<ShellTab>(readTab);
     const tab: ShellTab = role === 'forms' ? 'forms' : storedTab;
+
     const pickTab = (next: ShellTab) => {
         setStoredTab(next);
         try {
@@ -62,6 +64,18 @@ export default function OutreachShell({ role, darkMode, toggleDarkMode, userEmai
             // storage unavailable — the tab just isn't remembered
         }
     };
+
+    useGlobalHotkeys(true, {
+        tabKeys: role === 'outreach' ? ['lists', 'forms'] : [],
+        canAddStudent: false,
+        navigate: next => pickTab(next as ShellTab),
+        toggleCommandPalette: () => {},
+        toggleShortcuts: () => {},
+        openAddStudent: () => {},
+        openAddEnrollment: () => {},
+        toggleDarkMode,
+        toggleDensity: () => {},
+    });
     const toggleGuide = (hidden: boolean) => {
         setGuideHidden(hidden);
         try {

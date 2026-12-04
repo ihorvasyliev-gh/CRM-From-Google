@@ -25,6 +25,8 @@ interface SummaryReportSheetProps {
     pages?: 1 | 2;
     /** Date shown as "Prepared …" */
     preparedOn?: Date;
+    /** Optional coordinator commentary printed below Key highlights */
+    coordinatorNote?: string;
 }
 
 interface CourseTableRow extends ReportCourseRow {
@@ -63,7 +65,7 @@ function trendBadge(before: number | undefined, now: number): BadgeInfo | null {
     return { label: '0%', tone: 'neutral' };
 }
 
-export default function SummaryReportSheet({ insights, narrative, courseName = null, pages = 2, preparedOn = new Date() }: SummaryReportSheetProps) {
+export default function SummaryReportSheet({ insights, narrative, courseName = null, pages = 2, preparedOn = new Date(), coordinatorNote }: SummaryReportSheetProps) {
     const { summary: report, period, outcomes, previous, queue } = insights;
     const isEmpty = report.registrations === 0 && report.completions === 0;
     const showChart = report.months.length >= 2 && !isEmpty;
@@ -174,6 +176,12 @@ export default function SummaryReportSheet({ insights, narrative, courseName = n
                             </li>
                         ))}
                     </ul>
+                    {coordinatorNote && (
+                        <p className="mt-[1.5mm] pt-[1.2mm] border-t border-(--rs-rule) text-[7.6pt] leading-[1.35] text-(--rs-ink-2) whitespace-pre-line">
+                            <span className="font-semibold text-(--rs-ink)">Note: </span>
+                            {coordinatorNote}
+                        </p>
+                    )}
                 </section>
 
                 {showChart && (

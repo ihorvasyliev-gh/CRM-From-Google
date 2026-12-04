@@ -444,22 +444,17 @@ describe('OutreachLists', () => {
         markToast!.action!.onClick();
 
         await waitFor(() => {
-            expect(mockDb.updateCalls).toHaveLength(2);
+            expect(mockDb.rpcCalls).toHaveLength(2);
         });
-        expect(mockDb.updateCalls).toEqual([
-            {
-                table: 'outreach_contacts',
-                payload: { status: 'pending', last_invited_at: '2026-04-05T10:00:00Z' },
-                column: 'id',
-                value: 'c2',
+        expect(mockDb.rpcCalls[1]).toEqual({
+            fn: 'restore_outreach_contacts',
+            params: {
+                p_rows: [
+                    { id: 'c2', status: 'pending', last_invited_at: '2026-04-05T10:00:00Z' },
+                    { id: 'c3', status: 'not_contacted', last_invited_at: null },
+                ],
             },
-            {
-                table: 'outreach_contacts',
-                payload: { status: 'not_contacted', last_invited_at: null },
-                column: 'id',
-                value: 'c3',
-            },
-        ]);
+        });
         await waitFor(() => {
             expect(mockDb.fetchContactsCount).toBeGreaterThan(fetchesBeforeUndo);
             expect(toasts.some(t => t.message === 'Pending status undone' && t.type === 'success')).toBe(true);
@@ -502,7 +497,8 @@ describe('OutreachLists', () => {
 
         sendToast!.action!.onClick();
         await waitFor(() => {
-            expect(mockDb.updateCalls).toHaveLength(2);
+            expect(mockDb.rpcCalls).toHaveLength(2);
+            expect(mockDb.rpcCalls[1].fn).toBe('restore_outreach_contacts');
             expect(toasts.some(t => t.message === 'Pending status undone')).toBe(true);
         });
     });
@@ -654,7 +650,7 @@ describe('OutreachLists', () => {
             table: 'outreach_contacts',
             column: 'id',
             value: 'c3',
-            payload: { called_no_answer_at: expect.any(String) },
+            payload: { called_no_answer_at: expect.any(String), call_attempts: 1 },
         });
         expect(within(caraRow).queryByText('Just called')).not.toBeInTheDocument();
 

@@ -133,6 +133,10 @@ export interface CallQueueCandidate {
 export interface BuildCallQueueOptions {
     /** True when the user explicitly filtered to "Called, no answer" for a retry round. */
     retryNoAnswer: boolean;
+    /** When true in retry mode, also include contacts already called earlier today. */
+    includeCalledToday?: boolean;
+    /** Optional explicit set of IDs (e.g. "Call selected (N)"); bypasses called_no_answer_at filtering. */
+    scopedIds?: ReadonlySet<string> | null;
     /** Local today date (YYYY-MM-DD) used to skip people already tried today on a retry round. */
     todayIso: string;
     /** IDs skipped during the current calling session. */
@@ -151,19 +155,30 @@ export function buildCallQueueCandidates(
     rows: readonly CallQueueCandidate[],
     options: BuildCallQueueOptions,
 ): string[] {
-    const { retryNoAnswer, todayIso, skippedIds, otherClaimedIds, excludeId } = options;
+    const {
+        retryNoAnswer,
+        includeCalledToday = false,
+        scopedIds = null,
+        todayIso,
+        skippedIds,
+        otherClaimedIds,
+        excludeId,
+    } = options;
     const ids: string[] = [];
     for (const row of rows) {
+        if (scopedIds && !scopedIds.has(row.id)) continue;
         if (row.tracking_status === 'responded') continue;
         if (!formatPhoneForCall(row.phone)) continue;
         if (excludeId && row.id === excludeId) continue;
         if (skippedIds.has(row.id)) continue;
         if (otherClaimedIds.has(row.id)) continue;
-        if (retryNoAnswer) {
-            if (!row.called_no_answer_at) continue;
-            if (isSameLocalDay(row.called_no_answer_at, todayIso)) continue;
-        } else {
-            if (row.called_no_answer_at) continue;
+        if (!scopedIds) {
+            if (retryNoAnswer) {
+                if (!row.called_no_answer_at) continue;
+                if (!includeCalledToday && isSameLocalDay(row.called_no_answer_at, todayIso)) continue;
+            } else {
+                if (row.called_no_answer_at) continue;
+            }
         }
         ids.push(row.id);
     }
@@ -279,5 +294,38 @@ export async function releaseOutcomeCall(params: {
     if (!res) return;
     if (res.error && !isMissingCallClaimsRelation(res.error)) {
         throw res.error;
+    }
+}
+
+/**
+ * Best-effort claim release during pagehide/unload using fetch(..., { keepalive: true }),
+ * so closing the browser tab frees the call lock immediately instead of waiting for the 10m TTL.
+ */
+export function releaseOutcomeCallKeepalive(params: {
+    sessionId: string;
+    targetType?: CallClaimTargetType;
+    targetId?: string;
+    accessToken: string | null;
+}): void {
+    const baseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/+$/, '');
+    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+    if (!baseUrl || !anonKey || !params.accessToken || typeof fetch !== 'function') return;
+    try {
+        void fetch(`${baseUrl}/rest/v1/rpc/release_outcome_call`, {
+            method: 'POST',
+            keepalive: true,
+            headers: {
+                apikey: anonKey,
+                Authorization: `Bearer ${params.accessToken}`,
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                p_session_id: params.sessionId,
+                p_target_type: params.targetType ?? null,
+                p_target_id: params.targetId ?? null,
+            }),
+        }).catch(() => {});
+    } catch {
+        // Ignore network errors during unload
     }
 }

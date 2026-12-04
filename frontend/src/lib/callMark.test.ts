@@ -26,7 +26,7 @@ describe('call mark', () => {
         const { update, upsert, eq } = mockTable();
         await setGraduateCallMark(grad('pending'), '2026-11-12T10:00:00Z');
         expect(upsert).not.toHaveBeenCalled();
-        expect(update).toHaveBeenCalledWith({ called_no_answer_at: '2026-11-12T10:00:00Z' });
+        expect(update).toHaveBeenCalledWith({ called_no_answer_at: '2026-11-12T10:00:00Z', call_attempts: 1 });
         expect(eq).toHaveBeenCalledWith('student_id', 's1');
     });
 
@@ -37,7 +37,7 @@ describe('call mark', () => {
             { student_id: 's1', email: 'ann@example.com', status: 'not_contacted' },
             { onConflict: 'student_id', ignoreDuplicates: true },
         );
-        expect(update).toHaveBeenCalledWith({ called_no_answer_at: '2026-11-12T10:00:00Z' });
+        expect(update).toHaveBeenCalledWith({ called_no_answer_at: '2026-11-12T10:00:00Z', call_attempts: 1 });
     });
 
     it('clears the mark on an external contact', async () => {
