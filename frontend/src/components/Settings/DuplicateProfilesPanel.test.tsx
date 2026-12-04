@@ -228,34 +228,26 @@ describe('DuplicateProfilesPanel', () => {
         expect(within(dialog).getByTestId('merge-student-b')).toHaveTextContent('s3:Alice Gamma');
     });
 
-    it('expands collapsible Ignored pairs and calls restoreNonDuplicatePair + re-scans on Restore', async () => {
+    it('expands collapsible Ignored pairs and optimistically removes pair on Restore without full re-scan', async () => {
         const s1 = makeStudent({ id: 's1', first_name: 'Nora', last_name: 'Keane', email: 'nora1@example.com' });
         const s2 = makeStudent({ id: 's2', first_name: 'Nora', last_name: 'Keane-Byrne', email: 'nora2@example.com' });
 
-        vi.mocked(scanDuplicateStudents)
-            .mockResolvedValueOnce({
-                totalStudents: 10,
-                exactEmailGroups: [],
-                potentialMatches: [],
-                ignoredPairs: [
-                    {
-                        pairKey: makePairKey(s1.id, s2.id),
-                        studentAId: s1.id,
-                        studentBId: s2.id,
-                        studentA: s1,
-                        studentB: s2,
-                        createdAt: '2026-03-01T12:00:00Z',
-                    },
-                ],
-                nonDupKeys: new Set([makePairKey(s1.id, s2.id)]),
-            })
-            .mockResolvedValueOnce({
-                totalStudents: 10,
-                exactEmailGroups: [],
-                potentialMatches: [],
-                ignoredPairs: [],
-                nonDupKeys: new Set(),
-            });
+        vi.mocked(scanDuplicateStudents).mockResolvedValueOnce({
+            totalStudents: 10,
+            exactEmailGroups: [],
+            potentialMatches: [],
+            ignoredPairs: [
+                {
+                    pairKey: makePairKey(s1.id, s2.id),
+                    studentAId: s1.id,
+                    studentBId: s2.id,
+                    studentA: s1,
+                    studentB: s2,
+                    createdAt: '2026-03-01T12:00:00Z',
+                },
+            ],
+            nonDupKeys: new Set([makePairKey(s1.id, s2.id)]),
+        });
 
         render(<DuplicateProfilesPanel />);
         fireEvent.click(screen.getAllByRole('button', { name: 'Scan for duplicates' })[0]);
@@ -275,7 +267,8 @@ describe('DuplicateProfilesPanel', () => {
             expect(restoreNonDuplicatePair).toHaveBeenCalledWith('s1', 's2');
         });
         await waitFor(() => {
-            expect(scanDuplicateStudents).toHaveBeenCalledTimes(2);
+            expect(screen.queryByText('Nora Keane')).not.toBeInTheDocument();
         });
+        expect(scanDuplicateStudents).toHaveBeenCalledTimes(1);
     });
 });

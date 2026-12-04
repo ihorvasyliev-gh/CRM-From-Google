@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import type React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { BookOpen, Calendar, Clock, LayoutGrid, List, Pin, PinOff, RefreshCw, ArrowDownUp, ChevronRight } from 'lucide-react';
+import { Archive, ArrowDownUp, BookOpen, Calendar, ChevronRight, Clock, LayoutGrid, List, MapPin, Pin, PinOff, RefreshCw } from 'lucide-react';
 import type { ViewerCourse, ViewerUpcomingCourse } from '../../lib/types';
+import { formatTimeRange } from '../../lib/courseSessions';
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { useNextSessionByCourse, useViewerCourses, useViewerUpcoming } from './useViewerData';
 import { useUrlParams, useUrlSearchInput } from './useUrlParams';
@@ -32,10 +33,17 @@ export default function ViewerCourseCatalog() {
 
     const [view, setView] = usePersistentState<'grid' | 'list'>('viewer_catalog_view', 'grid', { storage: 'local', validate: isView });
     const [pinned, setPinned] = usePersistentState<string[]>('viewer_pinned_courses', [], { storage: 'local', validate: isStringArray });
+    const [showArchived, setShowArchived] = useState(false);
 
     const { data: courses = [], isLoading, error, refetch, isFetching } = useViewerCourses();
     const { data: upcoming = [] } = useViewerUpcoming();
     const nextByCourse = useNextSessionByCourse(upcoming);
+
+    const archivedCount = useMemo(() => courses.filter(c => Boolean(c.archived_at)).length, [courses]);
+    const visibleBase = useMemo(
+        () => (showArchived ? courses : courses.filter(c => !c.archived_at)),
+        [courses, showArchived],
+    );
 
     const togglePin = (id: string) => setPinned(prev => (prev.includes(id) ? prev.filter(p => p !== id) : [...prev, id]));
     const openCourse = (id: string, params?: Record<string, string>) => {
@@ -45,7 +53,7 @@ export default function ViewerCourseCatalog() {
 
     const filtered = useMemo(() => {
         const q = search.value.trim().toLowerCase();
-        const list = q ? courses.filter(c => c.name.toLowerCase().includes(q)) : [...courses];
+        const list = q ? visibleBase.filter(c => c.name.toLowerCase().includes(q)) : [...visibleBase];
         const byName = (a: ViewerCourse, b: ViewerCourse) => a.name.localeCompare(b.name);
         list.sort((a, b) => {
             switch (sort) {
@@ -61,18 +69,18 @@ export default function ViewerCourseCatalog() {
             }
         });
         return list;
-    }, [courses, search.value, sort, nextByCourse]);
+    }, [visibleBase, search.value, sort, nextByCourse]);
 
     const pinnedCourses = filtered.filter(c => pinned.includes(c.id));
     const otherCourses = filtered.filter(c => !pinned.includes(c.id));
 
-    const totals = useMemo(() => courses.reduce(
+    const totals = useMemo(() => visibleBase.reduce(
         (acc, c) => ({
             students: acc.students + c.total_count,
             pending: acc.pending + c.pending_approval_count,
         }),
         { students: 0, pending: 0 }
-    ), [courses]);
+    ), [visibleBase]);
 
     const renderCourses = (list: ViewerCourse[]) =>
         view === 'grid' ? (
@@ -93,7 +101,7 @@ export default function ViewerCourseCatalog() {
         <div className="max-w-7xl mx-auto w-full space-y-5 animate-fadeIn">
             <PageHeader
                 title="Courses"
-                subtitle={isLoading ? 'Loading courses…' : `${pluralize(courses.length, 'course')} · ${pluralize(totals.students, 'enrollment')}${totals.pending ? ` · ${totals.pending} awaiting approval` : ''}`}
+                subtitle={isLoading ? 'Loading courses…' : `${pluralize(visibleBase.length, 'course')} · ${pluralize(totals.students, 'enrollment')}${totals.pending ? ` · ${totals.pending} awaiting approval` : ''}`}
                 actions={
                     <Button onClick={() => refetch()} aria-label="Refresh courses" title="Refresh">
                         <RefreshCw size={14} className={isFetching ? 'animate-spin' : ''} />
@@ -111,7 +119,22 @@ export default function ViewerCourseCatalog() {
                     placeholder="Search courses…"
                     onEnter={() => { if (filtered.length === 1) openCourse(filtered[0].id); }}
                 />
-                <div className="flex gap-2">
+                <div className="flex gap-2 flex-wrap">
+                    {archivedCount > 0 && (
+                        <button
+                            type="button"
+                            aria-pressed={showArchived}
+                            onClick={() => setShowArchived(prev => !prev)}
+                            className={`h-9 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border whitespace-nowrap transition-colors ${
+                                showArchived
+                                    ? 'bg-brand-500/10 text-brand-700 dark:text-brand-300 border-brand-500/35'
+                                    : 'bg-surface text-muted hover:text-primary border-border-subtle'
+                            }`}
+                        >
+                            <Archive size={13} />
+                            {showArchived ? 'Showing archived' : `Archived (${archivedCount})`}
+                        </button>
+                    )}
                     <SelectField label="Sort courses" value={sort} defaultValue="next" onChange={v => setParams({ sort: v === 'next' ? null : v })} icon={<ArrowDownUp size={13} />} className="flex-1 sm:w-48">
                         {SORTS.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
                     </SelectField>
@@ -199,11 +222,19 @@ function PinButton({ pinned, onToggle, name }: { pinned: boolean; onToggle: () =
 function NextSession({ next }: { next?: ViewerUpcomingCourse }) {
     if (!next) return <span className="text-muted">No upcoming session</span>;
     const soon = (daysFromToday(next.course_date) ?? 99) <= 2;
+    const timeLabel = formatTimeRange(next.start_time, next.end_time);
     return (
-        <span className="inline-flex items-center gap-1.5 min-w-0">
-            <Calendar size={12} className={soon ? 'text-emerald-500' : 'text-muted'} />
+        <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+            <Calendar size={12} className={soon ? 'text-emerald-500 shrink-0' : 'text-muted shrink-0'} />
             <span className="font-semibold text-primary">{weekdayDate(next.course_date)}</span>
             <span className={soon ? 'text-status-confirmed font-semibold' : 'text-muted'}>· {relativeDay(next.course_date)}</span>
+            {timeLabel && <span className="text-muted">· {timeLabel}</span>}
+            {next.location && (
+                <span className="inline-flex items-center gap-0.5 text-muted truncate max-w-[160px]" title={next.location}>
+                    <MapPin size={11} className="shrink-0" />
+                    <span className="truncate">{next.location}</span>
+                </span>
+            )}
             <span className="text-muted truncate">· {next.confirmed_count} confirmed{next.pending_count ? `, ${next.pending_count} pending` : ''}</span>
         </span>
     );
@@ -248,11 +279,16 @@ function CourseCard({ course, next, pinned, onTogglePin, onOpen }: CourseItemPro
             aria-label={`Open ${course.name}`}
             onClick={open}
             onKeyDown={openOnKey(open)}
-            className="group bg-surface rounded-2xl border border-border-subtle shadow-card hover:shadow-card-hover hover:border-brand-500/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-all cursor-pointer p-4 flex flex-col gap-3"
+            className={`group bg-surface rounded-2xl border border-border-subtle shadow-card hover:shadow-card-hover hover:border-brand-500/40 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40 transition-all cursor-pointer p-4 flex flex-col gap-3 ${course.archived_at ? 'opacity-75' : ''}`}
         >
             <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                    <h3 className="font-bold text-primary text-[15px] leading-snug line-clamp-2 group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">{course.name}</h3>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                        <h3 className="font-bold text-primary text-[15px] leading-snug line-clamp-2 group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">{course.name}</h3>
+                        {course.archived_at && (
+                            <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-surface-elevated border border-border-subtle text-muted">Archived</span>
+                        )}
+                    </div>
                     <p className="text-xs text-muted mt-0.5">{pluralize(course.total_count, 'student')}</p>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -296,11 +332,14 @@ function CourseListRow({ course, next, pinned, onTogglePin, onOpen }: CourseItem
             aria-label={`Open ${course.name}`}
             onClick={open}
             onKeyDown={openOnKey(open)}
-            className="group flex items-center gap-3 px-4 py-3 hover:bg-surface-elevated/60 focus-visible:outline-hidden focus-visible:bg-surface-elevated cursor-pointer transition-colors"
+            className={`group flex items-center gap-3 px-4 py-3 hover:bg-surface-elevated/60 focus-visible:outline-hidden focus-visible:bg-surface-elevated cursor-pointer transition-colors ${course.archived_at ? 'opacity-75' : ''}`}
         >
             <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                     <h3 className="font-semibold text-primary text-sm truncate group-hover:text-brand-600 dark:group-hover:text-brand-400">{course.name}</h3>
+                    {course.archived_at && (
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-surface-elevated border border-border-subtle text-muted shrink-0">Archived</span>
+                    )}
                     <AwaitingPill course={course} onOpen={onOpen} compact />
                 </div>
                 <div className="text-xs mt-0.5 truncate"><NextSession next={next} /></div>

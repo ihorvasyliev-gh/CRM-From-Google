@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useLastPresent } from '../../hooks/usePresence';
-import { AlertTriangle, Eye, PencilLine, RotateCcw } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Eye, PencilLine, RotateCcw } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { calloutCls, fieldCls, labelCls } from '../ui/styles';
@@ -17,10 +17,28 @@ interface RowReviewModalProps {
     onChange: (overrides: RowValues) => void;
     onClose: () => void;
     onPreview: (draft: RowValues) => void;
+    position?: { index: number; total: number };
+    warningCount?: number;
+    onPrev?: () => void;
+    onNext?: () => void;
+    onNextWarning?: () => void;
 }
 
 /** Check and correct what one form will contain before it is made */
-export default function RowReviewModal({ plan: livePlan, original: liveOriginal, fields, overrides = {}, onChange, onClose, onPreview }: RowReviewModalProps) {
+export default function RowReviewModal({
+    plan: livePlan,
+    original: liveOriginal,
+    fields,
+    overrides = {},
+    onChange,
+    onClose,
+    onPreview,
+    position,
+    warningCount = 0,
+    onPrev,
+    onNext,
+    onNextWarning,
+}: RowReviewModalProps) {
     const [draft, setDraft] = useState<RowValues>(overrides);
     const [forRow, setForRow] = useState<number | null>(livePlan?.index ?? null);
     if ((livePlan?.index ?? null) !== forRow) {
@@ -36,25 +54,56 @@ export default function RowReviewModal({ plan: livePlan, original: liveOriginal,
     const set = (id: string, value: FieldValue) => setDraft(prev => ({ ...prev, [id]: value }));
     const notesFor = (id: string) => (id in draft ? [] : original.notes.filter(n => n.fieldId === id));
     const commit = () => onChange(draft);
+    const go = (nav?: () => void) => {
+        if (!nav) return;
+        commit();
+        nav();
+    };
+    const showNav = Boolean(onPrev || onNext || onNextWarning || (position && position.total > 1));
 
     return (
         <Modal
             open={!!livePlan && !!liveOriginal}
             onClose={() => { commit(); onClose(); }}
             title={plan.title}
-            subtitle={`Row ${plan.rowNumber} · ${plan.fileName}`}
+            subtitle={`Row ${plan.rowNumber} · ${plan.fileName}${position ? ` · ${position.index + 1} of ${position.total}` : ''}`}
             icon={PencilLine}
             size="xl"
             footer={
-                <>
-                    <Button variant="ghost" onClick={() => setDraft({})} disabled={Object.keys(draft).length === 0}>
-                        <RotateCcw size={14} /> Undo my changes
-                    </Button>
-                    <Button onClick={() => { commit(); onPreview(draft); }}>
-                        <Eye size={14} /> Preview
-                    </Button>
-                    <Button variant="primary" onClick={() => { commit(); onClose(); }}>Done</Button>
-                </>
+                <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {showNav && (
+                            <>
+                                <Button size="sm" variant="secondary" onClick={() => go(onPrev)} disabled={!onPrev} title="Save edits and go to previous row">
+                                    <ChevronLeft size={14} /> Prev
+                                </Button>
+                                <Button size="sm" variant="secondary" onClick={() => go(onNext)} disabled={!onNext} title="Save edits and go to next row">
+                                    Next <ChevronRight size={14} />
+                                </Button>
+                                {warningCount > 0 && (
+                                    <Button
+                                        size="sm"
+                                        variant="brand-soft"
+                                        onClick={() => go(onNextWarning)}
+                                        disabled={!onNextWarning}
+                                        title="Save edits and jump to the next row with a warning"
+                                    >
+                                        <AlertTriangle size={13} /> Next warning <ChevronRight size={13} />
+                                    </Button>
+                                )}
+                            </>
+                        )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 ml-auto">
+                        <Button variant="ghost" onClick={() => setDraft({})} disabled={Object.keys(draft).length === 0}>
+                            <RotateCcw size={14} /> Undo my changes
+                        </Button>
+                        <Button onClick={() => { commit(); onPreview(draft); }}>
+                            <Eye size={14} /> Preview
+                        </Button>
+                        <Button variant="primary" onClick={() => { commit(); onClose(); }}>Done</Button>
+                    </div>
+                </div>
             }
         >
             <div className="space-y-4">

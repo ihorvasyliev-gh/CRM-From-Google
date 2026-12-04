@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, HelpCircle, LogOut, Moon, Rows3, Search, Sun } from 'lucide-react';
+import { ChevronDown, HelpCircle, LogOut, Moon, Rows3, Search, Sun, User } from 'lucide-react';
 import { VIEWER_TABS, type ViewerTab } from './viewerMeta';
 import NetworkStatusIndicator from '../ui/NetworkStatusIndicator';
+import Modal from '../ui/Modal';
+import StaffNameField from '../StaffNameField';
 import { useViewerUpcoming } from './useViewerData';
 import { daysFromToday } from './viewerUtils';
 import { Kbd } from './ViewerUI';
@@ -27,6 +29,7 @@ export default function ViewerHeader({
     const todayCount = upcoming.filter(s => daysFromToday(s.course_date) === 0).length;
 
     const [menuOpen, setMenuOpen] = useState(false);
+    const [nameModalOpen, setNameModalOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
         if (!menuOpen) return;
@@ -57,6 +60,7 @@ export default function ViewerHeader({
     const menuItem = 'w-full flex items-center gap-2.5 px-3 h-9 rounded-lg text-xs font-medium text-primary hover:bg-surface-elevated transition-colors';
 
     return (
+        <>
         <header ref={headerRef} className="sticky top-0 z-20 h-14 bg-background/85 backdrop-blur-md backdrop-saturate-150 border-b border-border-subtle/60 px-3 sm:px-6 flex items-center gap-3 min-w-0">
             <button type="button" onClick={() => onNavigate('home')} className="flex items-center gap-2.5 shrink-0" aria-label="Home">
                 <span className="w-8 h-8 bg-linear-to-br from-brand-500 via-brand-600 to-violet-500 rounded-xl flex items-center justify-center text-white font-bold text-xs shadow-lg shadow-brand-500/25 ring-1 ring-inset ring-white/15">C</span>
@@ -130,6 +134,10 @@ export default function ViewerHeader({
                             <p className="text-xs font-semibold text-primary truncate">{userEmail}</p>
                             <p className="text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">Viewer access</p>
                         </div>
+                        <button role="menuitem" type="button" className={menuItem} onClick={() => { setMenuOpen(false); setNameModalOpen(true); }}>
+                            <User size={15} className="text-brand-500" />
+                            <span className="flex-1 text-left">My display name</span>
+                        </button>
                         <button role="menuitem" type="button" className={menuItem} onClick={toggleDarkMode}>
                             {darkMode ? <Sun size={15} className="text-amber-400" /> : <Moon size={15} className="text-brand-500" />}
                             <span className="flex-1 text-left">{darkMode ? 'Light theme' : 'Dark theme'}</span>
@@ -154,5 +162,18 @@ export default function ViewerHeader({
                 )}
             </div>
         </header>
+        {nameModalOpen && (
+            <Modal
+                open={nameModalOpen}
+                onClose={() => setNameModalOpen(false)}
+                title="My display name"
+                subtitle="Used in PDF Forms ({user}) and Focus Call Mode"
+                icon={User}
+                size="md"
+            >
+                <StaffNameField embedded />
+            </Modal>
+        )}
+        </>
     );
 }

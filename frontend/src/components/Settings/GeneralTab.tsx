@@ -4,28 +4,36 @@ import {
     Bell,
     BellOff,
     BellRing,
+    Building2,
     Check,
     Cloud,
     Info,
     Moon,
     Palette,
+    Send,
     Sun,
     User,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { staffNameOf } from '../../lib/documentUtils';
 import {
+    DEFAULT_ORGANIZER_EMAIL,
+    DEFAULT_ORGANIZER_NAME,
+    invalidateOrgContactCache,
+} from '../../lib/orgContact';
+import {
     getPushStatus,
     subscribeUserToPush,
     unsubscribeUserFromPush,
     type PushStatus,
 } from '../../lib/pushNotifications';
+import { supabase } from '../../lib/supabase';
 import { toast } from '../../lib/toast';
 import StaffNameField from '../StaffNameField';
 import Badge from '../ui/Badge';
 import { Button } from '../ui/Button';
 import Card from '../ui/Card';
-import { calloutCls, panelCls, toneChipCls } from '../ui/styles';
+import { calloutCls, fieldCls, labelCls, panelCls, toneChipCls } from '../ui/styles';
 import type { Density, GeneralTabProps } from './types';
 
 function getUserInitials(name: string, email?: string | null): string {
@@ -223,6 +231,35 @@ export default function GeneralTab({
     const [pushStatus, setPushStatus] = useState<PushStatus | null>(null);
     const [pushBusy, setPushBusy] = useState(false);
 
+    const [orgName, setOrgName] = useState(DEFAULT_ORGANIZER_NAME);
+    const [orgEmail, setOrgEmail] = useState(DEFAULT_ORGANIZER_EMAIL);
+    const [savedOrg, setSavedOrg] = useState({ name: DEFAULT_ORGANIZER_NAME, email: DEFAULT_ORGANIZER_EMAIL });
+    const [orgSaving, setOrgSaving] = useState(false);
+
+    useEffect(() => {
+        if (typeof (supabase as { from?: unknown })?.from !== 'function') return;
+        let cancelled = false;
+        void (async () => {
+            try {
+                const { data, error } = await supabase
+                    .from('org_settings')
+                    .select('organizer_name, organizer_email')
+                    .eq('id', 1)
+                    .maybeSingle();
+                if (!cancelled && !error && data) {
+                    const name = (data.organizer_name as string | null)?.trim() || DEFAULT_ORGANIZER_NAME;
+                    const email = (data.organizer_email as string | null)?.trim() || DEFAULT_ORGANIZER_EMAIL;
+                    setOrgName(name);
+                    setOrgEmail(email);
+                    setSavedOrg({ name, email });
+                }
+            } catch {
+                // Table may not be migrated yet or mocked in unit tests
+            }
+        })();
+        return () => { cancelled = true; };
+    }, []);
+
     const refreshPushStatus = useCallback(async () => {
         const status = await getPushStatus();
         setPushStatus(status);
@@ -283,6 +320,60 @@ export default function GeneralTab({
             }
         } finally {
             setPushBusy(false);
+        }
+    };
+
+    const handleSendTestNotification = () => {
+        if (typeof Notification === 'undefined') {
+            toast.error('Browser notifications are not available here');
+            return;
+        }
+        if (Notification.permission !== 'granted') {
+            toast.error('Enable browser notifications first to send a test');
+            return;
+        }
+        try {
+            new Notification('CCP CRM Test Notification', {
+                body: 'Browser notifications are working on this device.',
+                icon: '/pwa-192x192.png',
+            });
+            toast.success('Test notification sent');
+        } catch {
+            toast.info('Notification permission is granted, but this browser restricted direct popup display');
+        }
+    };
+
+    const orgDirty = orgName.trim() !== savedOrg.name || orgEmail.trim() !== savedOrg.email;
+
+    const handleSaveOrgContact = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const nextName = orgName.trim();
+        const nextEmail = orgEmail.trim();
+        if (!nextName || !nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+            toast.error('Enter a valid organizer name and email address');
+            return;
+        }
+        if (typeof (supabase as { from?: unknown })?.from !== 'function') return;
+        setOrgSaving(true);
+        try {
+            const { error } = await supabase
+                .from('org_settings')
+                .upsert({
+                    id: 1,
+                    organizer_name: nextName,
+                    organizer_email: nextEmail,
+                    updated_at: new Date().toISOString(),
+                });
+            if (error) throw error;
+            setOrgName(nextName);
+            setOrgEmail(nextEmail);
+            setSavedOrg({ name: nextName, email: nextEmail });
+            invalidateOrgContactCache();
+            toast.success('Public organizer contact saved');
+        } catch {
+            toast.error('Could not save organizer contact — ensure migration 103 is applied');
+        } finally {
+            setOrgSaving(false);
         }
     };
 
@@ -542,17 +633,27 @@ export default function GeneralTab({
                             </div>
 
                             {isSubscribed ? (
-                                <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    loading={pushBusy}
-                                    disabled={!user?.id}
-                                    onClick={() => void handleDisablePush()}
-                                    className="shrink-0"
-                                >
-                                    {!pushBusy && <BellOff size={14} />}
-                                    Disable on this device
-                                </Button>
+                                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        disabled={pushBusy}
+                                        onClick={handleSendTestNotification}
+                                    >
+                                        <Send size={13} />
+                                        Send test notification
+                                    </Button>
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        loading={pushBusy}
+                                        disabled={!user?.id}
+                                        onClick={() => void handleDisablePush()}
+                                    >
+                                        {!pushBusy && <BellOff size={14} />}
+                                        Disable on this device
+                                    </Button>
+                                </div>
                             ) : (
                                 <Button
                                     variant="primary"
@@ -569,6 +670,62 @@ export default function GeneralTab({
                         </div>
                     )}
                 </div>
+            </Card>
+
+            {/* 4. Public Organizer Contact */}
+            <Card
+                title="Public Organizer Contact"
+                subtitle="Shown on public course confirmation (/c/:token) and status survey (/status) pages"
+                icon={Building2}
+                tone="brand"
+                divided
+            >
+                <form onSubmit={e => void handleSaveOrgContact(e)} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label htmlFor="org-contact-name" className={labelCls}>
+                                Organizer name
+                            </label>
+                            <input
+                                id="org-contact-name"
+                                type="text"
+                                value={orgName}
+                                onChange={e => setOrgName(e.target.value)}
+                                placeholder={DEFAULT_ORGANIZER_NAME}
+                                maxLength={120}
+                                className={fieldCls}
+                            />
+                        </div>
+                        <div>
+                            <label htmlFor="org-contact-email" className={labelCls}>
+                                Contact email
+                            </label>
+                            <input
+                                id="org-contact-email"
+                                type="email"
+                                value={orgEmail}
+                                onChange={e => setOrgEmail(e.target.value)}
+                                placeholder={DEFAULT_ORGANIZER_EMAIL}
+                                maxLength={160}
+                                className={fieldCls}
+                            />
+                        </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-muted">
+                            Used in contact footers and &ldquo;Can&apos;t make it&rdquo; / &ldquo;Email us&rdquo; mailto links for all admins.
+                        </p>
+                        <Button
+                            type="submit"
+                            variant="primary"
+                            size="sm"
+                            loading={orgSaving}
+                            disabled={!orgDirty || orgSaving}
+                        >
+                            Save contact
+                        </Button>
+                    </div>
+                </form>
             </Card>
         </div>
     );

@@ -184,13 +184,35 @@ export default function FillView({ template, initialWorkbook = null, initialShee
         );
     };
 
-    const toggle = (index: number) =>
+    const lastClickedRowRef = useRef<number | null>(null);
+    const toggle = (index: number, shiftKey = false) => {
+        if (shiftKey && lastClickedRowRef.current !== null) {
+            const anchorPos = visible.findIndex(p => p.index === lastClickedRowRef.current);
+            const currentPos = visible.findIndex(p => p.index === index);
+            if (anchorPos >= 0 && currentPos >= 0) {
+                window.getSelection?.()?.removeAllRanges();
+                const [lo, hi] = anchorPos < currentPos ? [anchorPos, currentPos] : [currentPos, anchorPos];
+                setSelected(prev => {
+                    const next = new Set(prev);
+                    const willSelect = !prev.has(index);
+                    for (let i = lo; i <= hi; i++) {
+                        if (willSelect) next.add(visible[i].index);
+                        else next.delete(visible[i].index);
+                    }
+                    return next;
+                });
+                lastClickedRowRef.current = index;
+                return;
+            }
+        }
         setSelected(prev => {
             const next = new Set(prev);
             if (next.has(index)) next.delete(index);
             else next.add(index);
             return next;
         });
+        lastClickedRowRef.current = index;
+    };
     const allVisibleSelected = visible.length > 0 && visible.every(p => selected.has(p.index));
     const tickShown = () => setSelected(prev => new Set([...prev, ...visible.map(p => p.index)]));
     const toggleAllShown = () =>
@@ -241,6 +263,17 @@ export default function FillView({ template, initialWorkbook = null, initialShee
 
     const reviewPlan = reviewIndex === null ? null : plans.find(p => p.index === reviewIndex) ?? null;
     const reviewOriginal = reviewIndex === null ? null : basePlans.find(p => p.index === reviewIndex) ?? null;
+    const reviewVisiblePos = reviewIndex === null ? -1 : visible.findIndex(p => p.index === reviewIndex);
+    const prevReviewIndex = reviewVisiblePos > 0 ? visible[reviewVisiblePos - 1].index : null;
+    const nextReviewIndex = reviewVisiblePos >= 0 && reviewVisiblePos < visible.length - 1 ? visible[reviewVisiblePos + 1].index : null;
+    const warningRows = visible.filter(p => p.notes.length > 0);
+    const nextWarningIndex = (() => {
+        if (reviewIndex === null || warningRows.length === 0) return null;
+        const after = visible.slice(Math.max(0, reviewVisiblePos + 1)).find(p => p.notes.length > 0);
+        if (after) return after.index;
+        const wrapped = warningRows.find(p => p.index !== reviewIndex);
+        return wrapped ? wrapped.index : null;
+    })();
     const count = chosenPlans.length;
 
     return (
@@ -434,9 +467,9 @@ export default function FillView({ template, initialWorkbook = null, initialShee
                                 {shown.map(p => {
                                     const on = selected.has(p.index);
                                     return (
-                                        <tr key={p.index} className={`${trCls} ${on ? 'bg-brand-500/4' : ''} cursor-pointer max-sm:flex max-sm:flex-wrap max-sm:items-start`} onClick={() => toggle(p.index)}>
+                                        <tr key={p.index} className={`${trCls} ${on ? 'bg-brand-500/4' : ''} cursor-pointer max-sm:flex max-sm:flex-wrap max-sm:items-start`} onClick={e => toggle(p.index, e.shiftKey)}>
                                             <td className={`${tdCls} max-sm:w-12`} onClick={e => e.stopPropagation()}>
-                                                <input type="checkbox" checked={on} onChange={() => toggle(p.index)} aria-label={`Tick ${p.title}`} className="accent-brand-500 w-4 h-4" />
+                                                <input type="checkbox" checked={on} onChange={e => toggle(p.index, Boolean((e.nativeEvent as MouseEvent).shiftKey))} aria-label={`Tick ${p.title}`} className="accent-brand-500 w-4 h-4" />
                                             </td>
                                             <td className={`${tdCls} sm:min-w-[200px] max-sm:flex-1 max-sm:min-w-0`}>
                                                 <span className="block text-sm font-medium text-primary truncate max-w-full sm:max-w-[340px]">{p.title}</span>
@@ -609,6 +642,11 @@ export default function FillView({ template, initialWorkbook = null, initialShee
                     // Preview with the edits just made (the state update lands on the next render)
                     if (reviewOriginal) void openPreview(applyOverrides(reviewOriginal, draft));
                 }}
+                position={reviewVisiblePos >= 0 ? { index: reviewVisiblePos, total: visible.length } : undefined}
+                warningCount={warningRows.length}
+                onPrev={prevReviewIndex !== null ? () => setReviewIndex(prevReviewIndex) : undefined}
+                onNext={nextReviewIndex !== null ? () => setReviewIndex(nextReviewIndex) : undefined}
+                onNextWarning={nextWarningIndex !== null ? () => setReviewIndex(nextWarningIndex) : undefined}
             />
             <PreviewModal
                 open={!!preview}

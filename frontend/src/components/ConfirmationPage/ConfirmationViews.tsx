@@ -25,9 +25,9 @@ import {
     type CourseSession,
 } from '../../lib/courseSessions';
 import { placeHref } from '../../lib/maps';
+import { useOrgContact } from '../../lib/orgContact';
 import {
     ContactFooter,
-    ORGANIZER_EMAIL,
     PublicAlert,
     PublicCardHeader,
     PublicEmailField,
@@ -226,18 +226,19 @@ export function ErrorView({ onRetry }: { onRetry: () => void }) {
 }
 
 export function InvalidLinkView() {
+    const { organizerEmail } = useOrgContact();
     return (
         <PublicMessage icon={Link2Off} tone="danger" title="This link has expired">
             <p className="text-muted text-sm leading-relaxed max-w-xs -mt-1">
                 This confirmation link is no longer valid. Ask the organizer and they'll send you a new invitation.
             </p>
             <a
-                href={`mailto:${ORGANIZER_EMAIL}?subject=${encodeURIComponent('Expired confirmation link')}`}
+                href={`mailto:${organizerEmail}?subject=${encodeURIComponent('Expired confirmation link')}`}
                 className={`${secondaryButtonCls} mt-1`}
             >
                 <Mail size={16} aria-hidden="true" /> Ask for a new invitation
             </a>
-            <p className="text-xs text-muted">{ORGANIZER_EMAIL}</p>
+            <p className="text-xs text-muted">{organizerEmail}</p>
         </PublicMessage>
     );
 }
@@ -247,6 +248,7 @@ export interface FullyBookedViewProps {
     courseDate: string;
     courseDates: string[];
     isMultiDate: boolean;
+    sessions?: Record<string, CourseSession>;
     capacity: CapacityInfo | null;
     email: string;
     emailError?: string;
@@ -263,6 +265,7 @@ export function FullyBookedView({
     courseDate,
     courseDates,
     isMultiDate,
+    sessions = {},
     capacity,
     email,
     emailError,
@@ -273,6 +276,9 @@ export function FullyBookedView({
     onEmailChange,
     onCheckPlace,
 }: FullyBookedViewProps) {
+    const { organizerEmail } = useOrgContact();
+    const datesToShow = isMultiDate ? courseDates : courseDate ? [courseDate] : [];
+
     return (
         <div className="flex flex-col animate-fadeIn">
             <PublicCardHeader
@@ -282,12 +288,15 @@ export function FullyBookedView({
                 title={courseName}
                 below={!isMultiDate && capacity && <CapacityMeter capacity={capacity} />}
             >
-                <div className="space-y-1 mt-1.5">
-                    {(isMultiDate ? courseDates : courseDate ? [courseDate] : []).map(d => (
-                        <p key={d} className="flex items-center gap-1.5 text-sm text-primary font-medium">
-                            <Calendar size={14} className="text-brand-600 dark:text-brand-400 shrink-0" aria-hidden="true" />
-                            <span>{formatCourseDate(d)}</span>
-                        </p>
+                <div className="space-y-2 mt-1.5">
+                    {datesToShow.map(d => (
+                        <div key={d}>
+                            <p className="flex items-center gap-1.5 text-sm text-primary font-medium">
+                                <Calendar size={14} className="text-brand-600 dark:text-brand-400 shrink-0" aria-hidden="true" />
+                                <span>{formatCourseDate(d)}</span>
+                            </p>
+                            {sessions[d] && <SessionDetails session={sessions[d]} />}
+                        </div>
                     ))}
                 </div>
             </PublicCardHeader>
@@ -337,7 +346,7 @@ export function FullyBookedView({
                         <span>Get priority for the next course</span>
                     </a>
                     <p className="text-xs text-muted leading-normal text-center">
-                        Opens an email to {ORGANIZER_EMAIL}, ready to send.
+                        Opens an email to {organizerEmail}, ready to send.
                     </p>
                 </div>
 
@@ -368,6 +377,8 @@ export function DeclineView({
     onCopyCoordinatorEmail,
     onBack,
 }: DeclineViewProps) {
+    const { organizerEmail } = useOrgContact();
+
     return (
         <div className="flex flex-col animate-fadeIn">
             <PublicCardHeader
@@ -405,7 +416,7 @@ export function DeclineView({
                     </p>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-sm text-muted">
-                            Email: <span className="text-primary font-medium">{ORGANIZER_EMAIL}</span>
+                            Email: <span className="text-primary font-medium">{organizerEmail}</span>
                         </p>
                         <button
                             type="button"

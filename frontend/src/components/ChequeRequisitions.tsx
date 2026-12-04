@@ -515,6 +515,35 @@ export default function ChequeRequisitions({ navState, navKey }: ChequeRequisiti
         }
     };
 
+    const handleBulkUpdateStatus = async (
+        targetRows: SavedChequeReq[],
+        status: ChequeReqStatus,
+        extra?: { chequeNumber?: string; notes?: string },
+    ) => {
+        if (targetRows.length === 0) return;
+        const results = await Promise.allSettled(
+            targetRows.map(row =>
+                updateStatus.mutateAsync({
+                    id: row.id,
+                    status,
+                    ...(extra?.chequeNumber !== undefined ? { chequeNumber: extra.chequeNumber } : {}),
+                    ...(extra?.notes !== undefined ? { notes: extra.notes } : {}),
+                    meta: row.meta,
+                }),
+            ),
+        );
+        const succeeded = results.filter(r => r.status === 'fulfilled').length;
+        const failed = results.length - succeeded;
+        const refSuffix = extra?.chequeNumber?.trim() ? ` (Ref ${extra.chequeNumber.trim()})` : '';
+        if (failed === 0) {
+            toast.success(`Marked ${succeeded} requisition${succeeded === 1 ? '' : 's'} as ${RECENT_STATUS[status].label}${refSuffix}`);
+        } else if (succeeded > 0) {
+            toast.info(`Marked ${succeeded} as ${RECENT_STATUS[status].label}; ${failed} failed`);
+        } else {
+            toast.error('Could not update selected requisitions');
+        }
+    };
+
     const handleResetMemory = async (supplier: SupplierSummary) => {
         const latestIds = idsOfSaved(supplier.latest);
         const matchingIds = new Set<string>(supplier.requisitionIds);
@@ -887,6 +916,7 @@ export default function ChequeRequisitions({ navState, navKey }: ChequeRequisiti
                                 onDuplicate={duplicateSaved}
                                 onDelete={setConfirmDelete}
                                 onUpdateStatus={(row, status, extra) => void handleUpdateStatus(row, status, extra)}
+                                onBulkUpdateStatus={handleBulkUpdateStatus}
                             />
                         )}
 

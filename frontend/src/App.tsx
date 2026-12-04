@@ -1018,6 +1018,8 @@ function App() {
                                             onDarkModeChange={setDarkMode}
                                             density={density}
                                             onDensityChange={setDensity}
+                                            onOpenStudentDetail={handleOpenStudentDetail}
+                                            onNavigate={navigate}
                                         />
                                     )}
                                 </PageView>
@@ -1193,7 +1195,15 @@ function App() {
                             onPrev={prevId ? () => viewerDrawer.open(prevId) : undefined}
                             onNext={nextId ? () => viewerDrawer.open(nextId) : undefined}
                             position={idx >= 0 ? { index: idx, total: viewerListIds.length } : undefined}
-                            onOpenCourse={(courseId: string) => navigateFn(`/courses/${courseId}`)}
+                            onOpenCourse={(courseId: string, opts?: { date?: string | null; status?: string | null }) => {
+                                const params = new URLSearchParams();
+                                if (opts?.status && ['confirmed', 'invited', 'requested', 'completed'].includes(opts.status)) {
+                                    params.set('status', opts.status);
+                                }
+                                if (opts?.date) params.set('date', opts.date);
+                                const qs = params.toString();
+                                navigateFn(qs ? `/courses/${courseId}?${qs}` : `/courses/${courseId}`);
+                            }}
                         />
                     </Suspense>
                 );

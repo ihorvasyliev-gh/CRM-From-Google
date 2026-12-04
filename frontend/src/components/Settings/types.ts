@@ -1,4 +1,5 @@
 import { hasConfirmationTag, type AppConfig } from '../../lib/appConfig';
+import type { NavigateFn } from '../../lib/navigation';
 
 export type SettingsTabKey = 'general' | 'emails' | 'certificates' | 'data' | 'users';
 export type DataHygieneSubTab = 'duplicates' | 'unsubscribed' | 'activity';
@@ -66,4 +67,6 @@ export interface DataHygieneTabProps {
     activeSubTab: DataHygieneSubTab;
     onSubTabChange: (sub: DataHygieneSubTab) => void;
     onDuplicatesCountChange?: (count: number | undefined) => void;
+    onOpenStudentDetail?: (studentId: string) => void;
+    onNavigate?: NavigateFn;
 }

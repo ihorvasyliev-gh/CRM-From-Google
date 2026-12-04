@@ -457,8 +457,8 @@
 - **Решение:** Добавить чекбоксы (`Shift+Click`) и компактный floating bulk bar в `HistoryTab` (`Download ZIP (Word / PDF)`, `Mark Ready`, `Mark Paid + ref`), плюс фильтры по месяцу/кварталу/датам и `Action Number`.
 - **Файлы:** `frontend/src/components/ChequeRequisitions/HistoryTab.tsx`, `frontend/src/components/ChequeRequisitions.tsx`, `frontend/src/components/ChequeRequisitions/useRequisitionExport.ts`
 - **Чек-лист готовности:**
-  - [ ] Можно выбрать несколько чеков в `HistoryTab`, скачать их одним ZIP-архивом и массово отметить `Paid` с номером платёжки.
-  - [ ] Доступна фильтрация по периоду (месяц/квартал/даты) и `Action #`.
+  - [x] Можно выбрать несколько чеков в `HistoryTab`, скачать их одним ZIP-архивом и массово отметить `Paid` с номером платёжки.
+  - [x] Доступна фильтрация по периоду (месяц/квартал/даты) и `Action #`.
 
 #### `P2-12` · PDF Forms: эргономика заполнения (`Shift+Click`, `Prev/Next warning`) и редактора (`Zoom`, поиск, `Ctrl+D`)
 - **Размер:** `M` · **Миграция БД:** Нет
@@ -469,8 +469,8 @@
   - В `TemplateEditor`: зум `75% / 100% / 125% / 150% / 200%`, поиск в списке `Fields`, `Ctrl+D` дублирование выделенного поля со сдвигом и базовые кнопки выравнивания (по левому/верхнему краю).
 - **Файлы:** `frontend/src/components/PdfForms/FillView.tsx`, `frontend/src/components/PdfForms/RowReviewModal.tsx`, `frontend/src/components/PdfForms/TemplateEditor.tsx`
 - **Чек-лист готовности:**
-  - [ ] В `RowReviewModal` можно последовательно пройти все строки с предупреждениями без закрытия модалки.
-  - [ ] В `TemplateEditor` работают зум, поиск полей и `Ctrl+D`.
+  - [x] В `RowReviewModal` можно последовательно пройти все строки с предупреждениями без закрытия модалки.
+  - [x] В `TemplateEditor` работают зум, поиск полей и `Ctrl+D`.
 
 #### `P2-13` · Public Certificates (`/certificates`) и `Settings → Certificates`
 - **Размер:** `M` · **Миграция БД:** Нет
@@ -480,9 +480,9 @@
   - В `Settings → Certificates`: подключить превью `.docx` (переиспользовать `DocxLivePreview` / `TemplatePreviewModal`) и добавить пресеты `6 months`, `18 months` и `Custom months` к `1–5 years`.
 - **Файлы:** `frontend/src/components/PublicCertificates.tsx`, `frontend/src/components/Certificates/CertificatePreview.tsx`, `frontend/src/components/Certificates/PeopleList.tsx`, `frontend/src/components/CertificateTemplatesSection.tsx`
 - **Чек-лист готовности:**
-  - [ ] Генерацию сертификатов можно прервать в любой момент кнопкой Cancel.
-  - [ ] В превью есть `Prev/Next` и `Print`; список имён поддерживает `Title Case`, очистку и дроп Excel.
-  - [ ] В Settings доступен живой просмотр шаблона сертификата и произвольный срок действия.
+  - [x] Генерацию сертификатов можно прервать в любой момент кнопкой Cancel.
+  - [x] В превью есть `Prev/Next` и `Print`; список имён поддерживает `Title Case`, очистку и дроп Excel.
+  - [x] В Settings доступен живой просмотр шаблона сертификата и произвольный срок действия.
 
 ---
 
@@ -494,8 +494,8 @@
 - **Решение:** Сделать строки раскрываемыми (аккордеон с человекочитаемым рендером `details`: old→new роль, слитые email, изменённые поля), добавить кнопку перехода к `entity_id` (для `student` и `course`), фильтры по диапазону дат и админу, и экспорт журнала в `.xlsx`.
 - **Файлы:** `frontend/src/components/Settings/ActivityLogPanel.tsx`
 - **Чек-лист готовности:**
-  - [ ] Клик по записи аудита раскрывает структурированные детали изменения.
-  - [ ] Работают переходы к студенту/курсу, фильтр по датам/админу и выгрузка в Excel.
+  - [x] Клик по записи аудита раскрывает структурированные детали изменения.
+  - [x] Работают переходы к студенту/курсу, фильтр по датам/админу и выгрузка в Excel.
 
 #### `P2-15` · Полировка Settings: `DuplicateProfiles`, `EmailsTab` превью, тест Web Push, имена пользователей и `archived_at` везде
 - **Размер:** `M` · **Миграция БД:** Миграция 103 (`list_app_users` с `full_name`)
@@ -513,9 +513,9 @@
   5. Прокинуть фильтрацию/разделение `!c.archived_at` (с тумблером «Show archived» там, где нужно для истории) в `DocumentGenerator`, `CommandPalette`, `Todos` и `StudentList`.
 - **Файлы:** `supabase/103_merge_and_public_settings.sql`, `frontend/src/components/Settings/DuplicateProfilesPanel.tsx`, `frontend/src/components/Settings/EmailsTab.tsx`, `frontend/src/components/Settings/GeneralTab.tsx`, `frontend/src/components/UserRolesSection.tsx`, `frontend/src/components/DocumentGenerator/CoursePicker.tsx`, `frontend/src/components/DocumentGenerator/CoursePresetsPanel.tsx`, `frontend/src/components/StudentList.tsx`
 - **Чек-лист готовности:**
-  - [ ] Отметка «Not duplicates» не перезагружает весь скан и не сбрасывает скролл.
-  - [ ] В Email Studio можно посмотреть шаблон на реальном курсе; в General — протестировать уведомления.
-  - [ ] Архивные курсы не путаются с активными во всех модулях админки.
+  - [x] Отметка «Not duplicates» не перезагружает весь скан и не сбрасывает скролл.
+  - [x] В Email Studio можно посмотреть шаблон на реальном курсе; в General — протестировать уведомления.
+  - [x] Архивные курсы не путаются с активными во всех модулях админки.
 
 ---
 
@@ -537,8 +537,8 @@
   5. Добавить компактный диалог/пункт **«My display name»** в меню аккаунта `ViewerHeader` и `OutreachShell` (переиспользуя `StaffNameField`).
 - **Файлы:** `supabase/105_viewer_sessions_and_archive.sql`, `frontend/src/components/ViewerHome.tsx`, `frontend/src/components/Viewer/ViewerCourseRoster.tsx`, `frontend/src/components/ViewerStudentsDirectory.tsx`, `frontend/src/components/StudentDetailDrawer.tsx`, `frontend/src/components/Viewer/ViewerHeader.tsx`, `frontend/src/components/OutreachShell.tsx`, `frontend/src/App.tsx`
 - **Чек-лист готовности:**
-  - [ ] Тьюторы/вьюверы видят время, адрес и многодневное расписание сессий, заметки записей и фильтр дат на `Completed`.
-  - [ ] Пользователи `viewer`/`outreach`/`forms` могут указать своё отображаемое имя для PDF Forms и Call Claims.
+  - [x] Тьюторы/вьюверы видят время, адрес и многодневное расписание сессий, заметки записей и фильтр дат на `Completed`.
+  - [x] Пользователи `viewer`/`outreach`/`forms` могут указать своё отображаемое имя для PDF Forms и Call Claims.
 
 ---
 
@@ -556,8 +556,8 @@
   3. Добавить `SessionDetails` в `FullyBookedView`, кнопки «Copy details» и «Print» в `ConfirmedSuccessView`, и показывать имя подтверждённого участника при проверке места на общем email.
 - **Файлы:** `supabase/103_merge_and_public_settings.sql`, `frontend/src/components/PublicPage.tsx`, `frontend/src/components/ConfirmationPage.tsx`, `frontend/src/components/ConfirmationPage/ConfirmationViews.tsx`, `frontend/src/components/ConfirmationPage/ConfirmedSuccessView.tsx`, `frontend/src/components/Settings/GeneralTab.tsx`
 - **Чек-лист готовности:**
-  - [ ] Контакты организатора на `/c/:token` и `/status` настраиваются в Settings без правки кода.
-  - [ ] Ссылка `/c/:token` из WhatsApp показывает описание курса, подготовку и предупреждение об английском.
+  - [x] Контакты организатора на `/c/:token` и `/status` настраиваются в Settings без правки кода.
+  - [x] Ссылка `/c/:token` из WhatsApp показывает описание курса, подготовку и предупреждение об английском.
 
 #### `P2-18` · Улучшение UX публичного опроса `/status` (на английском)
 - **Размер:** `S` · **Миграция БД:** Миграция 103 (`check_outreach_list_exists`)
@@ -565,8 +565,8 @@
 - **Решение:** Проверять валидность `?list=` сразу при загрузке страницы; скрывать/дизейблить будущие месяцы для текущего года; поддержать `?email=` pre-fill; сделать `field_of_work` опциональным (или с понятным «Prefer not to say»); при несовпадении email фокусировать поле и показывать кнопку «Email us your answers instead» с предзаполненным `mailto:`; крутить спиннер только на нажатом человеке в `pick`; добавить кнопку «Submit for another person with this email» на экране успеха.
 - **Файлы:** `supabase/103_merge_and_public_settings.sql`, `frontend/src/components/StatusUpdatePage.tsx`
 - **Чек-лист готовности:**
-  - [ ] Удалённая или битая ссылка `?list=` сразу показывает понятное сообщение до заполнения формы.
-  - [ ] Нельзя выбрать будущий месяц; семейные аккаунты могут удобно заполнить опрос за нескольких человек подряд.
+  - [x] Удалённая или битая ссылка `?list=` сразу показывает понятное сообщение до заполнения формы.
+  - [x] Нельзя выбрать будущий месяц; семейные аккаунты могут удобно заполнить опрос за нескольких человек подряд.
 
 ---
 

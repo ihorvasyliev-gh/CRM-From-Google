@@ -1,4 +1,5 @@
 import { normalizePhone } from './contactUtils';
+import type { SessionDay } from './courseSessions';
 
 // ─── Shared Type Definitions ─────────────────────────────────
 // Single source of truth for all domain types used across components.
@@ -79,6 +80,7 @@ export interface ViewerCourse {
     id: string;
     name: string;
     requires_english?: boolean;
+    archived_at?: string | null;
     created_at: string;
     total_count: number;
     requested_count: number;
@@ -292,6 +294,11 @@ export interface ViewerUpcomingCourse {
     max_capacity: number | null;
     /** The date is fully booked (same rule that blocks new confirmations). */
     is_full: boolean;
+    /** Session schedule fields (migration 105). */
+    start_time?: string | null;
+    end_time?: string | null;
+    location?: string | null;
+    days?: SessionDay[] | null;
 }
 
 

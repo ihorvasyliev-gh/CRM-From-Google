@@ -1,6 +1,7 @@
-import { Calendar, CheckCircle, Download, ExternalLink } from 'lucide-react';
+import { useState } from 'react';
+import { Calendar, Check, CheckCircle, Copy, Download, ExternalLink, Printer } from 'lucide-react';
 import { downloadIcsFile, getGoogleCalendarUrl, type CalendarEventParams } from '../../lib/calendarUtils';
-import { dayTime, sessionDays, type CourseSession } from '../../lib/courseSessions';
+import { dayTime, formatTimeRange, sessionDays, type CourseSession } from '../../lib/courseSessions';
 import { ContactFooter, PublicMessage } from '../PublicPage';
 import { courseDateLine, formatCourseDate } from './confirmationDateUtils';
 import { SessionDetails } from './ConfirmationViews';
@@ -22,6 +23,8 @@ export function ConfirmedSuccessView({
     sessions,
     resultMessage,
 }: ConfirmedSuccessViewProps) {
+    const [copied, setCopied] = useState(false);
+
     // The confirmed date's schedule for the calendar buttons (one event per course day)
     const confirmedSession = courseDate ? sessions[courseDate] : undefined;
     const calendarDays = confirmedSession
@@ -37,6 +40,19 @@ export function ConfirmedSuccessView({
         endTime: confirmedSession?.end_time ?? undefined,
         location: confirmedSession?.location ?? undefined,
         days: calendarDays.length > 1 ? calendarDays : undefined,
+    };
+
+    const handleCopyDetails = () => {
+        const lines = [`Course: ${courseName}`];
+        if (courseDate) {
+            lines.push(`Date: ${courseDateLine(courseDate, confirmedSession)}`);
+        }
+        const time = formatTimeRange(confirmedSession?.start_time, confirmedSession?.end_time);
+        if (time) lines.push(`Time: ${time}`);
+        if (confirmedSession?.location) lines.push(`Venue: ${confirmedSession.location}`);
+        Promise.resolve(navigator.clipboard?.writeText(lines.join('\n'))).catch(() => {});
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
     };
 
     return (
@@ -56,11 +72,30 @@ export function ConfirmedSuccessView({
                     </p>
                 )}
                 {courseDate && confirmedSession && <SessionDetails session={confirmedSession} />}
+
+                <div className="pt-2 border-t border-border-subtle flex items-center gap-2 print:hidden">
+                    <button
+                        type="button"
+                        onClick={handleCopyDetails}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-border-strong bg-surface hover:bg-surface-elevated text-xs font-semibold text-primary transition-colors cursor-pointer"
+                    >
+                        {copied ? <Check size={13} className="text-status-confirmed" aria-hidden="true" /> : <Copy size={13} className="text-muted" aria-hidden="true" />}
+                        <span>{copied ? 'Copied!' : 'Copy details'}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg border border-border-strong bg-surface hover:bg-surface-elevated text-xs font-semibold text-primary transition-colors cursor-pointer"
+                    >
+                        <Printer size={13} className="text-muted" aria-hidden="true" />
+                        <span>Print</span>
+                    </button>
+                </div>
             </div>
 
             {/* ─── Add to Calendar ─── */}
             {courseDate && (
-                <div className="w-full text-left space-y-2.5">
+                <div className="w-full text-left space-y-2.5 print:hidden">
                     <h2 className="text-sm font-bold text-primary">Add to your calendar</h2>
                     <p className="text-sm text-muted leading-normal -mt-1">
                         {calendarDays.length > 1 ? 'Save all course days' : 'Save the course date'} so you don't miss {calendarDays.length > 1 ? 'any of them' : 'it'}.

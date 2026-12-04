@@ -1,11 +1,13 @@
 import { Suspense, useState } from 'react';
-import { LogOut, Moon, Sun, Upload, Mail, CheckCircle, X, HelpCircle, ListChecks, FileInput } from 'lucide-react';
+import { LogOut, Moon, Sun, Upload, Mail, CheckCircle, X, HelpCircle, ListChecks, FileInput, User } from 'lucide-react';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { useGlobalHotkeys } from '../hooks/useGlobalHotkeys';
 import { IconButton } from './ui/Button';
+import Modal from './ui/Modal';
 import NetworkStatusIndicator from './ui/NetworkStatusIndicator';
 import ErrorBoundary from './ErrorBoundary';
 import BulkEmailModal from './BulkEmailModal';
+import StaffNameField from './StaffNameField';
 import { GlobalToaster } from './Toast';
 
 const OutreachLists = lazyWithRetry(() => import('./OutreachLists'));
@@ -54,6 +56,7 @@ interface OutreachShellProps {
 export default function OutreachShell({ role, darkMode, toggleDarkMode, userEmail, onSignOut }: OutreachShellProps) {
     const [guideHidden, setGuideHidden] = useState(readGuideHidden);
     const [storedTab, setStoredTab] = useState<ShellTab>(readTab);
+    const [nameModalOpen, setNameModalOpen] = useState(false);
     const tab: ShellTab = role === 'forms' ? 'forms' : storedTab;
 
     const pickTab = (next: ShellTab) => {
@@ -124,6 +127,9 @@ export default function OutreachShell({ role, darkMode, toggleDarkMode, userEmai
                         </IconButton>
                     )}
                     <span className="hidden md:block text-xs text-muted truncate max-w-[220px] mx-1" title={userEmail}>{userEmail}</span>
+                    <IconButton label="My display name" title="Set display name" onClick={() => setNameModalOpen(true)}>
+                        <User size={17} />
+                    </IconButton>
                     <IconButton label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleDarkMode}>
                         {darkMode ? <Sun size={17} /> : <Moon size={17} />}
                     </IconButton>
@@ -170,6 +176,19 @@ export default function OutreachShell({ role, darkMode, toggleDarkMode, userEmai
                     </Suspense>
                 </ErrorBoundary>
             </main>
+
+            {nameModalOpen && (
+                <Modal
+                    open={nameModalOpen}
+                    onClose={() => setNameModalOpen(false)}
+                    title="My display name"
+                    subtitle="Used in PDF Forms ({user}) and Focus Call Mode"
+                    icon={User}
+                    size="md"
+                >
+                    <StaffNameField embedded />
+                </Modal>
+            )}
 
             <BulkEmailModal />
             <GlobalToaster />

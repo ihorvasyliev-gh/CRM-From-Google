@@ -1,7 +1,9 @@
 import { useMemo, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, BookOpen, Calendar, CalendarDays, CheckCircle2, Clock, Pin, Search, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, CalendarDays, CheckCircle2, Clock, MapPin, Pin, Search, Users } from 'lucide-react';
 import type { ViewerUpcomingCourse } from '../lib/types';
+import { formatTimeRange } from '../lib/courseSessions';
+import { placeHref } from '../lib/maps';
 import { formatLocalDate, todayISO, formatDisplayDate } from '../lib/dateUtils';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { useViewerCourses, useViewerUpcoming } from './Viewer/useViewerData';
@@ -36,6 +38,8 @@ export default function ViewerHome({ onOpenSearch }: { onOpenSearch?: () => void
 
     const openSession = (s: ViewerUpcomingCourse) => navigate(`/courses/${s.course_id}?date=${s.course_date}`);
 
+    const activeCourses = useMemo(() => courses.filter(c => !c.archived_at), [courses]);
+
     const groups = useMemo(() => {
         const map = new Map<Bucket, ViewerUpcomingCourse[]>();
         upcoming.forEach(s => {
@@ -53,18 +57,18 @@ export default function ViewerHome({ onOpenSearch }: { onOpenSearch?: () => void
             sessions: next14.length,
             confirmed: next14.reduce((s, x) => s + x.confirmed_count, 0),
             pending: next14.reduce((s, x) => s + x.pending_count, 0),
-            awaiting: courses.reduce((s, c) => s + c.pending_approval_count, 0),
-            queue: courses.reduce((s, c) => s + c.requested_count, 0),
+            awaiting: activeCourses.reduce((s, c) => s + c.pending_approval_count, 0),
+            queue: activeCourses.reduce((s, c) => s + c.requested_count, 0),
         };
-    }, [upcoming, courses]);
+    }, [upcoming, activeCourses]);
 
-    const attention = courses.filter(c => c.pending_approval_count > 0).sort((a, b) => b.pending_approval_count - a.pending_approval_count);
+    const attention = activeCourses.filter(c => c.pending_approval_count > 0).sort((a, b) => b.pending_approval_count - a.pending_approval_count);
     // One course: straight to its "Awaiting approval" tab; several: the course list, those courses first
     const openAwaiting = () => navigate(attention.length === 1 ? `/courses/${attention[0].id}?status=awaiting` : '/courses?sort=pending');
     const pinnedCourses = courses.filter(c => pinned.includes(c.id));
     const quickCourses = pinnedCourses.length > 0
         ? pinnedCourses
-        : [...courses].sort((a, b) => (b.total_count - b.completed_count) - (a.total_count - a.completed_count)).slice(0, 5);
+        : [...activeCourses].sort((a, b) => (b.total_count - b.completed_count) - (a.total_count - a.completed_count)).slice(0, 5);
 
     return (
         <div className="max-w-7xl mx-auto w-full space-y-6">
@@ -168,7 +172,7 @@ export default function ViewerHome({ onOpenSearch }: { onOpenSearch?: () => void
                                 ))}
                             </div>
                         )}
-                        {pinnedCourses.length === 0 && courses.length > 0 && (
+                        {pinnedCourses.length === 0 && activeCourses.length > 0 && (
                             <p className="text-xs text-muted">Tip: pin courses on the Courses page to keep them here.</p>
                         )}
                     </section>
@@ -216,8 +220,24 @@ function SessionRow({ session, onOpen }: { session: ViewerUpcomingCourse; onOpen
     const diff = daysFromToday(session.course_date) ?? 0;
     const d = new Date(`${session.course_date}T12:00:00`);
     const total = session.confirmed_count + session.pending_count;
+    const timeLabel = formatTimeRange(session.start_time, session.end_time);
+    const mapHref = placeHref(session.location);
+    const dayCount = session.days && session.days.length > 1 ? session.days.length : 0;
+
     return (
-        <button type="button" onClick={onOpen} className="w-full flex items-center gap-3 px-3 sm:px-4 py-3 text-left hover:bg-surface-elevated/60 transition-colors group">
+        <div
+            role="button"
+            tabIndex={0}
+            onClick={onOpen}
+            onKeyDown={e => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpen();
+                }
+            }}
+            className="w-full flex items-center gap-3 px-3 sm:px-4 py-3 text-left hover:bg-surface-elevated/60 focus-visible:outline-hidden focus-visible:bg-surface-elevated cursor-pointer transition-colors group"
+        >
             <div className={`w-11 shrink-0 rounded-xl text-center py-1 border ${diff <= 1 ? 'bg-emerald-500/10 border-emerald-500/25 text-status-confirmed' : 'bg-surface-elevated border-border-subtle text-primary'}`}>
                 <div className="text-[9px] font-bold uppercase leading-none mt-0.5">{formatLocalDate(d, { weekday: 'short' })}</div>
                 <div className="text-base font-bold leading-tight tabular-nums">{d.getDate()}</div>
@@ -225,8 +245,43 @@ function SessionRow({ session, onOpen }: { session: ViewerUpcomingCourse; onOpen
             </div>
             <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
                 <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold text-primary truncate group-hover:text-brand-600 dark:group-hover:text-brand-400">{session.course_name}</div>
-                    <div className="text-xs text-muted">{weekdayDate(session.course_date)} · {relativeDay(session.course_date)}</div>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-sm font-semibold text-primary truncate group-hover:text-brand-600 dark:group-hover:text-brand-400">{session.course_name}</span>
+                        {dayCount > 1 && (
+                            <span className="shrink-0 px-1.5 py-0.5 rounded-md text-[11px] font-semibold bg-brand-500/10 text-brand-700 dark:text-brand-300">
+                                {dayCount} days
+                            </span>
+                        )}
+                    </div>
+                    <div className="text-xs text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>{weekdayDate(session.course_date)} · {relativeDay(session.course_date)}</span>
+                        {timeLabel && (
+                            <span className="inline-flex items-center gap-1 text-primary/80 font-medium">
+                                <Clock size={11} className="text-muted shrink-0" />
+                                {timeLabel}
+                            </span>
+                        )}
+                        {session.location && (
+                            mapHref ? (
+                                <a
+                                    href={mapHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={e => e.stopPropagation()}
+                                    className="inline-flex items-center gap-1 text-brand-600 dark:text-brand-400 hover:underline truncate max-w-[220px]"
+                                    title={session.location}
+                                >
+                                    <MapPin size={11} className="shrink-0" />
+                                    <span className="truncate">{session.location}</span>
+                                </a>
+                            ) : (
+                                <span className="inline-flex items-center gap-1 truncate max-w-[220px]" title={session.location}>
+                                    <MapPin size={11} className="shrink-0" />
+                                    <span className="truncate">{session.location}</span>
+                                </span>
+                            )
+                        )}
+                    </div>
                 </div>
                 <div className="flex items-center flex-wrap gap-1.5 shrink-0 text-xs font-bold tabular-nums">
                     {session.max_capacity != null ? (
@@ -247,6 +302,6 @@ function SessionRow({ session, onOpen }: { session: ViewerUpcomingCourse; onOpen
                 </div>
             </div>
             <ArrowRight size={14} className="text-muted shrink-0 hidden sm:block group-hover:translate-x-0.5 transition-transform" />
-        </button>
+        </div>
     );
 }

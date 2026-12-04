@@ -27,6 +27,7 @@ import { normalizeRole, ROLE_LABELS, type AppRole } from '../lib/roles';
 export interface AppUser {
     id: string;
     email: string;
+    full_name?: string | null;
     role: AppRole | string;
     created_at: string;
     last_sign_in_at: string | null;
@@ -142,7 +143,7 @@ export default function UserRolesSection() {
         return users.filter(
             u =>
                 (filter === 'all' || normalizeRole(u.role) === filter) &&
-                (!q || u.email?.toLowerCase().includes(q)),
+                (!q || u.email?.toLowerCase().includes(q) || (u.full_name ?? '').toLowerCase().includes(q)),
         );
     }, [users, search, filter]);
 
@@ -202,7 +203,7 @@ export default function UserRolesSection() {
                     <SearchInput
                         value={search}
                         onChange={setSearch}
-                        placeholder="Search by email…"
+                        placeholder="Search by name or email…"
                         aria-label="Search users"
                         wrapperClassName="flex-1 min-w-0"
                         className="h-9!"
@@ -235,7 +236,7 @@ export default function UserRolesSection() {
                         title="No users match"
                         description={
                             hasActiveFilter
-                                ? 'Try a different email search or switch back to all roles.'
+                                ? 'Try a different name or email search, or switch back to all roles.'
                                 : 'No team accounts have signed up yet.'
                         }
                         action={
@@ -261,6 +262,7 @@ export default function UserRolesSection() {
                             const isMe = u.id === user?.id;
                             const isPromoting = promote.isPending && promote.variables === u.id;
                             const busy = isPromoting || (setRole.isPending && setRole.variables?.userId === u.id);
+                            const displayName = u.full_name?.trim() || null;
 
                             return (
                                 <li
@@ -276,7 +278,14 @@ export default function UserRolesSection() {
                                         </span>
                                         <div className="min-w-0 flex-1">
                                             <p className="text-[13px] font-semibold text-primary truncate">
-                                                {u.email}
+                                                {displayName ? (
+                                                    <>
+                                                        <span>{displayName}</span>
+                                                        <span className="ml-1.5 text-xs font-normal text-muted">{u.email}</span>
+                                                    </>
+                                                ) : (
+                                                    u.email
+                                                )}
                                                 {isMe && (
                                                     <span className="ml-1.5 text-xs font-bold text-muted">(you)</span>
                                                 )}

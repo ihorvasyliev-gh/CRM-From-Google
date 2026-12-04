@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
     AlertCircle,
     AlertTriangle,
@@ -19,6 +19,7 @@ import {
     RefreshCw,
     RotateCcw,
     Save,
+    Send,
     Smartphone,
     Users,
     type LucideIcon,
@@ -31,6 +32,8 @@ import {
 } from '../../lib/emailTemplates';
 import { formatDateChoiceList, formatDateLong, formatDateLongWithWeekday } from '../../lib/dateUtils';
 import { shortcutLabel } from '../../lib/platform';
+import { supabase } from '../../lib/supabase';
+import { toast } from '../../lib/toast';
 import ConfirmDialog from '../ConfirmDialog';
 import EmailEditor, { type EmailEditorHandle } from '../EmailEditor/EmailEditor';
 import Badge from '../ui/Badge';
@@ -51,6 +54,13 @@ import {
 import { validateEmailConfig, type EmailsTabProps } from './types';
 
 type PreviewViewport = 'desktop' | 'mobile';
+
+interface PreviewCourseOption {
+    id: string;
+    name: string;
+    requires_english?: boolean | null;
+    email_templates?: { description?: string; details?: string } | null;
+}
 
 const TEMPLATE_ICONS: Record<EmailTemplateId, LucideIcon> = {
     high_english: Languages,
@@ -92,8 +102,30 @@ export default function EmailsTab({
     const [showPreview, setShowPreview] = useState(true);
     const [previewViewport, setPreviewViewport] = useState<PreviewViewport>('desktop');
     const [previewMultiDate, setPreviewMultiDate] = useState(false);
+    const [previewCourseId, setPreviewCourseId] = useState('');
+    const [realCourses, setRealCourses] = useState<PreviewCourseOption[]>([]);
     const [confirmResetTemplate, setConfirmResetTemplate] = useState(false);
     const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+    useEffect(() => {
+        if (typeof (supabase as { from?: unknown })?.from !== 'function') return;
+        let cancelled = false;
+        void (async () => {
+            try {
+                const { data, error } = await supabase
+                    .from('courses')
+                    .select('id, name, requires_english, email_templates')
+                    .is('archived_at', null)
+                    .order('name');
+                if (!cancelled && !error && Array.isArray(data)) {
+                    setRealCourses(data as PreviewCourseOption[]);
+                }
+            } catch {
+                // Safe no-op in isolated unit tests without full Supabase mock
+            }
+        })();
+        return () => { cancelled = true; };
+    }, []);
 
     const subjectInputId = useId();
     const subjectInputRef = useRef<HTMLInputElement>(null);
@@ -130,6 +162,11 @@ export default function EmailsTab({
         };
     }, []);
 
+    const selectedRealCourse = useMemo(
+        () => (previewCourseId ? realCourses.find(c => c.id === previewCourseId) ?? null : null),
+        [previewCourseId, realCourses],
+    );
+
     const { previewSubject, previewHtml } = useMemo(() => {
         if (activeMeta.kind === 'survey') {
             const audience = activeMeta.audience ?? 'graduates';
@@ -141,9 +178,17 @@ export default function EmailsTab({
             };
         }
 
-        const courseName = activeMeta.requiresEnglish
-            ? 'Security Guarding (PSA)'
-            : 'Introduction to Digital Skills';
+        const courseName = selectedRealCourse
+            ? selectedRealCourse.name
+            : activeMeta.requiresEnglish
+                ? 'Security Guarding (PSA)'
+                : 'Introduction to Digital Skills';
+        const courseInfo = selectedRealCourse
+            ? {
+                  description: selectedRealCourse.email_templates?.description || undefined,
+                  details: selectedRealCourse.email_templates?.details || undefined,
+              }
+            : PREVIEW_COURSE_INFO;
 
         if (activeMeta.kind === 'reminder_tomorrow') {
             return {
@@ -156,7 +201,7 @@ export default function EmailsTab({
                     undefined,
                     false,
                     'reminder_tomorrow',
-                    PREVIEW_COURSE_INFO,
+                    courseInfo,
                 ),
             };
         }
@@ -172,7 +217,7 @@ export default function EmailsTab({
                     undefined,
                     false,
                     'reminder',
-                    PREVIEW_COURSE_INFO,
+                    courseInfo,
                 ),
             };
         }
@@ -189,10 +234,45 @@ export default function EmailsTab({
                 7,
                 !!activeMeta.requiresEnglish,
                 'invite',
-                PREVIEW_COURSE_INFO,
+                courseInfo,
             ),
         };
-    }, [activeMeta, config, previewMultiDate, sampleDates]);
+    }, [activeMeta, config, previewMultiDate, sampleDates, selectedRealCourse]);
+
+    const handleTestDraftToMyself = useCallback(async () => {
+        let copied = false;
+        try {
+            if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+                const htmlBlob = new Blob([previewHtml], { type: 'text/html' });
+                const textBlob = new Blob([previewSubject], { type: 'text/plain' });
+                await navigator.clipboard.write([new ClipboardItem({ 'text/html': htmlBlob, 'text/plain': textBlob })]);
+                copied = true;
+            } else if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(previewHtml);
+                copied = true;
+            }
+        } catch {
+            // Clipboard may be unavailable in restricted contexts
+        }
+
+        let myEmail = '';
+        try {
+            if (typeof supabase?.auth?.getSession === 'function') {
+                const res = await supabase.auth.getSession();
+                myEmail = res?.data?.session?.user?.email ?? '';
+            }
+        } catch {
+            // ignore
+        }
+
+        const mailto = `mailto:${encodeURIComponent(myEmail)}?subject=${encodeURIComponent(`[TEST] ${previewSubject}`)}`;
+        window.open(mailto, '_blank');
+        toast.success(
+            copied
+                ? 'Test HTML copied — paste (Ctrl/Cmd+V) into your email draft'
+                : 'Opened test email draft',
+        );
+    }, [previewHtml, previewSubject]);
 
     const handleTabKeyDown = useCallback((e: React.KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
         let nextIndex: number | null = null;
@@ -590,7 +670,21 @@ export default function EmailsTab({
                                         <Badge tone="neutral" shape="pill">{activeMeta.label}</Badge>
                                     </div>
 
-                                    <div className="flex items-center gap-3">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {activeMeta.kind !== 'survey' && realCourses.length > 0 && (
+                                            <select
+                                                aria-label="Preview with real course"
+                                                value={previewCourseId}
+                                                onChange={e => setPreviewCourseId(e.target.value)}
+                                                className="h-7 max-w-[180px] text-xs bg-surface border border-border-subtle rounded-lg px-2 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-400"
+                                            >
+                                                <option value="">Sample course</option>
+                                                {realCourses.map(c => (
+                                                    <option key={c.id} value={c.id}>{c.name}</option>
+                                                ))}
+                                            </select>
+                                        )}
+
                                         {activeMeta.kind === 'invite' && (
                                             <label className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-primary cursor-pointer select-none transition-colors">
                                                 <input
@@ -602,6 +696,16 @@ export default function EmailsTab({
                                                 <span>Multi-date</span>
                                             </label>
                                         )}
+
+                                        <Button
+                                            variant="secondary"
+                                            size="xs"
+                                            onClick={() => void handleTestDraftToMyself()}
+                                            title="Copy preview HTML and open a test draft addressed to yourself"
+                                        >
+                                            <Send size={11} />
+                                            Test draft
+                                        </Button>
 
                                         <div
                                             role="group"

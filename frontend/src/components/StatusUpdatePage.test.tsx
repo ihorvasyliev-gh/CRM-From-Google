@@ -36,19 +36,19 @@ describe('StatusUpdatePage', () => {
         expect(screen.queryByLabelText(/start month/i)).not.toBeInTheDocument();
     });
 
-    it('validates required fields for working graduates before calling the API', async () => {
+    it('validates required fields for working graduates before calling submit RPC', async () => {
         render(<StatusUpdatePage />);
         fillEmail();
         fireEvent.click(screen.getByRole('button', { name: /yes, i am/i }));
         fireEvent.click(screen.getByRole('button', { name: /send my update/i }));
 
-        // Each missing answer is explained under its own question
+        // Each missing required answer is explained under its own question (Where do you work is optional)
         expect(await screen.findByText(/month and year you started/i)).toBeInTheDocument();
-        expect(screen.getByText(/where you work/i)).toBeInTheDocument();
         expect(screen.getByText(/choose your type of work/i, { selector: 'p' })).toBeInTheDocument();
         expect(screen.getByLabelText(/start month/i)).toHaveAttribute('aria-invalid', 'true');
         expect(screen.getByLabelText(/start month/i)).toHaveFocus();
-        expect(rpc).not.toHaveBeenCalled();
+        expect(rpc).not.toHaveBeenCalledWith('submit_employment_status', expect.anything());
+        expect(rpc).not.toHaveBeenCalledWith('find_employment_students_by_email', expect.anything());
     });
 
     it('does not accept a start month that has not come yet', () => {
@@ -64,9 +64,19 @@ describe('StatusUpdatePage', () => {
 
             expect(screen.getByText(/hasn't started yet/i)).toBeInTheDocument();
             expect(screen.queryByRole('option', { name: '2027' })).not.toBeInTheDocument();
-            expect(rpc).not.toHaveBeenCalled();
+            expect(rpc).not.toHaveBeenCalledWith('submit_employment_status', expect.anything());
         } finally {
             vi.useRealTimers();
+        }
+    });
+
+    it('prefills email from ?email= query parameter', () => {
+        window.history.pushState({}, '', '/status?email=Prefilled@Example.com');
+        try {
+            render(<StatusUpdatePage />);
+            expect(screen.getByLabelText(/your email/i)).toHaveValue('prefilled@example.com');
+        } finally {
+            window.history.pushState({}, '', '/');
         }
     });
 
@@ -99,6 +109,11 @@ describe('StatusUpdatePage', () => {
         expect(screen.getByText('March 2024')).toBeInTheDocument();
         expect(screen.getByText('Type of work')).toBeInTheDocument();
         expect(screen.getByText('Part-time')).toBeInTheDocument();
+
+        // Supports submitting for another family member keeping the same email
+        fireEvent.click(screen.getByRole('button', { name: /submit for another person/i }));
+        expect(screen.getByLabelText(/your email/i)).toHaveValue('anna@example.com');
+        expect(screen.queryByLabelText(/start month/i)).not.toBeInTheDocument();
     });
 
     it.each([
@@ -162,7 +177,7 @@ describe('StatusUpdatePage', () => {
         }));
     });
 
-    it('shows the server message when the email is not found', async () => {
+    it('shows the server message and email fallback when the email is not found', async () => {
         rpc.mockImplementation(async (name: string) => {
             if (name === 'find_employment_students_by_email') return { data: [], error: null };
             return { data: { success: false, message: 'This email address does not match any of our records.' }, error: null };
@@ -174,14 +189,30 @@ describe('StatusUpdatePage', () => {
         fireEvent.click(screen.getByRole('button', { name: /send my update/i }));
 
         expect(await screen.findByRole('alert')).toHaveTextContent(/does not match/i);
+        expect(screen.getByRole('link', { name: /email us your answers instead/i })).toBeInTheDocument();
     });
 
     describe('external list link (/status?list=…)', () => {
         beforeEach(() => window.history.pushState({}, '', '/status?list=list-1'));
         afterEach(() => window.history.pushState({}, '', '/'));
 
+        it('shows an invalid link screen immediately when the list does not exist', async () => {
+            rpc.mockImplementation(async (name: string) => {
+                if (name === 'check_outreach_list_exists') return { data: false, error: null };
+                return { data: null, error: null };
+            });
+
+            render(<StatusUpdatePage />);
+            expect(await screen.findByText(/no longer active/i)).toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: /send my update/i })).not.toBeInTheDocument();
+        });
+
         it('saves the answer to the list only, without looking up CRM students', async () => {
-            rpc.mockResolvedValue({ data: { success: true, message: 'ok', first_name: 'Olga' }, error: null });
+            rpc.mockImplementation(async (name: string) => {
+                if (name === 'check_outreach_list_exists') return { data: true, error: null };
+                if (name === 'submit_outreach_status') return { data: { success: true, message: 'ok', first_name: 'Olga' }, error: null };
+                return { data: null, error: null };
+            });
 
             render(<StatusUpdatePage />);
             expect(screen.getByText('How are things going?')).toBeInTheDocument();
@@ -190,7 +221,7 @@ describe('StatusUpdatePage', () => {
             fireEvent.click(screen.getByRole('button', { name: /send my update/i }));
 
             await waitFor(() => expect(screen.getByText(/thank you, olga/i)).toBeInTheDocument());
-            expect(rpc).toHaveBeenCalledTimes(1);
+            expect(rpc).not.toHaveBeenCalledWith('find_employment_students_by_email', expect.anything());
             expect(rpc).toHaveBeenCalledWith('submit_outreach_status', {
                 p_list_id: 'list-1',
                 p_email: 'olga@example.com',
@@ -202,7 +233,11 @@ describe('StatusUpdatePage', () => {
         });
 
         it('shows the server message when the email is not on the list', async () => {
-            rpc.mockResolvedValue({ data: { success: false, message: 'This email address does not match any of our records.' }, error: null });
+            rpc.mockImplementation(async (name: string) => {
+                if (name === 'check_outreach_list_exists') return { data: true, error: null };
+                if (name === 'submit_outreach_status') return { data: { success: false, message: 'This email address does not match any of our records.' }, error: null };
+                return { data: null, error: null };
+            });
 
             render(<StatusUpdatePage />);
             fillEmail();

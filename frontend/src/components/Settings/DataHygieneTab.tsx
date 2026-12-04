@@ -12,6 +12,8 @@ export default function DataHygieneTab({
     activeSubTab,
     onSubTabChange,
     onDuplicatesCountChange,
+    onOpenStudentDetail,
+    onNavigate,
 }: DataHygieneTabProps) {
     const [duplicatesCount, setDuplicatesCount] = useState<number | undefined>(undefined);
 
@@ -71,11 +73,19 @@ export default function DataHygieneTab({
 
             {/* Keep DuplicateProfilesPanel mounted while viewing other sub-tabs so finished scan results persist */}
             <div className={activeSubTab === 'duplicates' ? undefined : 'hidden'}>
-                <DuplicateProfilesPanel onIssuesCountChange={handleDuplicatesCountChange} />
+                <DuplicateProfilesPanel
+                    onIssuesCountChange={handleDuplicatesCountChange}
+                    onOpenStudentDetail={onOpenStudentDetail}
+                />
             </div>
 
             {activeSubTab === 'unsubscribed' && <EmailOptOutPanel />}
-            {activeSubTab === 'activity' && <ActivityLogPanel />}
+            {activeSubTab === 'activity' && (
+                <ActivityLogPanel
+                    onOpenStudentDetail={onOpenStudentDetail}
+                    onNavigate={onNavigate}
+                />
+            )}
         </div>
     );
 }
