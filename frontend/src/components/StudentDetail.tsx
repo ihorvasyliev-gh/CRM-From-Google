@@ -355,6 +355,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
 
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
     const [mergeModalOpen, setMergeModalOpen] = useState(false);
+    const mergeModalMount = useDialogMount(mergeModalOpen);
     const [busyEnrollmentId, setBusyEnrollmentId] = useState<string | null>(null);
     const [callMarkBusy, setCallMarkBusy] = useState(false);
     const [editingOutcome, setEditingOutcome] = useState<(OutcomeValues & { first_name: string; last_name: string }) | null>(null);
@@ -1672,30 +1673,33 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                     onClose={() => setFlagModalOpen(false)}
                 />
             )}
-            <MergeModal
-                open={mergeModalOpen}
-                student={student}
-                onClose={() => setMergeModalOpen(false)}
-                onSuccess={async (survivingId) => {
-                    if (!survivingId) {
-                        onClose();
-                        return;
-                    }
-                    try {
-                        const updated = await fetchStudent(survivingId);
-                        onStudentUpdated?.(updated);
-                        queryClient.invalidateQueries({ queryKey: studentRecordKey(survivingId) });
-                        queryClient.invalidateQueries({ queryKey: ['enrollments', 'by_student', survivingId] });
-                        queryClient.invalidateQueries({ queryKey: ['outcomes_graduates', 'by_student', survivingId] });
-                        notify({ message: 'Students merged', type: 'success' });
-                    } catch {
-                        onClose();
-                    }
-                }}
-            />
+            {mergeModalMount.mounted && (
+                <MergeModal
+                    key={`merge-${mergeModalMount.key}`}
+                    open={mergeModalOpen}
+                    student={student}
+                    onClose={() => setMergeModalOpen(false)}
+                    onSuccess={async (survivingId) => {
+                        if (!survivingId) {
+                            onClose();
+                            return;
+                        }
+                        try {
+                            const updated = await fetchStudent(survivingId);
+                            onStudentUpdated?.(updated);
+                            queryClient.invalidateQueries({ queryKey: studentRecordKey(survivingId) });
+                            queryClient.invalidateQueries({ queryKey: ['enrollments', 'by_student', survivingId] });
+                            queryClient.invalidateQueries({ queryKey: ['outcomes_graduates', 'by_student', survivingId] });
+                            notify({ message: 'Students merged', type: 'success' });
+                        } catch {
+                            onClose();
+                        }
+                    }}
+                />
+            )}
             {outcomeModalMount.mounted && shownOutcome && (
                 <OutcomeEditModal
-                    key={outcomeModalMount.key}
+                    key={`outcome-${outcomeModalMount.key}`}
                     isOpen={!!editingOutcome}
                     person={shownOutcome}
                     onSave={handleSaveOutcome}

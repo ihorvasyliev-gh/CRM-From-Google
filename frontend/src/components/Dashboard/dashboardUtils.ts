@@ -249,14 +249,20 @@ export function activityTimestampOf(en: DashboardEnrollment): string | null | un
     }
 }
 
+export interface IndexedActivityGroups {
+    groups: ActivityGroup[];
+    byStudent: Map<string, DashboardEnrollment[]>;
+    total: number;
+}
+
 /**
- * Groups enrollments into "student + day" activity entries (newest first), each carrying the
- * student's enrollment history from other days. `search` matches student or course names.
+ * Indexes and sorts all matching activity groups (O(N log N)) without hydrating per-row history.
+ * Pair with `hydrateActivityGroups(indexed, limit)` so expanding "Show more" never re-sorts.
  */
-export function buildActivityGroups(
+export function indexActivityGroups(
     enrollments: DashboardEnrollment[],
-    { filter = 'all', search = '', limit = 50 }: { filter?: ActivityStatusFilter; search?: string; limit?: number } = {},
-): { groups: ActivityGroup[]; total: number } {
+    { filter = 'all', search = '' }: { filter?: ActivityStatusFilter; search?: string } = {},
+): IndexedActivityGroups {
     const byStudent = new Map<string, DashboardEnrollment[]>();
     for (const en of enrollments) {
         if (!en.student_id) continue;
@@ -265,17 +271,19 @@ export function buildActivityGroups(
         else byStudent.set(en.student_id, [en]);
     }
 
-    const time = (en: DashboardEnrollment) => {
-        const ts = activityTimestampOf(en);
-        const t = ts ? new Date(ts).getTime() : 0;
-        return isNaN(t) ? 0 : t;
-    };
-    const source = (filter === 'all' ? enrollments : enrollments.filter(en => en.status === filter))
-        .slice()
-        .sort((a, b) => time(b) - time(a));
+    const filtered = filter === 'all' ? enrollments : enrollments.filter(en => en.status === filter);
+    const keyed = new Array<{ en: DashboardEnrollment; ts: number }>(filtered.length);
+    for (let i = 0; i < filtered.length; i++) {
+        const en = filtered[i];
+        const raw = activityTimestampOf(en);
+        const t = raw ? Date.parse(raw) : 0;
+        keyed[i] = { en, ts: Number.isNaN(t) ? 0 : t };
+    }
+    keyed.sort((a, b) => b.ts - a.ts);
 
     const groupMap = new Map<string, ActivityGroup>();
-    for (const en of source) {
+    for (let i = 0; i < keyed.length; i++) {
+        const en = keyed[i].en;
         const studentId = en.student_id || en.id;
         const { dateKey, dateLabel } = parseSafeDate(activityTimestampOf(en));
         const key = `${studentId}__${dateKey}`;
@@ -295,7 +303,7 @@ export function buildActivityGroups(
         group.enrollments.push(toActivityEnrollment(en));
     }
 
-    let groups = Array.from(groupMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+    let groups = Array.from(groupMap.values()).sort((a, b) => (a.date > b.date ? -1 : a.date < b.date ? 1 : 0));
 
     const q = search.trim().toLowerCase();
     if (q) {
@@ -305,17 +313,26 @@ export function buildActivityGroups(
         );
     }
 
-    const total = groups.length;
-    const visible = groups.slice(0, limit);
+    return { groups, byStudent, total: groups.length };
+}
 
-    for (const group of visible) {
-        const history = byStudent.get(group.studentId) || [];
-        group.isNew = !history.some(en => parseSafeDate(en.created_at).dateKey < group.date);
+/** Hydrates student history & merged pills only for the first `limit` indexed groups. */
+export function hydrateActivityGroups(
+    indexed: IndexedActivityGroups,
+    limit = 50,
+): { groups: ActivityGroup[]; total: number } {
+    const slice = indexed.groups.slice(0, limit);
+    const hydrated: ActivityGroup[] = new Array(slice.length);
+
+    for (let i = 0; i < slice.length; i++) {
+        const src = slice[i];
+        const history = indexed.byStudent.get(src.studentId) || [];
+        const isNew = !history.some(en => parseSafeDate(en.created_at).dateKey < src.date);
 
         const otherDays = new Map<string, { dateLabel: string; enrollments: ActivityEnrollment[] }>();
         for (const en of history) {
             const { dateKey, dateLabel } = parseSafeDate(activityTimestampOf(en));
-            if (dateKey === group.date) continue;
+            if (dateKey === src.date) continue;
             let day = otherDays.get(dateKey);
             if (!day) {
                 day = { dateLabel, enrollments: [] };
@@ -324,16 +341,33 @@ export function buildActivityGroups(
             day.enrollments.push(toActivityEnrollment(en));
         }
 
-        group.previousEnrollments = Array.from(otherDays.keys())
-            .sort((a, b) => b.localeCompare(a))
+        const previousEnrollments = Array.from(otherDays.keys())
+            .sort((a, b) => (a > b ? -1 : a < b ? 1 : 0))
             .flatMap(dKey => {
                 const day = otherDays.get(dKey)!;
                 return mergeCoursePills(day.enrollments).map(en => ({ ...en, dateLabel: day.dateLabel }));
             });
-        group.enrollments = mergeCoursePills(group.enrollments);
+
+        hydrated[i] = {
+            ...src,
+            isNew,
+            enrollments: mergeCoursePills(src.enrollments),
+            previousEnrollments,
+        };
     }
 
-    return { groups: visible, total };
+    return { groups: hydrated, total: indexed.total };
+}
+
+/**
+ * Groups enrollments into "student + day" activity entries (newest first), each carrying the
+ * student's enrollment history from other days. `search` matches student or course names.
+ */
+export function buildActivityGroups(
+    enrollments: DashboardEnrollment[],
+    { filter = 'all', search = '', limit = 50 }: { filter?: ActivityStatusFilter; search?: string; limit?: number } = {},
+): { groups: ActivityGroup[]; total: number } {
+    return hydrateActivityGroups(indexActivityGroups(enrollments, { filter, search }), limit);
 }
 
 // ---------------------------------------------------------------------------

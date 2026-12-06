@@ -115,7 +115,7 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
             dismissible={!saving}
             labelledBy="outcome-edit-title"
             className="z-100 flex items-center justify-center p-4"
-            backdropClassName="bg-background/80 backdrop-blur-xs"
+            backdropClassName="bg-black/45"
             panelClassName="bg-surface rounded-2xl shadow-float border border-border-subtle w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]"
         >
             {/* Header */}

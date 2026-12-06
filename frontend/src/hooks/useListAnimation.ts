@@ -1,20 +1,31 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { useAutoAnimate } from '@formkit/auto-animate/react';
-import autoAnimate, { type AnimationController, type AutoAnimationPlugin } from '@formkit/auto-animate';
+import { useLayoutEffect, useState } from 'react';
+import autoAnimate, { type AutoAnimationPlugin } from '@formkit/auto-animate';
+import { useTabVisible } from '../contexts/TabVisibilityContext';
 
 const EASE_OUT = 'cubic-bezier(0.16, 1, 0.3, 1)';
+const LIST_CONFIG = { duration: 220, easing: EASE_OUT } as const;
 
 /**
  * Put the returned ref on a list's parent: new items fade in, removed ones fade out and the
  * rest slide into their new place instead of jumping. Off with reduced motion (and in jsdom).
  *
- * Always on: auto-animate puts a removed item back for its fade-out and takes it out when the
- * fade ends, and turning it off cancels the fade, so the item would stay (useCardsAnimation
- * takes care of that).
+ * Detaches cleanly when `enabled` is false, when `resetKey` changes (filter/search switch), or
+ * when the surrounding `<Activity>` tab is hidden (avoiding 0×0 FLIP jumps on return).
  */
-export function useListAnimation<T extends HTMLElement>() {
-    const [ref] = useAutoAnimate<T>({ duration: 220, easing: EASE_OUT });
-    return ref;
+export function useListAnimation<T extends HTMLElement>(enabled = true, resetKey?: unknown) {
+    const tabVisible = useTabVisible();
+    const active = enabled && tabVisible;
+    const [list, setList] = useState<T | null>(null);
+
+    useLayoutEffect(() => {
+        if (!list || !active) return;
+        const ctl = autoAnimate(list, LIST_CONFIG);
+        return () => {
+            ctl.destroy?.();
+        };
+    }, [list, active, resetKey]);
+
+    return setList;
 }
 
 /**
@@ -34,14 +45,16 @@ const boardCardMotion: AutoAnimationPlugin = (el, action, oldCoords, newCoords) 
 };
 
 /**
- * useListAnimation for a board column, with the board's own card motion; none while `enabled` is
- * false. A new `resetKey` (other filters, a new search) swaps the cards at once instead: a filter
- * is not a move, and measuring every card for it (auto-animate does, even with the motion off)
- * plus the old cards fading out over the new ones made each search result arrive with a stall.
+ * useListAnimation for a board column, with the board's own card motion; never attaches
+ * auto-animate observers while `enabled` is false (virtualized/collapsed/large columns) or
+ * while the board `<Activity>` tab is hidden. A new `resetKey` (other filters, a new search)
+ * detaches and re-attaches cleanly so filter results arrive without stale-element stalls.
  */
 export function useCardsAnimation<T extends HTMLElement>(enabled: boolean, resetKey?: unknown) {
-    // Cards fading out. Turning the motion off cancels their fade, and a card whose fade was
-    // cancelled is never taken out: it stayed in the column over the others, at full opacity.
+    const tabVisible = useTabVisible();
+    const active = enabled && tabVisible;
+    // Cards fading out. Destroying the controller cancels their fade, and a card whose fade was
+    // cancelled is never taken out by auto-animate — clean them up explicitly on teardown.
     const [{ motion, leaving }] = useState(() => {
         const leaving = new Set<Element>();
         const motion: AutoAnimationPlugin = (el, action, oldCoords, newCoords) => {
@@ -54,32 +67,19 @@ export function useCardsAnimation<T extends HTMLElement>(enabled: boolean, reset
         return { motion, leaving };
     });
     const [list, setList] = useState<T | null>(null);
-    const controller = useRef<AnimationController | null>(null);
+
     // Layout effects run before auto-animate hears of the rendered changes (a microtask later).
-    // On a new resetKey it is detached first, which drops the changes unseen, and attached again
-    // for the moves that follow.
+    // When `active` turns false or `resetKey` changes, cleanup detaches observers and removes
+    // any mid-fade clones immediately so nothing lingers or stalls.
     useLayoutEffect(() => {
-        if (!list) return;
+        if (!list || !active) return;
         const ctl = autoAnimate(list, motion);
-        controller.current = ctl;
         return () => {
             ctl.destroy?.();
-            controller.current = null;
             leaving.forEach(card => card.remove());
             leaving.clear();
         };
-    }, [list, motion, leaving, resetKey]);
-    // The cards a render removes while turning the motion off go at once; the ones still fading go here
-    useLayoutEffect(() => {
-        const ctl = controller.current;
-        if (!ctl) return;
-        if (enabled) {
-            ctl.enable();
-        } else {
-            ctl.disable();
-            leaving.forEach(card => card.remove());
-            leaving.clear();
-        }
-    }, [enabled, list, leaving, resetKey]);
+    }, [list, active, motion, leaving, resetKey]);
+
     return setList;
 }

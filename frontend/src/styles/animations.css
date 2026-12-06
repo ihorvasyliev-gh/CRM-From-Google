@@ -52,9 +52,7 @@
 }
 
 @utility card-hover {
-  transition:
-    transform 0.3s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   @media (hover: hover) and (pointer: fine) {
     &:hover {
       transform: translateY(-2px);
@@ -71,12 +69,22 @@
     transform 0.2s cubic-bezier(0.16, 1, 0.3, 1),
     opacity 0.2s cubic-bezier(0.16, 1, 0.3, 1),
     background-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @utility animate-pulse-timer {
-  animation: pulse-timer 1.2s ease-in-out 3;
+  /* Composited ring via ::before (leaves ::after free for .hit-area) so zero box-shadow repaints run */
+  position: relative;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
+    border: 2px solid currentColor;
+    pointer-events: none;
+    opacity: 0;
+    animation: pulse-timer 1.2s ease-in-out 3;
+  }
 }
 
 @utility animate-ping-few {
@@ -175,14 +183,16 @@
     }
   }
 
-  /* Pulses a ring, not the text, so the countdown stays readable mid-pulse */
+  /* Pulses a composited ring via opacity/transform, leaving the countdown readable mid-pulse */
   @keyframes pulse-timer {
     0%,
     100% {
-      box-shadow: 0 0 0 0 color-mix(in oklch, currentColor 0%, transparent);
+      opacity: 0;
+      transform: scale(0.96);
     }
     50% {
-      box-shadow: 0 0 0 3px color-mix(in oklch, currentColor 35%, transparent);
+      opacity: 0.4;
+      transform: scale(1.06);
     }
   }
 

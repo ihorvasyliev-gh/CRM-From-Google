@@ -244,7 +244,7 @@ export default function EditorToolbar({ editor, textStyle }: { editor: Editor; t
     };
 
     return (
-        <div className="sticky top-0 z-10 rounded-t-xl border-b border-border-subtle bg-surface-elevated/80 backdrop-blur-sm">
+        <div className="sticky top-0 z-10 rounded-t-xl border-b border-border-subtle bg-surface-elevated">
             <div className="flex flex-wrap items-center gap-0.5 px-1.5 py-1.5" role="toolbar" aria-label="Formatting">
                 <Btn label="Undo (Ctrl+Z)" disabled={!s.canUndo} onClick={() => chain().undo().run()}><Undo2 size={15} /></Btn>
                 <Btn label="Redo (Ctrl+Shift+Z)" disabled={!s.canRedo} onClick={() => chain().redo().run()}><Redo2 size={15} /></Btn>

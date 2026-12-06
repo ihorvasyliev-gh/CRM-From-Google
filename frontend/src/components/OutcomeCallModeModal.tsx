@@ -368,7 +368,7 @@ export default function OutcomeCallModeModal({
             dismissible={!busyAction}
             labelledBy="call-mode-title"
             className="z-100 flex items-end sm:items-center justify-center p-0 sm:p-4"
-            backdropClassName="bg-background/80 backdrop-blur-xs"
+            backdropClassName="bg-black/45"
             panelClassName="bg-surface rounded-t-3xl sm:rounded-2xl shadow-float border border-border-subtle w-full max-w-lg overflow-hidden flex flex-col max-h-[92vh]"
         >
             {/* Header */}

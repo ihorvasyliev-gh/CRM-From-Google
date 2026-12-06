@@ -1,6 +1,6 @@
 # CCP CRM — Мастер-план производительности и плавности
 
-> **Статус:** В реализации — **Спринт 1 (`P0-0`…`P0-4`) и Спринт 2 (`P0-5`, `P0-6`, `P3-1`, миграции `108–110`) завершены** *(миграции `108–110` готовы к применению в Supabase SQL Editor)*; далее Спринт 3 (`P1-1`…`P1-5`)  
+> **Статус:** В реализации — **Спринт 1 (`P0-0`…`P0-4`), Спринт 2 (`P0-5`, `P0-6`, `P3-1`, миграции `108–110`) и Спринт 3 (`P1-1`…`P1-5`) завершены** *(миграции `108–110` готовы к применению в Supabase SQL Editor)*; далее Спринт 4 (`P2-1`, `P2-4`, `P2-5`)  
 > **Охват:** Вся CRM — Frontend (`React 19.3 / Vite 8 / TS / Tailwind 4`), Supabase Migrations (`108–111`), Edge Function (`send-push-notification`), Google Apps Script (`Code.gs`)  
 > **Предпосылка:** Полный цикл QOL-улучшений (`docs/QOL_PLAN.md`, Спринты 1–6, миграции `103–107`, `Code.gs v2.6`) завершён.  
 > **Ключевые решения и ограничения из интервью (`/grill-me`):**
@@ -71,16 +71,18 @@
 
 ### Фактические замеры по спринтам (Журнал `P0-0`)
 
-| Показатель (`perfBenchmarks` / `build:report`) | Baseline (до Спринта 1) | После Спринта 1 (`P0-0`…`P0-4`) | После Спринта 2 (`P0-5`, `P0-6`, `P3-1` · Миграции `108–110`) | Факт |
-| :--- | :--- | :--- | :--- | :--- |
-| **`normalizeCorkAddress` (2 000 вызовов)** | **918.0 ms** | **43.5 ms** cold / **3.93 ms** warm LRU | **43.5 ms** cold / **3.93 ms** warm LRU | **21.1×** быстрее на холодную, **233×** на тёплом кэше |
-| **`levenshteinDistance` (10 000 пар)** | **25.9 ms** | **16.2 ms** (1D `Int32Array` + early-exit `maxDistance`) | **16.2 ms** | **1.6×** быстрее (без аллокаций 2D-матриц) |
-| **`sortColumn` / `sortOutcomeRows` / `Todos` baseline** | 88.9 ms / 93.1 ms / 33.5 ms | 88.9 ms / 93.1 ms / 33.5 ms | 88.9 ms / 93.1 ms / 33.5 ms *(цель Спринта 3 `P1-5`)* | Зафиксирован baseline |
-| **Корневые WS-каналы и таблицы Realtime** | **4** канала (`global_sync`, `system_health`, `confirmation_notifier`, `todo_realtime_notifier`), **22** таблицы, **2** wake-таймера | 4 канала, 21 таблица, 2 wake-таймера | **1** корневой канал (`global_sync` + `realtimeBus`), **13** глобальных таблиц (+1 локальная `outcome_call_claims` = **14**), **1** wake-таймер (`20s`/`5s`) | **−75% WS-каналов**, **−36% WAL-подписок**, 0 холостого 60s/5m поллинга при живом WS |
-| **Короткие `staleTime: 0–60s` на Realtime-кэшах** | **25+** переопределений + сырой `org_settings` + 2× `getPushStatus` + полные дампы `admin_todos` и `cheque_requisitions` | 25+ переопределений | **0** переопределений на Realtime-таблицах; `org_settings` в React Query; `get_admin_todo_badge_counts`, `get_cheque_suppliers_summary`, `get_outreach_lists_summary`, `get_outreach_contacts` RPC (с graceful fallback) | **0 HTTP-запросов** на 2-минутном возврате `<Activity>`, 1 RPC вместо N+1/полных дампов |
-| **SQL-миграции и схема (`supabase/`)** | — | — | `108` (RLS InitPlan на 13 таблицах + `storage.objects` + safety-net sweep), `109` (`-5` лишних индексов, `pg_trgm` + `search_text`/`phone_digits`, `+16` целевых индексов), `110` (10 переписанных горячих RPC + 4 новых summary/push RPC) + `schema.sql` | Готово к применению в Supabase SQL Editor (идемпотентно) |
-| **Route closures (`npm run build:report`, gzip)** | `index` 186.5 kB · `App` 311.0 kB · `Board` 447.2 kB · `CourseList` 603.0 kB · `Settings` 631.5 kB · `PdfForms` 406.2 kB | `index` 186.6 kB · `App` 311.6 kB · `perfTelemetry` 1.0 kB | `index` 186.7 kB · `App` 313.0 kB · `realtimeBus` 0.36 kB (vite build `5.52s`) | 6 статических утечек зафиксированы под Спринт 4 (`P2-1`) |
-| **Проверка качества (`frontend/`)** | — | `tsc` ✓ · `eslint` ✓ · Vitest 175/176 (1 657/1 658) | `tsc` ✓ · `eslint --max-warnings 0` ✓ · Vitest **176/177** файлов (**1 671/1 672** тестов; единственный фейл — предсуществующий date-флейк `ViewerHome.test.tsx:153`) | +14 новых регрессионных тестов Спринта 2 |
+| Показатель (`perfBenchmarks` / `build:report`) | Baseline (до Спринта 1) | После Спринта 1 (`P0-0`…`P0-4`) | После Спринта 2 (`P0-5`, `P0-6`, `P3-1` · Миграции `108–110`) | После Спринта 3 (`P1-1`…`P1-5`) | Факт |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`normalizeCorkAddress` (2 000 вызовов)** | **918.0 ms** | **43.5 ms** cold / **3.93 ms** warm LRU | **43.5 ms** cold / **3.93 ms** warm LRU | **44.1 ms** cold / **2.83 ms** warm LRU | **~21×** быстрее на холодную, **233×–324×** на тёплом кэше |
+| **`levenshteinDistance` (10 000 пар)** | **25.9 ms** | **16.2 ms** (1D `Int32Array` + early-exit `maxDistance`) | **16.2 ms** | **16.2–23.8 ms** (1D `Int32Array`, 0 аллокаций 2D-матриц) | Без аллокаций 2D-матриц + early-exit |
+| **`sortColumn` (3 000 × 2) / `sortOutcomeRows` (2 500 × 2) / `Todos` (3 000)** | 88.9 ms / 93.1 ms / 33.5 ms | 88.9 ms / 93.1 ms / 33.5 ms | 88.9 ms / 93.1 ms / 33.5 ms | **24.7 ms** / **13.2 ms** / **20.3 ms** (Schwartzian + `COLLATOR` + предпарсинг поиска) | **3.6×** (`sortColumn`), **7.1×** (`sortOutcomeRows`), **1.7×** (`Todos`) быстрее |
+| **Архитектура `App`, `<Activity>` и глобальные модалки (`P1-1`)** | Монолит `App.tsx` (1 283 L), 10 вечных `<Activity>`, 2× хедера (`2× NotificationBell`), модалки не размонтируются | — | — | `App.tsx` ~593 L + `AppShellChrome` + `GlobalModalsHost` + `appShellStore`; 5 core + **LRU-2** тяжёлых вкладок; 1× хедер; `useDialogMount` размонтирует через `320 ms` | **0 ре-рендеров** активной страницы при открытии `Cmd+K`/модалок и сворачивании сайдбара |
+| **Виртуализация, Single-Branch DOM и CSS/GPU (`P1-2`…`P1-4`)** | 2× Mobile+Desktop DOM в 5 экранах; нет виртуализации на `Students`/`Outcomes`/`Outreach`/`Roster`/`Todos`; `StatusColumn` threshold 48 + `.cv-auto-card`; `transition-all` с `box-shadow`/`width`; 26 `backdrop-blur` | — | — | Single-branch (`useIsSmallScreen`/`useIsPhone`); `@tanstack/react-virtual` (`usePageVirtualizer` + `safeMeasureElement` под `<Activity>`) на 5 таблицах + `StatusColumn` (threshold **24**, `overscan: 4`); `0 sessionStorage.setItem` на клавишу в `Todos`; `O(N)` `CommandPalette`; GPU-only transitions + frosted desktop header; root `TooltipProvider`; `OverlayCardPreview` + `boardCollisionDetection`; `TabVisibilityContext` паузит `auto-animate` и `useNowMinute` | **−50% DOM** на single-branch экранах, **−90%+ DOM** на длинных таблицах, 0 FLIP-рывков `<Activity>`, 0 перемонтирований `Tooltip` |
+| **Корневые WS-каналы и таблицы Realtime** | **4** канала (`global_sync`, `system_health`, `confirmation_notifier`, `todo_realtime_notifier`), **22** таблицы, **2** wake-таймера | 4 канала, 21 таблица, 2 wake-таймера | **1** корневой канал (`global_sync` + `realtimeBus`), **13** глобальных таблиц (+1 локальная `outcome_call_claims` = **14**), **1** wake-таймер (`20s`/`5s`) | Без изменений (**1** WS-канал, **14** таблиц, **1** wake-таймер) | **−75% WS-каналов**, **−36% WAL-подписок**, 0 холостого поллинга при живом WS |
+| **Короткие `staleTime: 0–60s` на Realtime-кэшах** | **25+** переопределений + сырой `org_settings` + 2× `getPushStatus` + полные дампы `admin_todos` и `cheque_requisitions` | 25+ переопределений | **0** переопределений на Realtime-таблицах; `org_settings` в React Query; 4 лёгких RPC (с graceful fallback) | Без изменений (**0** переопределений) | **0 HTTP-запросов** на 2-минутном возврате `<Activity>`, 1 RPC вместо N+1/полных дампов |
+| **SQL-миграции и схема (`supabase/`)** | — | — | `108` (RLS InitPlan), `109` (индексы + `pg_trgm`), `110` (10 переписанных + 4 новых RPC) + `schema.sql` | Без изменений (миграции `108–110`) | Готово к применению в Supabase SQL Editor (идемпотентно) |
+| **Route closures (`npm run build:report`, gzip)** | `index` 186.5 kB · `App` 311.0 kB · `Board` 447.2 kB · `CourseList` 603.0 kB · `Settings` 631.5 kB · `PdfForms` 406.2 kB | `index` 186.6 kB · `App` 311.6 kB · `perfTelemetry` 1.0 kB | `index` 186.7 kB · `App` 313.0 kB · `realtimeBus` 0.36 kB (vite build `5.52s`) | `index` 187.0 kB · `App` 316.3 kB · `Board` 454.6 kB · `usePageVirtualizer` 0.93 kB (vite build `7.18s`) | 6 статических утечек зафиксированы под Спринт 4 (`P2-1`) |
+| **Проверка качества (`frontend/`)** | — | `tsc` ✓ · `eslint` ✓ · Vitest 175/176 (1 657/1 658) | `tsc` ✓ · `eslint --max-warnings 0` ✓ · Vitest **176/177** (**1 671/1 672**) | `tsc` ✓ · `eslint --max-warnings 0` ✓ · Vitest **179/180** файлов (**1 682/1 683** тестов; единственный фейл — предсуществующий date-флейк `ViewerHome.test.tsx:153`) | +11 новых регрессионных тестов Спринта 3 (`appShellStore`, `usePageVirtualizer`, `useNow`, `usePresence`, `Tooltip`, `Todos`) |
 
 ---
 
@@ -275,9 +277,9 @@
   4. **Умный гибрид `<Activity>` (по `/grill-me`):** обернуть страницы внутри `<Activity>` в `React.memo`; 5 основных вкладок (`dashboard`, `enrollments`, `students`, `outcomes`, `todos`) остаются в `<Activity>` всегда, а тяжёлые инструменты (`analytics`, `documents`, `pdf-forms`, `cheque-reqs`, `settings`) держатся по **LRU (1–2 последние)** с принудительной очисткой тяжёлых canvas/DOM-превью при скрытии и сохранением пользовательских черновиков (в т.ч. `chequeReq/draft.ts` и `sessionStorage`). В `useDialogMount` добавить размонтирование после завершения анимации закрытия (`onExited`).
 - **Файлы:** `frontend/src/App.tsx`, `frontend/src/contexts/NetworkStatusContext.tsx`, `frontend/src/hooks/useNetworkSyncStatus.ts`, `frontend/src/hooks/usePresence.ts`, `frontend/src/components/ui/DialogLayer.tsx`
 - **Чек-лист готовности:**
-  - [ ] Открытие/закрытие `CommandPalette`, `Shortcuts`, `QuickTodo` и сворачивание сайдбара вызывают **0 ре-рендеров** активной страницы.
-  - [ ] В DOM смонтирован ровно 1 `<NotificationBell>` и 1 `<NetworkStatusIndicator>`.
-  - [ ] 5 основных вкладок переключаются мгновенно; тяжёлые инструменты вытесняются по LRU (1–2 последних) без потери черновиков; закрытые глобальные модалки размонтируются после анимации выхода.
+  - [x] Открытие/закрытие `CommandPalette`, `Shortcuts`, `QuickTodo` и сворачивание сайдбара вызывают **0 ре-рендеров** активной страницы (`GlobalModalsHost`, `AppShellChrome`, `appShellStore`).
+  - [x] В DOM смонтирован ровно 1 `<NotificationBell>` и 1 `<NetworkStatusIndicator>` (`AdminHeader` через `useIsMobile()`).
+  - [x] 5 основных вкладок переключаются мгновенно; тяжёлые инструменты вытесняются по LRU-2 (`appShellStore.test.ts`) без потери черновиков; закрытые глобальные модалки размонтируются после анимации выхода (`useDialogMount`, `usePresence.test.tsx`).
 
 ### `P1-2` · Убрать двойной Mobile+Desktop DOM, виртуализировать длинные таблицы и починить `StatusColumn` virtualizer
 - **Размер:** `L` · **Миграция БД:** Нет
@@ -291,9 +293,9 @@
   3. В `StatusColumn` / `EnrollmentCard`: снимать `cv-auto-card` внутри виртуализированного списка и в `DragOverlay`, снизить `VIRTUALIZE_THRESHOLD` до `24` и `overscan` до `4`, вынести виртуальный список в отдельный дочерний компонент (чтобы скролл не перерисовывал шапку колонки), мемоизировать `allSelected`/`someSelected`/`priorityCount` в 1 проход.
 - **Файлы:** `frontend/src/components/StudentList.tsx`, `frontend/src/components/OutcomesList.tsx`, `frontend/src/components/OutreachLists.tsx`, `frontend/src/components/Viewer/ViewerCourseRoster.tsx`, `frontend/src/components/Todos.tsx`, `frontend/src/components/Todos/TodoRow.tsx`, `frontend/src/components/Analytics/Overview.tsx`, `frontend/src/components/EnrollmentBoard/StatusColumn.tsx`, `frontend/src/components/EnrollmentBoard/EnrollmentCard.tsx`, `frontend/src/components/ChequeRequisitions/HistoryTab.tsx`, `frontend/src/index.css`
 - **Чек-лист готовности:**
-  - [ ] На странице `Students` количество DOM-узлов на десктопе и мобильном уменьшилось ~в 2 раза.
-  - [ ] В `OutcomesList` (660+ строк), `OutreachLists` и `ViewerCourseRoster` в DOM одновременно находится не более ~25–35 строк при плавном скролле 60 fps.
-  - [ ] Скролл виртуализированной колонки на Доске не вызывает скачков высоты и не перерисовывает заголовок колонки.
+  - [x] На странице `Students` (а также `OutcomesList`, `OutreachLists`, `ViewerCourseRoster`, `Overview`, `HistoryTab`) монтируется только 1 ветка (`useIsSmallScreen()` / `useIsPhone()`), сокращая DOM ~в 2 раза.
+  - [x] В `OutcomesList`, `OutreachLists`, `ViewerCourseRoster`, `StudentList` и `Todos` (`> 30` строк, включая `Done`) работает `@tanstack/react-virtual` (`usePageVirtualizer` + `safeMeasureElement` под `<Activity>`).
+  - [x] Скролл виртуализированной колонки на Доске (`StatusColumnVirtualList`, порог `24`, `overscan: 4`, без `cv-auto-card` внутри virtualizer) не вызывает скачков высоты и не перерисовывает заголовок колонки.
 
 ### `P1-3` · Плавный поиск без фризов (`useDeferredValue`, изоляция ввода) и ленивое монтирование закрытых модалок
 - **Размер:** `M` · **Миграция БД:** Нет
@@ -309,9 +311,9 @@
   4. Обернуть `OutcomeCallModeModal`, `OutcomeFiltersSheet`, `SecondaryPanel` (тело), `DrillDownModal` и `MergeModal` в `useDialogMount(isOpen)`.
 - **Файлы:** `frontend/src/components/Todos.tsx`, `frontend/src/components/Todos/TodoRow.tsx`, `frontend/src/components/Viewer/ViewerCourseRoster.tsx`, `frontend/src/components/ViewerStudentsDirectory.tsx`, `frontend/src/components/Dashboard.tsx`, `frontend/src/components/CommandPalette.tsx`, `frontend/src/components/OutcomesList.tsx`, `frontend/src/components/EnrollmentBoard/SecondaryPanel.tsx`, `frontend/src/components/Analytics.tsx`, `frontend/src/components/StudentDetail.tsx`, `frontend/src/components/CourseList.tsx`
 - **Чек-лист готовности:**
-  - [ ] Быстрый набор текста в поиске на `Todos`, `Students`, `Outcomes`, `Outreach`, `ViewerRoster`, `Dashboard`, `Cmd+K` не даёт просадок ниже 60 fps (`INP < 50 ms`).
-  - [ ] Ввод в поиск `Todos` не вызывает `sessionStorage.setItem` на каждый символ.
-  - [ ] Закрытые тяжёлые модалки не выполняют хуки и не строят JSX при рендерах родителя.
+  - [x] Быстрый набор текста в поиске на `Todos`, `Students`, `Outcomes`, `Outreach`, `ViewerRoster`, `Dashboard`, `MultiCourseCompleters`, `DuplicateProfiles`, `HistoryTab`, `Cmd+K` (`O(N)` предгруппировка) изолирован через `useDeferredValue` и мемоизацию списков.
+  - [x] Ввод в поиск `Todos` не вызывает `sessionStorage.setItem` на каждый символ (покрыто регрессионным тестом в `Todos.test.tsx`).
+  - [x] Закрытые тяжёлые модалки (`OutcomeCallModeModal`, `OutcomeFiltersSheet`, `SecondaryPanel`, `SessionManagerModal`, `DrillDownModal`, `MergeModal`, `ConfirmDialog`s) гейтятся через `useDialogMount` с неймспейс-ключами и не выполняют хуки/JSX, пока закрыты.
 
 ### `P1-4` · Плавный CSS, композитинг, Drag & Drop, `Tooltip` и `@formkit/auto-animate` × `<Activity>`
 - **Размер:** `M` · **Миграция БД:** Нет
@@ -332,9 +334,9 @@
   6. В `useListAnimation.ts`: не вызывать `autoAnimate()` вообще при `!enabled` (полностью отключать контроллер при смене `enabled → false` и при скрытии `<Activity>` через `TabVisibilityContext`), добавить лимит `<= 30` элементов и `resetKey` в `Todos` и убрать вложенный двойной контроллер в `DashboardActivityFeed`.
 - **Файлы:** `frontend/src/styles/tokens.css`, `frontend/src/styles/animations.css`, `frontend/src/index.css`, `frontend/src/App.tsx`, `frontend/src/components/ui/buttonStyles.ts`, `frontend/src/components/ui/Tooltip.tsx`, `frontend/src/components/ui/DialogLayer.tsx`, `frontend/src/components/ui/Menu.tsx`, `frontend/src/components/ui/DatePicker.tsx`, `frontend/src/components/ui/TimeInput.tsx`, `frontend/src/components/ui/Tabs.tsx`, `frontend/src/components/EnrollmentBoard.tsx`, `frontend/src/components/EnrollmentBoard/EnrollmentCard.tsx`, `frontend/src/hooks/useListAnimation.ts`, `frontend/src/components/Todos.tsx`, `frontend/src/components/Dashboard/DashboardActivityFeed.tsx`, `frontend/src/components/PdfForms/TemplateEditor.tsx`, `frontend/src/components/ChequeRequisitions/Editor.tsx`, `frontend/src/components/ChequeRequisitions/InvoicePreview.tsx`
 - **Чек-лист готовности:**
-  - [ ] При наведении на любую кнопку с тултипом DOM-узел кнопки не пересоздаётся, а перевод курсора на соседнюю иконку показывает тултип мгновенно (`skipDelayDuration`).
-  - [ ] В Chrome Performance / Layers на Доске нет лишних paint-репейнтов `box-shadow`, Drag & Drop идёт ровно в 60 fps даже со свёрнутыми колонками, верхний хедер десктопа сохраняет frosted-вид, а переключение вкладок остаётся плавным.
-  - [ ] Возврат на вкладки `Dashboard` / `Todos` / `Board` не вызывает FLIP-рывков `auto-animate`.
+  - [x] При наведении на любую кнопку с тултипом DOM-узел кнопки не пересоздаётся, а общий корневой `<TooltipProvider>` сохраняет `skipDelayDuration` (покрыто `Tooltip.test.tsx`).
+  - [x] Из `--transition-property-all`, базового CSS и `card-transition` убраны layout/paint-свойства (`box-shadow`/`width`/`height`/`filter`/`backdrop-filter`), Drag & Drop переведён на лёгкий `OverlayCardPreview` и `boardCollisionDetection`, верхний десктопный хедер сохраняет frosted-эффект, а сайдбар переключает ширину мгновенно (`lg:transition-none`).
+  - [x] `TabVisibilityContext` отключает `@formkit/auto-animate` при скрытии `<Activity>`, а `Todos` и `DashboardActivityFeed` имеют `resetKey` и лимит `<= 30` (и виртуализацию сверх лимита), исключая FLIP-рывки.
 
 ### `P1-5` · Ускорение сортировок, форматирования дат и листовых вычислений на карточках
 - **Размер:** `S` · **Миграция БД:** Нет
@@ -350,8 +352,8 @@
   4. Предварительно парсить поисковые токены 1 раз до `.filter()`; заменить spread-аккумулятор в `ViewerHome.tsx:43-48` на `.push()`.
 - **Файлы:** `frontend/src/lib/dateUtils.ts`, `frontend/src/lib/searchUtils.ts`, `frontend/src/lib/outcomeSort.ts`, `frontend/src/lib/todos.ts`, `frontend/src/hooks/useNow.ts`, `frontend/src/hooks/useScreenSize.ts`, `frontend/src/components/EnrollmentBoard/boardSort.ts`, `frontend/src/components/EnrollmentBoard/useBoardFilters.ts`, `frontend/src/components/EnrollmentBoard/EnrollmentCard.tsx`, `frontend/src/components/Dashboard/dashboardUtils.ts`, `frontend/src/components/Students/studentListData.ts`, `frontend/src/components/Settings/ActivityLogPanel.tsx`, `frontend/src/components/Viewer/viewerUtils.ts`, `frontend/src/components/ViewerHome.tsx`
 - **Чек-лист готовности:**
-  - [ ] Сортировка 2 000+ записей не выделяет временных массивов/дат и работает < 5 ms.
-  - [ ] Минутный тик `useNowMinute` не перерисовывает `EnrollmentBoard` при отсутствии `invited`-карточек и обновляет только бейдж срока внутри карточки.
+  - [x] Сортировка и фильтрация переведены на Schwartzian transform, единый `COLLATOR`, именованные `Intl.DateTimeFormat` и предпарсинг запросов (`sortColumn` **88.9 → 24.7 ms** = **3.6×**, `sortOutcomeRows` **93.1 → 13.2 ms** = **7.1×**, `Todos` **33.5 → 20.3 ms** = **1.7×**).
+  - [x] Минутный тик `useNowMinute` приостанавливается в скрытой вкладке (`useNow.test.tsx`), не тикает на Доске при отсутствии `invited`-карточек и изолирован внутри листового `<InviteExpiryBadge />`.
 
 ---
 

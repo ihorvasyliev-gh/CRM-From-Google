@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useCallback, useRef, startTransition } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, Calendar, Globe, GraduationCap, Mail, RotateCcw, X } from 'lucide-react';
-import { DndContext, DragEndEvent, DragStartEvent, DragOverlay, closestCenter, KeyboardSensor, MouseSensor, useSensor, useSensors, MeasuringStrategy, defaultDropAnimationSideEffects } from '@dnd-kit/core';
+import { DndContext, DragEndEvent, DragStartEvent, DragOverlay, closestCenter, pointerWithin, rectIntersection, type CollisionDetection, KeyboardSensor, MouseSensor, useSensor, useSensors, MeasuringStrategy, defaultDropAnimationSideEffects } from '@dnd-kit/core';
 import { supabase } from '../lib/supabase';
 import { usePersistentState } from '../hooks/usePersistentState';
 
@@ -47,6 +47,15 @@ import { useBoardFilters } from './EnrollmentBoard/useBoardFilters';
 
 const EMPTY_FLAGS: import('../lib/types').StudentFlag[] = [];
 const EMPTY_ITEMS: EnrollmentRow[] = [];
+
+/** Prefer the column directly under the pointer so narrow w-11 collapsed columns never steal drops. */
+const boardCollisionDetection: CollisionDetection = (args) => {
+    const pointerCollisions = pointerWithin(args);
+    if (pointerCollisions.length > 0) return pointerCollisions;
+    const intersecting = rectIntersection(args);
+    if (intersecting.length > 0) return intersecting;
+    return closestCenter(args);
+};
 const isPipelineList = (v: unknown): v is EnrollmentStatus[] =>
     Array.isArray(v) && v.every(item => (PIPELINE_STATUSES as readonly unknown[]).includes(item));
 const EMPTY_COMPLETED_COURSES: Array<{id: string, name: string}> = [];
@@ -577,6 +586,9 @@ export default function EnrollmentBoard({
     const flagTarget = useLastPresent(flagModalTarget);
     // The others keep what they showed while they animate out
     const enrollModalMount = useDialogMount(enrollModalOpen);
+    const secondaryPanelMount = useDialogMount(showSecondary);
+    const sessionManagerMount = useDialogMount(!!sessionManagerTarget);
+    const shownSessionManager = useLastPresent(sessionManagerTarget);
     const shownDetail = useLastPresent(detailStudent);
     const shownMove = useLastPresent(confirmMoveTarget);
     const shownBulkMove = useLastPresent(bulkConfirmMoveTarget);
@@ -987,7 +999,7 @@ export default function EnrollmentBoard({
             ) : (
                 <DndContext
                     sensors={sensors}
-                    collisionDetection={closestCenter}
+                    collisionDetection={boardCollisionDetection}
                     onDragStart={handleDragStart}
                     onDragEnd={handleDragEnd}
                     onDragCancel={handleDragCancel}
@@ -1115,21 +1127,24 @@ export default function EnrollmentBoard({
 
             {bulkActionBar}
 
-            <SecondaryPanel
-                open={showSecondary}
-                onClose={() => setShowSecondary(false)}
-                byStatus={byStatus}
-                loading={!enrollmentsHook.complete}
-                optedOutEmails={optedOutEmails}
-                // Back to the queue; the toast that follows offers Undo
-                onRestore={e => updateStatus(e.id, 'requested')}
-                onDelete={setDeleteTarget}
-                onShowDetail={handleShowDetail}
-                onCopyEmails={bulkActions.handleCopyEmails}
-                onUpdateNote={handleUpdateNote}
-                onRestoreMany={items => bulkActions.bulkRestoreIds(items.map(e => e.id))}
-                onDeleteMany={items => bulkActions.bulkDeleteIds(items.map(e => e.id))}
-            />
+            {secondaryPanelMount.mounted && (
+                <SecondaryPanel
+                    key={`secondary-${secondaryPanelMount.key}`}
+                    open={showSecondary}
+                    onClose={() => setShowSecondary(false)}
+                    byStatus={byStatus}
+                    loading={!enrollmentsHook.complete}
+                    optedOutEmails={optedOutEmails}
+                    // Back to the queue; the toast that follows offers Undo
+                    onRestore={e => updateStatus(e.id, 'requested')}
+                    onDelete={setDeleteTarget}
+                    onShowDetail={handleShowDetail}
+                    onCopyEmails={bulkActions.handleCopyEmails}
+                    onUpdateNote={handleUpdateNote}
+                    onRestoreMany={items => bulkActions.bulkRestoreIds(items.map(e => e.id))}
+                    onDeleteMany={items => bulkActions.bulkDeleteIds(items.map(e => e.id))}
+                />
+            )}
 
             {/* Modals go here */}
             <InviteDateModal inviteFlow={inviteFlow} optedOutEmails={optedOutEmails} />
@@ -1150,7 +1165,7 @@ export default function EnrollmentBoard({
 
             {enrollModalMount.mounted && (
                 <EnrollmentModal
-                    key={enrollModalMount.key}
+                    key={`enroll-${enrollModalMount.key}`}
                     open={enrollModalOpen}
                     preselectedStudentId={enrollStudentId}
                     // "Add" on a board filtered to a course starts with that course (and language/date)
@@ -1169,15 +1184,18 @@ export default function EnrollmentBoard({
                 />
             )}
 
-            <SessionManagerModal
-                open={!!sessionManagerTarget}
-                courseId={sessionManagerTarget?.courseId ?? null}
-                courseName={sessionManagerTarget?.courseName ?? ''}
-                maxCapacity={sessionManagerTarget?.maxCapacity ?? null}
-                initialDate={sessionManagerTarget?.date ?? null}
-                enrollments={enrollments}
-                onClose={() => setSessionManagerTarget(null)}
-            />
+            {sessionManagerMount.mounted && (
+                <SessionManagerModal
+                    key={`session-${sessionManagerMount.key}`}
+                    open={!!sessionManagerTarget}
+                    courseId={shownSessionManager?.courseId ?? null}
+                    courseName={shownSessionManager?.courseName ?? ''}
+                    maxCapacity={shownSessionManager?.maxCapacity ?? null}
+                    initialDate={shownSessionManager?.date ?? null}
+                    enrollments={enrollments}
+                    onClose={() => setSessionManagerTarget(null)}
+                />
+            )}
 
             <Modal
                 open={!!editCompletedTarget}
@@ -1352,7 +1370,7 @@ export default function EnrollmentBoard({
 
             {/* Student Flag Modal */}
             {flagMount.mounted && flagTarget && (
-                <StudentFlagModal key={flagMount.key} open={!!flagModalTarget} target={flagTarget} flags={studentFlagsHook.flagsByStudentId.get(flagTarget.studentId) ?? EMPTY_FLAGS} courses={uniqueCourses} onAddFlag={(courseId, comment) => studentFlagsHook.addFlag(flagTarget.studentId, courseId, comment)} onRemoveFlag={studentFlagsHook.removeFlag} onClose={() => setFlagModalTarget(null)} />
+                <StudentFlagModal key={`flag-${flagMount.key}`} open={!!flagModalTarget} target={flagTarget} flags={studentFlagsHook.flagsByStudentId.get(flagTarget.studentId) ?? EMPTY_FLAGS} courses={uniqueCourses} onAddFlag={(courseId, comment) => studentFlagsHook.addFlag(flagTarget.studentId, courseId, comment)} onRemoveFlag={studentFlagsHook.removeFlag} onClose={() => setFlagModalTarget(null)} />
             )}
 
             {/* Student Detail Drawer (standalone fallback; App mounts a single URL-driven drawer) */}

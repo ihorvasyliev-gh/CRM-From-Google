@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
     BookOpen,
     Calendar,
@@ -36,6 +36,8 @@ export interface TodoRowProps {
     todo: AdminTodo;
     profilesById: ReadonlyMap<string, AdminProfile>;
     currentUserId?: string;
+    today?: string;
+    nextMon?: string;
     selected?: boolean;
     focused?: boolean;
     onToggleSelect?: (todo: AdminTodo, shiftKey: boolean) => void;
@@ -48,12 +50,16 @@ export interface TodoRowProps {
     onDelete: (todo: AdminTodo) => void;
     onOpenCourse?: (courseId: string, courseDate?: string | null) => void;
     onOpenStudent?: (studentId: string) => void;
+    measureRef?: (node: Element | null) => void;
+    dataIndex?: number;
 }
 
-export default function TodoRow({
+const TodoRow = memo(function TodoRow({
     todo,
     profilesById,
     currentUserId,
+    today: todayProp,
+    nextMon: nextMonProp,
     selected = false,
     focused = false,
     onToggleSelect,
@@ -66,12 +72,14 @@ export default function TodoRow({
     onDelete,
     onOpenCourse,
     onOpenStudent,
+    measureRef,
+    dataIndex,
 }: TodoRowProps) {
     const [checklistExpanded, setChecklistExpanded] = useState(false);
 
     const isDone = todo.status === 'done';
     const isInProgress = todo.status === 'in_progress';
-    const today = todayISO();
+    const today = todayProp ?? todayISO();
     const dueState = getDueState(todo.due_date, todo.status, today);
     const dueLabel = formatDueLabel(todo.due_date, todo.status, today);
     const cat = CATEGORY_META[todo.category];
@@ -92,11 +100,15 @@ export default function TodoRow({
                 : 'bg-surface-elevated text-muted border-border-subtle';
 
     const canAssignMe = !isDone && Boolean(currentUserId) && Boolean(onQuickUpdate) && todo.assignee_id !== currentUserId;
-    const nextDuePlusOne = addDaysISO(todo.due_date && todo.due_date >= today ? todo.due_date : today, 1);
-    const nextMon = nextMondayISO(today);
+    const nextDuePlusOne = !isDone && onQuickUpdate
+        ? addDaysISO(todo.due_date && todo.due_date >= today ? todo.due_date : today, 1)
+        : '';
+    const nextMon = nextMonProp ?? (!isDone && onQuickUpdate ? nextMondayISO(today) : '');
 
     return (
         <li
+            ref={measureRef}
+            data-index={dataIndex}
             className={`group relative flex items-start gap-2.5 sm:gap-3 px-3.5 sm:px-4 py-3 transition-colors hover:bg-surface-elevated/50 ${
                 selected ? 'bg-brand-500/8' : todo.is_pinned && !isDone ? 'bg-amber-500/[0.03]' : ''
             } ${focused ? 'ring-2 ring-inset ring-brand-500/40 bg-surface-elevated/40' : ''}`}
@@ -401,4 +413,6 @@ export default function TodoRow({
             </div>
         </li>
     );
-}
+});
+
+export default TodoRow;

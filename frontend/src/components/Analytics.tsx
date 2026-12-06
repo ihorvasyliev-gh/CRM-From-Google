@@ -6,7 +6,7 @@ import { toast } from '../lib/toast';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { useEnrollmentList } from '../hooks/useEnrollments';
-import { useLastPresent } from '../hooks/usePresence';
+import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import type { EnrollmentWithRelations } from '../lib/documentUtils';
 import { cleanVariant, type EmploymentStatusRow, type Student } from '../lib/types';
 import StudentDetail from './StudentDetail';
@@ -229,6 +229,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     }, [allEnrollments, queryClient]);
 
     // The course run a drill-down lists: ignored when none of its enrollments is counted
+    const drillDownMount = useDialogMount(drillDown.isOpen);
     const drillRunKey = drillDown.runKey;
     const drillRunIgnored = useMemo(() => {
         if (!drillRunKey) return false;
@@ -378,34 +379,37 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                 </Suspense>
             )}
 
-            <DrillDownModal
-                isOpen={drillDown.isOpen}
-                onClose={handleCloseDrillDown}
-                title={drillDown.title}
-                data={drillDown.data}
-                employmentStatuses={employmentStatuses}
-                actions={drillRunKey && (
-                    <Button
-                        variant={drillRunIgnored ? 'brand-soft' : 'secondary'}
-                        size="sm"
-                        loading={savingDrillRun}
-                        onClick={toggleDrillRun}
-                        title={drillRunIgnored
-                            ? 'Count this course run in Analytics and the PDF report again'
-                            : 'Leave this course run out of Analytics and the PDF report'}
-                    >
-                        {!savingDrillRun && (drillRunIgnored ? <Eye size={14} /> : <EyeOff size={14} />)}
-                        {drillRunIgnored ? 'Ignored · Count again' : 'Ignore in reports'}
-                    </Button>
-                )}
-                onSelectStudent={student => {
-                    if (onOpenStudentDetail) {
-                        onOpenStudentDetail(student.id);
-                    } else {
-                        setSelectedStudent(student);
-                    }
-                }}
-            />
+            {drillDownMount.mounted && (
+                <DrillDownModal
+                    key={`drill-${drillDownMount.key}`}
+                    isOpen={drillDown.isOpen}
+                    onClose={handleCloseDrillDown}
+                    title={drillDown.title}
+                    data={drillDown.data}
+                    employmentStatuses={employmentStatuses}
+                    actions={drillRunKey && (
+                        <Button
+                            variant={drillRunIgnored ? 'brand-soft' : 'secondary'}
+                            size="sm"
+                            loading={savingDrillRun}
+                            onClick={toggleDrillRun}
+                            title={drillRunIgnored
+                                ? 'Count this course run in Analytics and the PDF report again'
+                                : 'Leave this course run out of Analytics and the PDF report'}
+                        >
+                            {!savingDrillRun && (drillRunIgnored ? <Eye size={14} /> : <EyeOff size={14} />)}
+                            {drillRunIgnored ? 'Ignored · Count again' : 'Ignore in reports'}
+                        </Button>
+                    )}
+                    onSelectStudent={student => {
+                        if (onOpenStudentDetail) {
+                            onOpenStudentDetail(student.id);
+                        } else {
+                            setSelectedStudent(student);
+                        }
+                    }}
+                />
+            )}
 
             {!onOpenStudentDetail && shownStudent && (
                 <StudentDetail

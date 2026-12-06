@@ -141,7 +141,7 @@ export default function OutreachImportModal({ open, listId, listName, existingEm
             dismissible={!importing}
             label="Import contacts"
             className="z-100 flex items-center justify-center p-4"
-            backdropClassName="bg-background/80 backdrop-blur-xs"
+            backdropClassName="bg-black/45"
             panelClassName="bg-surface rounded-2xl shadow-float border border-border-subtle w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh]"
         >
             {/* Header */}

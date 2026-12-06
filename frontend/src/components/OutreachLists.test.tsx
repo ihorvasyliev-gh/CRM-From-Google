@@ -204,6 +204,8 @@ describe('OutreachLists', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        window.innerWidth = 1024;
+        window.dispatchEvent(new Event('resize'));
         toasts = [];
         unsubscribeToasts = subscribeToasts(t => toasts.push(t));
 
@@ -593,6 +595,8 @@ describe('OutreachLists', () => {
     });
 
     it('supports mobile Filters bottom sheet, quick To call chip, 1-tap Sort by, and Call/No answer/Edit row actions', async () => {
+        window.innerWidth = 375;
+        window.dispatchEvent(new Event('resize'));
         renderOutreach();
         await screen.findByText('Alice Byrne');
 

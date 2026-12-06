@@ -1075,7 +1075,7 @@ export default function ChequeReqEditor({
             />
 
             {/* Sticky workspace header */}
-            <div className="sticky top-14 z-10 -mx-3 px-3 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 py-2.5 bg-background/90 backdrop-blur-md border-b border-border-subtle">
+            <div className="sticky top-14 z-10 -mx-3 px-3 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 py-2.5 bg-background/98 border-b border-border-subtle">
                 <div className="flex flex-wrap items-center gap-2">
                     <Button
                         variant="ghost"

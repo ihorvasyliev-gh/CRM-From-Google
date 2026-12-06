@@ -246,12 +246,12 @@ export function CalendarPopover({ anchorRef, open, onClose, mode = 'date', value
         };
         document.addEventListener('mousedown', onDown);
         document.addEventListener('keydown', onKey, true);
-        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('scroll', onScroll, { capture: true, passive: true });
         window.addEventListener('resize', close);
         return () => {
             document.removeEventListener('mousedown', onDown);
             document.removeEventListener('keydown', onKey, true);
-            window.removeEventListener('scroll', onScroll, true);
+            window.removeEventListener('scroll', onScroll, { capture: true });
             window.removeEventListener('resize', close);
         };
     }, [open, anchorRef]);

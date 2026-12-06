@@ -224,7 +224,7 @@ export default function StudentDetailDrawer({ studentId, onClose, onPrev, onNext
                 onClose={onClose}
                 label={name ? `Student ${name}` : 'Student details'}
                 className="z-50 overflow-hidden"
-                backdropClassName="bg-black/40 backdrop-blur-[2px]"
+                backdropClassName="bg-black/45"
                 panelClassName="absolute inset-y-0 right-0 w-full sm:max-w-[480px] bg-surface border-l border-border-subtle shadow-2xl flex flex-col"
                 enter="animate-slideInRight"
                 exit="animate-slideOutRight"

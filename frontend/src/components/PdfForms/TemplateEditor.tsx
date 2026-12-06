@@ -602,7 +602,7 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
                     Setting up a form layout works best on a computer. On a phone you can look around, but placing the boxes is fiddly.
                 </p>
             )}
-            <div className="sm:sticky sm:top-14 z-10 -mx-2 px-2 py-2 flex flex-wrap items-center gap-2 bg-background/90 backdrop-blur-md">
+            <div className="sm:sticky sm:top-14 z-10 -mx-2 px-2 py-2 flex flex-wrap items-center gap-2 bg-background/98">
                 <Button variant="ghost" onClick={back}>
                     <ArrowLeft size={15} /> Back to all forms
                 </Button>

@@ -1,5 +1,5 @@
 import { toast } from '../../lib/toast';
-import { formatLocalDate, todayISO } from '../../lib/dateUtils';
+import { daysBetween, formatDayDateShort, todayISO } from '../../lib/dateUtils';
 
 /** Enrollment statuses a viewer can still request completion for. */
 const COMPLETABLE_STATUSES = ['requested', 'invited', 'confirmed'] as const;
@@ -17,19 +17,19 @@ export function nameSortKey(p: { first_name?: string | null; last_name?: string 
     return `${p.last_name || ''} ${p.first_name || ''}`.toLowerCase();
 }
 
-function toLocalDate(dateStr: string): Date {
-    // Date-only strings are parsed at local noon so a UTC offset never shifts the day
-    return new Date(dateStr.length === 10 ? `${dateStr}T12:00:00` : dateStr);
-}
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Whole days from today to the given date (negative = past). */
-export function daysFromToday(dateStr: string | null | undefined): number | null {
+export function daysFromToday(dateStr: string | null | undefined, today = todayISO()): number | null {
     if (!dateStr) return null;
-    const d = toLocalDate(dateStr);
+    if (ISO_DATE_RE.test(dateStr)) {
+        const diff = daysBetween(today, dateStr);
+        return Number.isNaN(diff) ? null : diff;
+    }
+    const d = new Date(dateStr);
     if (isNaN(d.getTime())) return null;
-    const today = toLocalDate(todayISO());
-    const target = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12);
-    return Math.round((target.getTime() - today.getTime()) / 86_400_000);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return daysBetween(today, key);
 }
 
 /** "Today", "Tomorrow", "In 3 days", "Yesterday", "5 days ago", "In 3 weeks"… */
@@ -50,10 +50,7 @@ export function relativeDay(dateStr: string | null | undefined): string {
 
 /** "Tue 30 Sep" */
 export function weekdayDate(dateStr: string | null | undefined): string {
-    if (!dateStr) return '';
-    const d = toLocalDate(dateStr);
-    if (isNaN(d.getTime())) return '';
-    return formatLocalDate(d, { weekday: 'short', day: 'numeric', month: 'short' });
+    return formatDayDateShort(dateStr);
 }
 
 export function addDaysISO(days: number): string {

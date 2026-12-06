@@ -86,7 +86,7 @@ export default function KeyboardShortcutsModal({ open, onClose, isViewer = false
             onClose={onClose}
             label="Keyboard shortcuts"
             className="z-110 flex items-center justify-center p-4"
-            backdropClassName="bg-background/70 backdrop-blur-md"
+            backdropClassName="bg-black/45"
             panelClassName="w-full max-w-lg bg-surface border border-border-subtle rounded-2xl shadow-float overflow-hidden flex flex-col"
         >
             {/* Header */}

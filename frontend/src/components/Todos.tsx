@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useInRouterContext, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -31,6 +31,7 @@ import {
     groupTodos,
     nextMondayISO,
     TODO_CATEGORIES,
+    type AdminProfile,
     type AdminTodo,
     type TodoFilterState,
     type TodoGroupBy,
@@ -47,6 +48,7 @@ import {
     type UpdateTodoInput,
 } from '../hooks/useTodos';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
+import { usePageVirtualizer } from '../hooks/usePageVirtualizer';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { isAnyModalOpen } from '../hooks/useModalBehavior';
 import Card from './ui/Card';
@@ -72,9 +74,10 @@ export interface TodosProps {
     navKey?: string;
 }
 
-const DEFAULT_FILTERS: TodoFilterState = {
+type PersistedTodoFilters = Omit<TodoFilterState, 'search'>;
+
+const DEFAULT_FILTERS: PersistedTodoFilters = {
     tab: 'active',
-    search: '',
     category: 'all',
     assignee: 'all',
     focus: 'all',
@@ -84,12 +87,11 @@ const VALID_CATEGORY_FILTERS = new Set<string>(['all', ...TODO_CATEGORIES]);
 const VALID_FOCUS_FILTERS = new Set<string>(['all', 'in_progress', 'overdue', 'due_soon', 'pinned']);
 const VALID_GROUPS = new Set<string>(['none', 'due', 'course', 'assignee']);
 
-function isValidTodoFilters(value: unknown): value is TodoFilterState {
+function isValidTodoFilters(value: unknown): value is PersistedTodoFilters {
     if (!value || typeof value !== 'object') return false;
     const v = value as Record<string, unknown>;
     return (
         (v.tab === 'active' || v.tab === 'done') &&
-        typeof v.search === 'string' &&
         typeof v.category === 'string' &&
         VALID_CATEGORY_FILTERS.has(v.category) &&
         typeof v.assignee === 'string' &&
@@ -179,9 +181,11 @@ export default function Todos({
 }: TodosProps) {
     const inRouter = useInRouterContext();
     const { user } = useAuth();
-    const [filters, setFilters] = usePersistentState<TodoFilterState>('todos.filters', DEFAULT_FILTERS, {
+    const [filters, setFilters] = usePersistentState<PersistedTodoFilters>('todos.filters', DEFAULT_FILTERS, {
         validate: isValidTodoFilters,
     });
+    const [search, setSearch] = useState('');
+    const deferredSearch = useDeferredValue(search);
     const [groupBy, setGroupBy] = usePersistentState<TodoGroupBy>('todos.groupBy', 'none', {
         validate: isValidGroupBy,
     });
@@ -216,10 +220,15 @@ export default function Todos({
     const updateTodo = useUpdateTodo();
     const deleteTodo = useDeleteTodo();
     const clearCompleted = useClearCompletedTodos();
+    const { mutateAsync: createTodoAsync } = createTodo;
+    const { mutateAsync: updateTodoAsync } = updateTodo;
+    const { mutateAsync: deleteTodoAsync } = deleteTodo;
+    const { mutateAsync: clearCompletedAsync } = clearCompleted;
 
     const todos = useMemo(() => data?.rows ?? [], [data?.rows]);
     const available = data?.available ?? true;
     const today = todayISO();
+    const nextMon = useMemo(() => nextMondayISO(today), [today]);
 
     // React to incoming navigation intents (Dashboard "+ Add", StudentDetail "Add To-Do", Cmd+K, clicking a card item)
     const handledNavKeyRef = useRef<string | undefined>(undefined);
@@ -258,9 +267,14 @@ export default function Todos({
     const stats = useMemo(() => computeTodoStats(todos, today), [todos, today]);
     const dueSoonCount = useMemo(() => countDueSoonTodos(todos, today), [todos, today]);
 
+    const effectiveFilters = useMemo<TodoFilterState>(
+        () => ({ ...filters, search: deferredSearch }),
+        [filters, deferredSearch],
+    );
+
     const filtered = useMemo(
-        () => filterTodos(todos, filters, user?.id, profilesById, today),
-        [todos, filters, user?.id, profilesById, today],
+        () => filterTodos(todos, effectiveFilters, user?.id, profilesById, today),
+        [todos, effectiveFilters, user?.id, profilesById, today],
     );
 
     const pinnedItems = useMemo(
@@ -279,6 +293,10 @@ export default function Todos({
         () => (groupBy !== 'none' ? groupedSections.flatMap(g => g.items) : [...pinnedItems, ...regularItems]),
         [groupBy, groupedSections, pinnedItems, regularItems],
     );
+    const flatVisibleRef = useRef(flatVisible);
+    useEffect(() => {
+        flatVisibleRef.current = flatVisible;
+    }, [flatVisible]);
 
     // Prune bulk selection when items disappear
     useEffect(() => {
@@ -296,25 +314,34 @@ export default function Todos({
     );
     const detailMount = useDialogMount(Boolean(selectedTodo));
     const shownDetailTodo = useLastPresent(selectedTodo);
+    const deleteConfirmMount = useDialogMount(Boolean(deleteTarget));
+    const shownDeleteTarget = useLastPresent(deleteTarget);
+    const bulkDeleteMount = useDialogMount(bulkDeleteConfirmOpen);
+    const clearDoneMount = useDialogMount(clearDoneOpen);
 
     const hasActiveFilters =
-        filters.search.trim().length > 0 ||
+        search.trim().length > 0 ||
         filters.category !== 'all' ||
         filters.assignee !== 'all' ||
         (filters.tab === 'active' && filters.focus !== 'all');
 
-    const handleCreate = async (input: CreateTodoInput) => {
+    const resetFilters = useCallback(() => {
+        setSearch('');
+        setFilters(prev => ({ ...DEFAULT_FILTERS, tab: prev.tab }));
+    }, [setFilters]);
+
+    const handleCreate = useCallback(async (input: CreateTodoInput) => {
         try {
-            await createTodo.mutateAsync(input);
+            await createTodoAsync(input);
             toast.success('To-Do added');
         } catch (err) {
             toast.error(errorMessage(err, 'Could not add to-do'));
         }
-    };
+    }, [createTodoAsync]);
 
-    const handleSaveDetail = async (input: UpdateTodoInput, options?: { silent?: boolean }) => {
+    const handleSaveDetail = useCallback(async (input: UpdateTodoInput, options?: { silent?: boolean }) => {
         try {
-            await updateTodo.mutateAsync(input);
+            await updateTodoAsync(input);
             if (!options?.silent) {
                 toast.success('Changes saved');
             }
@@ -322,36 +349,36 @@ export default function Todos({
             toast.error(errorMessage(err, 'Could not save changes'));
             throw err;
         }
-    };
+    }, [updateTodoAsync]);
 
     const handleQuickUpdate = useCallback(async (todo: AdminTodo, patch: UpdateTodoInput['patch']) => {
         try {
-            await updateTodo.mutateAsync({ id: todo.id, patch });
+            await updateTodoAsync({ id: todo.id, patch });
         } catch (err) {
             toast.error(errorMessage(err, 'Could not update task'));
         }
-    }, [updateTodo]);
+    }, [updateTodoAsync]);
 
     const handleToggleChecklistItem = useCallback(async (todo: AdminTodo, itemId: string) => {
         const next = todo.checklist.map(item => (item.id === itemId ? { ...item, done: !item.done } : item));
         try {
-            await updateTodo.mutateAsync({ id: todo.id, patch: { checklist: next } });
+            await updateTodoAsync({ id: todo.id, patch: { checklist: next } });
         } catch (err) {
             toast.error(errorMessage(err, 'Could not update checklist'));
         }
-    }, [updateTodo]);
+    }, [updateTodoAsync]);
 
     const handleToggleDone = useCallback(async (todo: AdminTodo) => {
         const previousStatus = todo.status;
         const nextStatus = todo.status === 'done' ? 'open' : 'done';
         try {
-            await updateTodo.mutateAsync({ id: todo.id, patch: { status: nextStatus } });
+            await updateTodoAsync({ id: todo.id, patch: { status: nextStatus } });
             if (nextStatus === 'done') {
                 toast.success(`Completed "${todo.title}"`, {
                     action: {
                         label: 'Undo',
                         onClick: () => {
-                            void updateTodo.mutateAsync({ id: todo.id, patch: { status: previousStatus } });
+                            void updateTodoAsync({ id: todo.id, patch: { status: previousStatus } });
                         },
                     },
                 });
@@ -361,28 +388,32 @@ export default function Todos({
         } catch (err) {
             toast.error(errorMessage(err, 'Could not update status'));
         }
-    }, [updateTodo]);
+    }, [updateTodoAsync]);
 
-    const handleToggleInProgress = async (todo: AdminTodo) => {
+    const handleToggleInProgress = useCallback(async (todo: AdminTodo) => {
         const nextStatus = todo.status === 'in_progress' ? 'open' : 'in_progress';
         try {
-            await updateTodo.mutateAsync({ id: todo.id, patch: { status: nextStatus } });
+            await updateTodoAsync({ id: todo.id, patch: { status: nextStatus } });
         } catch (err) {
             toast.error(errorMessage(err, 'Could not update status'));
         }
-    };
+    }, [updateTodoAsync]);
 
-    const handleTogglePin = async (todo: AdminTodo) => {
+    const handleTogglePin = useCallback(async (todo: AdminTodo) => {
         try {
-            await updateTodo.mutateAsync({ id: todo.id, patch: { is_pinned: !todo.is_pinned } });
+            await updateTodoAsync({ id: todo.id, patch: { is_pinned: !todo.is_pinned } });
         } catch (err) {
             toast.error(errorMessage(err, 'Could not update pin'));
         }
-    };
+    }, [updateTodoAsync]);
 
-    const handleDuplicate = async (todo: AdminTodo) => {
+    const handleOpenTodo = useCallback((item: AdminTodo) => {
+        selectTodo(item.id);
+    }, [selectTodo]);
+
+    const handleDuplicate = useCallback(async (todo: AdminTodo) => {
         try {
-            const duplicated = await createTodo.mutateAsync(
+            const duplicated = await createTodoAsync(
                 todoToCreateInput(todo, {
                     title: `${todo.title} (copy)`,
                     status: 'open',
@@ -395,7 +426,7 @@ export default function Todos({
         } catch (err) {
             toast.error(errorMessage(err, 'Could not duplicate to-do'));
         }
-    };
+    }, [createTodoAsync, selectTodo]);
 
     const handleConfirmDelete = async () => {
         if (!deleteTarget) return;
@@ -409,13 +440,13 @@ export default function Todos({
             return next;
         });
         try {
-            await deleteTodo.mutateAsync(target.id);
+            await deleteTodoAsync(target.id);
             toast.success(`Deleted "${target.title}"`, {
                 duration: 8000,
                 action: {
                     label: 'Undo',
                     onClick: () => {
-                        void createTodo.mutateAsync(todoToCreateInput(target)).then(() => {
+                        void createTodoAsync(todoToCreateInput(target)).then(() => {
                             toast.info(`Restored "${target.title}"`);
                         });
                     },
@@ -431,7 +462,7 @@ export default function Todos({
         setClearDoneOpen(false);
         if (doneIds.length === 0) return;
         try {
-            const count = await clearCompleted.mutateAsync(doneIds);
+            const count = await clearCompletedAsync(doneIds);
             toast.success(`Cleared ${count} completed item${count === 1 ? '' : 's'}`);
         } catch (err) {
             toast.error(errorMessage(err, 'Could not clear completed items'));
@@ -441,32 +472,28 @@ export default function Todos({
     const toggleSelectRow = useCallback((todo: AdminTodo, shiftKey: boolean) => {
         const anchor = lastSelectedIdRef.current;
         lastSelectedIdRef.current = todo.id;
-        if (shiftKey && anchor) {
-            const ids = flatVisible.map(t => t.id);
-            const from = ids.indexOf(anchor);
-            const to = ids.indexOf(todo.id);
-            if (from !== -1 && to !== -1) {
-                const [lo, hi] = from < to ? [from, to] : [to, from];
-                const range = ids.slice(lo, hi + 1);
-                const selectRange = !selectedIds.has(todo.id);
-                setSelectedIds(prev => {
+        setSelectedIds(prev => {
+            if (shiftKey && anchor) {
+                const visible = flatVisibleRef.current;
+                const from = visible.findIndex(t => t.id === anchor);
+                const to = visible.findIndex(t => t.id === todo.id);
+                if (from !== -1 && to !== -1) {
+                    const [lo, hi] = from < to ? [from, to] : [to, from];
+                    const selectRange = !prev.has(todo.id);
                     const next = new Set(prev);
-                    for (const id of range) {
-                        if (selectRange) next.add(id);
-                        else next.delete(id);
+                    for (let i = lo; i <= hi; i++) {
+                        if (selectRange) next.add(visible[i].id);
+                        else next.delete(visible[i].id);
                     }
                     return next;
-                });
-                return;
+                }
             }
-        }
-        setSelectedIds(prev => {
             const next = new Set(prev);
             if (next.has(todo.id)) next.delete(todo.id);
             else next.add(todo.id);
             return next;
         });
-    }, [flatVisible, selectedIds]);
+    }, []);
 
     const selectedTodosList = useMemo(
         () => flatVisible.filter(t => selectedIds.has(t.id)),
@@ -477,7 +504,7 @@ export default function Todos({
         if (selectedTodosList.length === 0 || bulkWorking) return;
         setBulkWorking(true);
         try {
-            await Promise.all(selectedTodosList.map(t => updateTodo.mutateAsync({ id: t.id, patch })));
+            await Promise.all(selectedTodosList.map(t => updateTodoAsync({ id: t.id, patch })));
             toast.success(`${successLabel} (${selectedTodosList.length})`);
             setSelectedIds(new Set());
         } catch (err) {
@@ -493,14 +520,14 @@ export default function Todos({
         if (snapshot.length === 0 || bulkWorking) return;
         setBulkWorking(true);
         try {
-            await clearCompleted.mutateAsync(snapshot.map(t => t.id));
+            await clearCompletedAsync(snapshot.map(t => t.id));
             setSelectedIds(new Set());
             toast.success(`Deleted ${snapshot.length} to-do${snapshot.length === 1 ? '' : 's'}`, {
                 duration: 8000,
                 action: {
                     label: 'Undo',
                     onClick: () => {
-                        void Promise.all(snapshot.map(t => createTodo.mutateAsync(todoToCreateInput(t)))).then(() => {
+                        void Promise.all(snapshot.map(t => createTodoAsync(todoToCreateInput(t)))).then(() => {
                             toast.info(`Restored ${snapshot.length} to-do${snapshot.length === 1 ? '' : 's'}`);
                         });
                     },
@@ -552,9 +579,9 @@ export default function Todos({
         return () => document.removeEventListener('keydown', onKeyDown);
     }, [flatVisible, focusedIndex, selectedIds.size, selectedTodoId, selectTodo, handleToggleDone]);
 
-    const handleOpenCourse = (courseId: string, courseDate?: string | null) => {
+    const handleOpenCourse = useCallback((courseId: string, courseDate?: string | null) => {
         onNavigate?.('enrollments', { courseId, ...(courseDate ? { courseDate } : {}) });
-    };
+    }, [onNavigate]);
 
     const toggleHeaderFocus = (targetFocus: TodoFilterState['focus']) => {
         setFilters(prev => ({
@@ -590,27 +617,7 @@ export default function Todos({
     ];
 
     const focusedTodoId = focusedIndex >= 0 && focusedIndex < flatVisible.length ? flatVisible[focusedIndex].id : null;
-
-    const renderRow = (todo: AdminTodo) => (
-        <TodoRow
-            key={todo.id}
-            todo={todo}
-            profilesById={profilesById}
-            currentUserId={user?.id}
-            selected={selectedIds.has(todo.id)}
-            focused={focusedTodoId === todo.id}
-            onToggleSelect={toggleSelectRow}
-            onOpen={item => selectTodo(item.id)}
-            onToggleDone={handleToggleDone}
-            onToggleInProgress={handleToggleInProgress}
-            onTogglePin={handleTogglePin}
-            onQuickUpdate={handleQuickUpdate}
-            onToggleChecklistItem={handleToggleChecklistItem}
-            onDelete={setDeleteTarget}
-            onOpenCourse={handleOpenCourse}
-            onOpenStudent={onOpenStudentDetail}
-        />
-    );
+    const listResetKey = `${filters.tab}|${filters.focus}|${filters.category}|${filters.assignee}|${groupBy}|${deferredSearch}`;
 
     return (
         <div className={`w-full max-w-5xl mx-auto space-y-4 sm:space-y-5 ${selectedIds.size > 0 ? 'pb-20' : ''}`}>
@@ -710,8 +717,8 @@ export default function Todos({
             <div className="rounded-2xl bg-surface border border-border-subtle shadow-card p-3 sm:p-3.5 space-y-2.5">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
                     <SearchInput
-                        value={filters.search}
-                        onChange={search => setFilters(prev => ({ ...prev, search }))}
+                        value={search}
+                        onChange={setSearch}
                         placeholder="Search tasks, bookings, courses, students, notes…"
                         className="flex-1 min-w-0"
                     />
@@ -814,7 +821,7 @@ export default function Todos({
                     {hasActiveFilters && (
                         <button
                             type="button"
-                            onClick={() => setFilters(prev => ({ ...DEFAULT_FILTERS, tab: prev.tab }))}
+                            onClick={resetFilters}
                             className="ml-auto inline-flex items-center gap-1 h-7 px-2 rounded-lg text-xs font-semibold text-muted hover:text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
                         >
                             <X size={12} />
@@ -866,7 +873,7 @@ export default function Todos({
                             <Button
                                 size="sm"
                                 variant="secondary"
-                                onClick={() => setFilters(prev => ({ ...DEFAULT_FILTERS, tab: prev.tab }))}
+                                onClick={resetFilters}
                             >
                                 Reset filters
                             </Button>
@@ -889,9 +896,26 @@ export default function Todos({
                             divided
                             flush
                         >
-                            <AnimatedList className="divide-y divide-border-subtle">
-                                {group.items.map(renderRow)}
-                            </AnimatedList>
+                            <TodoListSection
+                                items={group.items}
+                                resetKey={listResetKey}
+                                profilesById={profilesById}
+                                currentUserId={user?.id}
+                                today={today}
+                                nextMon={nextMon}
+                                selectedIds={selectedIds}
+                                focusedTodoId={focusedTodoId}
+                                onToggleSelect={toggleSelectRow}
+                                onOpen={handleOpenTodo}
+                                onToggleDone={handleToggleDone}
+                                onToggleInProgress={handleToggleInProgress}
+                                onTogglePin={handleTogglePin}
+                                onQuickUpdate={handleQuickUpdate}
+                                onToggleChecklistItem={handleToggleChecklistItem}
+                                onDelete={setDeleteTarget}
+                                onOpenCourse={handleOpenCourse}
+                                onOpenStudent={onOpenStudentDetail}
+                            />
                         </Card>
                     ))}
                 </div>
@@ -914,9 +938,26 @@ export default function Todos({
                             divided
                             flush
                         >
-                            <AnimatedList className="divide-y divide-border-subtle">
-                                {pinnedItems.map(renderRow)}
-                            </AnimatedList>
+                            <TodoListSection
+                                items={pinnedItems}
+                                resetKey={listResetKey}
+                                profilesById={profilesById}
+                                currentUserId={user?.id}
+                                today={today}
+                                nextMon={nextMon}
+                                selectedIds={selectedIds}
+                                focusedTodoId={focusedTodoId}
+                                onToggleSelect={toggleSelectRow}
+                                onOpen={handleOpenTodo}
+                                onToggleDone={handleToggleDone}
+                                onToggleInProgress={handleToggleInProgress}
+                                onTogglePin={handleTogglePin}
+                                onQuickUpdate={handleQuickUpdate}
+                                onToggleChecklistItem={handleToggleChecklistItem}
+                                onDelete={setDeleteTarget}
+                                onOpenCourse={handleOpenCourse}
+                                onOpenStudent={onOpenStudentDetail}
+                            />
                         </Card>
                     )}
 
@@ -941,9 +982,26 @@ export default function Todos({
                             divided
                             flush
                         >
-                            <AnimatedList className="divide-y divide-border-subtle">
-                                {regularItems.map(renderRow)}
-                            </AnimatedList>
+                            <TodoListSection
+                                items={regularItems}
+                                resetKey={listResetKey}
+                                profilesById={profilesById}
+                                currentUserId={user?.id}
+                                today={today}
+                                nextMon={nextMon}
+                                selectedIds={selectedIds}
+                                focusedTodoId={focusedTodoId}
+                                onToggleSelect={toggleSelectRow}
+                                onOpen={handleOpenTodo}
+                                onToggleDone={handleToggleDone}
+                                onToggleInProgress={handleToggleInProgress}
+                                onTogglePin={handleTogglePin}
+                                onQuickUpdate={handleQuickUpdate}
+                                onToggleChecklistItem={handleToggleChecklistItem}
+                                onDelete={setDeleteTarget}
+                                onOpenCourse={handleOpenCourse}
+                                onOpenStudent={onOpenStudentDetail}
+                            />
                         </Card>
                     )}
                 </div>
@@ -995,7 +1053,7 @@ export default function Todos({
                                 e.target.value = '';
                                 const nextDate =
                                     val === 'tomorrow' ? addDaysISO(today, 1)
-                                        : val === 'next_mon' ? nextMondayISO(today)
+                                        : val === 'next_mon' ? nextMon
                                             : val === 'next_week' ? addDaysISO(today, 7)
                                                 : null;
                                 void runBulkPatch({ due_date: nextDate }, nextDate ? 'Rescheduled' : 'Cleared due date');
@@ -1046,7 +1104,7 @@ export default function Todos({
             {/* Detail / Edit Modal */}
             {detailMount.mounted && shownDetailTodo && (
                 <TodoDetailModal
-                    key={detailMount.key}
+                    key={`detail-${detailMount.key}`}
                     open={Boolean(selectedTodo)}
                     todo={shownDetailTodo}
                     courses={courses}
@@ -1064,41 +1122,142 @@ export default function Todos({
             )}
 
             {/* Confirm Single Delete */}
-            <ConfirmDialog
-                open={Boolean(deleteTarget)}
-                onCancel={() => setDeleteTarget(null)}
-                onConfirm={() => void handleConfirmDelete()}
-                title="Delete To-Do?"
-                message={
-                    deleteTarget
-                        ? `Delete "${deleteTarget.title}"? This will remove the item and its comments for all admins.`
-                        : ''
-                }
-                confirmLabel="Delete"
-                variant="danger"
-            />
+            {deleteConfirmMount.mounted && (
+                <ConfirmDialog
+                    key={`del-${deleteConfirmMount.key}`}
+                    open={Boolean(deleteTarget)}
+                    onCancel={() => setDeleteTarget(null)}
+                    onConfirm={() => void handleConfirmDelete()}
+                    title="Delete To-Do?"
+                    message={
+                        shownDeleteTarget
+                            ? `Delete "${shownDeleteTarget.title}"? This will remove the item and its comments for all admins.`
+                            : ''
+                    }
+                    confirmLabel="Delete"
+                    variant="danger"
+                />
+            )}
 
             {/* Confirm Bulk Delete */}
-            <ConfirmDialog
-                open={bulkDeleteConfirmOpen}
-                onCancel={() => setBulkDeleteConfirmOpen(false)}
-                onConfirm={() => void handleBulkDelete()}
-                title={`Delete ${selectedIds.size} selected to-do${selectedIds.size === 1 ? '' : 's'}?`}
-                message="You can undo this deletion from the toast immediately afterwards."
-                confirmLabel="Delete selected"
-                variant="danger"
-            />
+            {bulkDeleteMount.mounted && (
+                <ConfirmDialog
+                    key={`bulk-del-${bulkDeleteMount.key}`}
+                    open={bulkDeleteConfirmOpen}
+                    onCancel={() => setBulkDeleteConfirmOpen(false)}
+                    onConfirm={() => void handleBulkDelete()}
+                    title={`Delete ${selectedIds.size} selected to-do${selectedIds.size === 1 ? '' : 's'}?`}
+                    message="You can undo this deletion from the toast immediately afterwards."
+                    confirmLabel="Delete selected"
+                    variant="danger"
+                />
+            )}
 
             {/* Confirm Clear Completed */}
-            <ConfirmDialog
-                open={clearDoneOpen}
-                onCancel={() => setClearDoneOpen(false)}
-                onConfirm={() => void handleClearCompleted()}
-                title="Clear completed items?"
-                message={`Permanently remove all ${stats.doneCount} completed item${stats.doneCount === 1 ? '' : 's'} from history?`}
-                confirmLabel="Clear all"
-                variant="danger"
-            />
+            {clearDoneMount.mounted && (
+                <ConfirmDialog
+                    key={`clear-done-${clearDoneMount.key}`}
+                    open={clearDoneOpen}
+                    onCancel={() => setClearDoneOpen(false)}
+                    onConfirm={() => void handleClearCompleted()}
+                    title="Clear completed items?"
+                    message={`Permanently remove all ${stats.doneCount} completed item${stats.doneCount === 1 ? '' : 's'} from history?`}
+                    confirmLabel="Clear all"
+                    variant="danger"
+                />
+            )}
         </div>
     );
 }
+
+interface TodoListSectionProps {
+    items: AdminTodo[];
+    resetKey: string;
+    profilesById: ReadonlyMap<string, AdminProfile>;
+    currentUserId?: string;
+    today: string;
+    nextMon: string;
+    selectedIds: Set<string>;
+    focusedTodoId: string | null;
+    onToggleSelect: (todo: AdminTodo, shiftKey: boolean) => void;
+    onOpen: (todo: AdminTodo) => void;
+    onToggleDone: (todo: AdminTodo) => void;
+    onToggleInProgress: (todo: AdminTodo) => void;
+    onTogglePin: (todo: AdminTodo) => void;
+    onQuickUpdate: (todo: AdminTodo, patch: UpdateTodoInput['patch']) => void;
+    onToggleChecklistItem: (todo: AdminTodo, itemId: string) => void;
+    onDelete: (todo: AdminTodo) => void;
+    onOpenCourse: (courseId: string, courseDate?: string | null) => void;
+    onOpenStudent?: (studentId: string) => void;
+}
+
+const TodoListSection = memo(function TodoListSection({
+    items,
+    resetKey,
+    profilesById,
+    currentUserId,
+    today,
+    nextMon,
+    selectedIds,
+    focusedTodoId,
+    onToggleSelect,
+    onOpen,
+    onToggleDone,
+    onToggleInProgress,
+    onTogglePin,
+    onQuickUpdate,
+    onToggleChecklistItem,
+    onDelete,
+    onOpenCourse,
+    onOpenStudent,
+}: TodoListSectionProps) {
+    const getItemKey = useCallback((index: number) => items[index]?.id ?? index, [items]);
+    const estimateSize = useCallback(() => 82, []);
+    const { listRef, virtualized, virtualItems, paddingTop, paddingBottom, measureElement } = usePageVirtualizer({
+        count: items.length,
+        estimateSize,
+        getItemKey,
+        overscan: 6,
+    });
+
+    const renderTodo = (todo: AdminTodo, index?: number) => (
+        <TodoRow
+            key={todo.id}
+            todo={todo}
+            profilesById={profilesById}
+            currentUserId={currentUserId}
+            today={today}
+            nextMon={nextMon}
+            selected={selectedIds.has(todo.id)}
+            focused={focusedTodoId === todo.id}
+            onToggleSelect={onToggleSelect}
+            onOpen={onOpen}
+            onToggleDone={onToggleDone}
+            onToggleInProgress={onToggleInProgress}
+            onTogglePin={onTogglePin}
+            onQuickUpdate={onQuickUpdate}
+            onToggleChecklistItem={onToggleChecklistItem}
+            onDelete={onDelete}
+            onOpenCourse={onOpenCourse}
+            onOpenStudent={onOpenStudent}
+            measureRef={index !== undefined ? measureElement : undefined}
+            dataIndex={index}
+        />
+    );
+
+    if (virtualized) {
+        return (
+            <ul ref={listRef} className="divide-y divide-border-subtle">
+                {paddingTop > 0 && <li aria-hidden="true" className="border-t-0!" style={{ height: paddingTop }} />}
+                {virtualItems.map(vRow => renderTodo(items[vRow.index], vRow.index))}
+                {paddingBottom > 0 && <li aria-hidden="true" className="border-t-0!" style={{ height: paddingBottom }} />}
+            </ul>
+        );
+    }
+
+    return (
+        <AnimatedList resetKey={resetKey} className="divide-y divide-border-subtle">
+            {items.map(todo => renderTodo(todo))}
+        </AnimatedList>
+    );
+});

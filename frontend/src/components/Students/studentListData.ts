@@ -1,5 +1,6 @@
 // ─── The Students page's filters, sorting and the loads behind them ──────
 import { supabase } from '../../lib/supabase';
+import { COLLATOR } from '../../lib/dateUtils';
 import { buildStudentSearchFilters } from '../../lib/searchUtils';
 import { DEFAULT_STUDENT_SORT, fetchStudentsPage, type StudentSort, type StudentsPage } from '../../lib/queries';
 import { fullName, type EnrollmentStatus, type Student } from '../../lib/types';
@@ -68,29 +69,62 @@ export function needsAllStudents(filters: StudentFilters, sort: ListSort): boole
 }
 
 const text = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
+const cmpText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Sorts loaded students the way the server would; empty phones / Eircodes always go last. */
 export function sortStudents(students: Student[], sort: ListSort, courseCount: (id: string) => number): Student[] {
+    const len = students.length;
+    if (len <= 1) return [...students];
+
     const sign = sort.dir === 'asc' ? 1 : -1;
-    const compare = (a: Student, b: Student): number => {
-        switch (sort.key) {
-            case 'name':
-                return sign * fullName(a).toLowerCase().localeCompare(fullName(b).toLowerCase());
-            case 'phone':
-            case 'eircode': {
-                const av = text(a[sort.key]);
-                const bv = text(b[sort.key]);
-                if (!av || !bv) return av ? -1 : bv ? 1 : 0;
-                return sign * av.localeCompare(bv);
-            }
-            case 'courses':
-                return sign * (courseCount(a.id) - courseCount(b.id));
-            default:
-                return sign * (a.created_at ?? '').localeCompare(b.created_at ?? '');
+    const key = sort.key;
+
+    if (key === 'courses') {
+        const keyed = new Array<{ s: Student; count: number; createdAt: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const s = students[i];
+            keyed[i] = { s, count: courseCount(s.id), createdAt: s.created_at ?? '' };
         }
-    };
-    // Newest first breaks ties, so the order never jumps about between renders
-    return [...students].sort((a, b) => compare(a, b) || (b.created_at ?? '').localeCompare(a.created_at ?? '') || a.id.localeCompare(b.id));
+        keyed.sort((a, b) => sign * (a.count - b.count) || cmpText(b.createdAt, a.createdAt) || cmpText(a.s.id, b.s.id));
+        return keyed.map(k => k.s);
+    }
+
+    if (key === 'name') {
+        const keyed = new Array<{ s: Student; name: string; createdAt: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const s = students[i];
+            keyed[i] = { s, name: fullName(s).toLowerCase(), createdAt: s.created_at ?? '' };
+        }
+        keyed.sort((a, b) => sign * COLLATOR.compare(a.name, b.name) || cmpText(b.createdAt, a.createdAt) || cmpText(a.s.id, b.s.id));
+        return keyed.map(k => k.s);
+    }
+
+    if (key === 'phone' || key === 'eircode') {
+        const keyed = new Array<{ s: Student; val: string; createdAt: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const s = students[i];
+            keyed[i] = { s, val: text(s[key]), createdAt: s.created_at ?? '' };
+        }
+        keyed.sort((a, b) => {
+            if (!a.val || !b.val) {
+                const emptyCmp = a.val ? -1 : b.val ? 1 : 0;
+                if (emptyCmp !== 0) return emptyCmp;
+            } else {
+                const c = sign * COLLATOR.compare(a.val, b.val);
+                if (c !== 0) return c;
+            }
+            return cmpText(b.createdAt, a.createdAt) || cmpText(a.s.id, b.s.id);
+        });
+        return keyed.map(k => k.s);
+    }
+
+    const keyed = new Array<{ s: Student; createdAt: string }>(len);
+    for (let i = 0; i < len; i++) {
+        const s = students[i];
+        keyed[i] = { s, createdAt: s.created_at ?? '' };
+    }
+    keyed.sort((a, b) => sign * cmpText(a.createdAt, b.createdAt) || cmpText(a.s.id, b.s.id));
+    return keyed.map(k => k.s);
 }
 
 /**

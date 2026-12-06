@@ -1,4 +1,5 @@
 // Sorting of the Outcomes tables (CRM graduates and External Lists) by one column.
+import { COLLATOR } from './dateUtils';
 import { EMPLOYMENT_TYPES, employmentTypeRank, isResentNotWorking } from './employmentTypes';
 
 export type OutcomeSortKey = 'name' | 'courses' | 'completed' | 'ref' | 'tracking' | 'employment' | 'updated';
@@ -37,59 +38,114 @@ function employmentRank(r: SortFields): number {
     return NOT_WORKING_RANK;
 }
 
-const text = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base', numeric: true });
-const byName = (a: SortFields, b: SortFields) =>
-    text(`${a.last_name} ${a.first_name} ${a.email}`, `${b.last_name} ${b.first_name} ${b.email}`);
-const time = (v: string | null | undefined) => (v ? new Date(v).getTime() : NaN);
+const parseTime = (v: string | null | undefined): number => (v ? Date.parse(v) : NaN);
 
 /**
  * Sorts a copy of the rows by one column. Empty values (no date, no IRIS ID) always go last,
  * whichever way the column is sorted; ties fall back to the name A–Z.
  */
 export function sortOutcomeRows<T>(rows: T[], sort: OutcomeSort, fields: (row: T) => SortFields): T[] {
+    const len = rows.length;
+    if (len <= 1) return rows.slice();
+
     const sign = sort.dir === 'asc' ? 1 : -1;
-    const keyed = rows.map(row => ({ row, f: fields(row) }));
+    const sortKey = sort.key;
 
-    const compare = (a: SortFields, b: SortFields): number => {
-        switch (sort.key) {
-            case 'name':
-                return sign * byName(a, b);
-            case 'courses':
-            case 'ref': {
-                const av = sort.key === 'courses' ? (a.courses ?? []).join(', ') : a.ref?.trim() ?? '';
-                const bv = sort.key === 'courses' ? (b.courses ?? []).join(', ') : b.ref?.trim() ?? '';
-                if (!av !== !bv) return av ? -1 : 1;
-                return sign * text(av, bv) || byName(a, b);
-            }
-            case 'tracking': {
-                // Not contacted → Pending → Responded; inside a status, people not called yet come first,
-                // then by when the survey was sent (oldest first)
-                const d = TRACKING_RANK[a.tracking_status] - TRACKING_RANK[b.tracking_status];
-                if (d) return sign * d;
-                const ac = time(a.called_no_answer_at), bc = time(b.called_no_answer_at);
-                if (isNaN(ac) !== isNaN(bc)) return sign * (isNaN(ac) ? -1 : 1);
-                if (!isNaN(ac) && ac !== bc) return sign * (ac - bc);
-                const as = time(a.sent_at), bs = time(b.sent_at);
-                if (!isNaN(as) && !isNaN(bs) && as !== bs) return sign * (as - bs);
-                return byName(a, b);
-            }
-            case 'employment': {
-                const ar = employmentRank(a), br = employmentRank(b);
-                if (ar === NO_DATA_RANK || br === NO_DATA_RANK) return ar === br ? byName(a, b) : ar === NO_DATA_RANK ? 1 : -1;
-                return sign * (ar - br) || byName(a, b);
-            }
-            case 'completed': {
-                const at = time(a.completed_date), bt = time(b.completed_date);
-                if (isNaN(at) || isNaN(bt)) return isNaN(at) === isNaN(bt) ? byName(a, b) : isNaN(at) ? 1 : -1;
-                return sign * (at - bt) || byName(a, b);
-            }
-            case 'updated': {
-                const at = time(a.updated_at), bt = time(b.updated_at);
-                if (isNaN(at) || isNaN(bt)) return isNaN(at) === isNaN(bt) ? byName(a, b) : isNaN(at) ? 1 : -1;
-                return sign * (at - bt) || byName(a, b);
-            }
+    if (sortKey === 'name') {
+        const keyed = new Array<{ row: T; name: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const row = rows[i];
+            const f = fields(row);
+            keyed[i] = { row, name: `${f.last_name} ${f.first_name} ${f.email}` };
         }
-    };
+        keyed.sort((a, b) => sign * COLLATOR.compare(a.name, b.name));
+        return keyed.map(k => k.row);
+    }
 
-    return keyed.sort((x, y) => compare(x.f, y.f)).map(k => k.row);
+    if (sortKey === 'courses' || sortKey === 'ref') {
+        const keyed = new Array<{ row: T; val: string; name: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const row = rows[i];
+            const f = fields(row);
+            keyed[i] = {
+                row,
+                val: sortKey === 'courses' ? (f.courses ?? []).join(', ') : (f.ref?.trim() ?? ''),
+                name: `${f.last_name} ${f.first_name} ${f.email}`,
+            };
+        }
+        keyed.sort((a, b) => {
+            if (!a.val !== !b.val) return a.val ? -1 : 1;
+            return sign * COLLATOR.compare(a.val, b.val) || COLLATOR.compare(a.name, b.name);
+        });
+        return keyed.map(k => k.row);
+    }
+
+    if (sortKey === 'tracking') {
+        // Not contacted → Pending → Responded; inside a status, people not called yet come first,
+        // then by when the survey was sent (oldest first)
+        const keyed = new Array<{ row: T; rank: number; calledAt: number; sentAt: number; name: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const row = rows[i];
+            const f = fields(row);
+            keyed[i] = {
+                row,
+                rank: TRACKING_RANK[f.tracking_status],
+                calledAt: parseTime(f.called_no_answer_at),
+                sentAt: parseTime(f.sent_at),
+                name: `${f.last_name} ${f.first_name} ${f.email}`,
+            };
+        }
+        keyed.sort((a, b) => {
+            const d = a.rank - b.rank;
+            if (d) return sign * d;
+            const aCalledNaN = Number.isNaN(a.calledAt);
+            const bCalledNaN = Number.isNaN(b.calledAt);
+            if (aCalledNaN !== bCalledNaN) return sign * (aCalledNaN ? -1 : 1);
+            if (!aCalledNaN && a.calledAt !== b.calledAt) return sign * (a.calledAt - b.calledAt);
+            if (!Number.isNaN(a.sentAt) && !Number.isNaN(b.sentAt) && a.sentAt !== b.sentAt) {
+                return sign * (a.sentAt - b.sentAt);
+            }
+            return COLLATOR.compare(a.name, b.name);
+        });
+        return keyed.map(k => k.row);
+    }
+
+    if (sortKey === 'employment') {
+        const keyed = new Array<{ row: T; rank: number; name: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const row = rows[i];
+            const f = fields(row);
+            keyed[i] = {
+                row,
+                rank: employmentRank(f),
+                name: `${f.last_name} ${f.first_name} ${f.email}`,
+            };
+        }
+        keyed.sort((a, b) => {
+            if (a.rank === NO_DATA_RANK || b.rank === NO_DATA_RANK) {
+                return a.rank === b.rank ? COLLATOR.compare(a.name, b.name) : a.rank === NO_DATA_RANK ? 1 : -1;
+            }
+            return sign * (a.rank - b.rank) || COLLATOR.compare(a.name, b.name);
+        });
+        return keyed.map(k => k.row);
+    }
+
+    // 'completed' | 'updated'
+    const keyed = new Array<{ row: T; ts: number; name: string }>(len);
+    for (let i = 0; i < len; i++) {
+        const row = rows[i];
+        const f = fields(row);
+        keyed[i] = {
+            row,
+            ts: parseTime(sortKey === 'completed' ? f.completed_date : f.updated_at),
+            name: `${f.last_name} ${f.first_name} ${f.email}`,
+        };
+    }
+    keyed.sort((a, b) => {
+        const aNaN = Number.isNaN(a.ts);
+        const bNaN = Number.isNaN(b.ts);
+        if (aNaN || bNaN) return aNaN === bNaN ? COLLATOR.compare(a.name, b.name) : aNaN ? 1 : -1;
+        return sign * (a.ts - b.ts) || COLLATOR.compare(a.name, b.name);
+    });
+    return keyed.map(k => k.row);
 }

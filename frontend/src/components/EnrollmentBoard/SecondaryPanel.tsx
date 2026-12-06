@@ -7,17 +7,12 @@ import { fullName, getCoursePill, SECONDARY_STATUSES } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
 import { formatPhoneDisplay, formatPhoneForCall, formatPhoneForWhatsApp } from '../../lib/contactUtils';
 import { formatDisplayDate } from '../../lib/dateUtils';
-import { useIsMobile } from '../../hooks/useScreenSize';
+import { useHasMouse, useIsMobile } from '../../hooks/useScreenSize';
 import { normalizeEmail } from '../../lib/emailOptOut';
 
 const INITIAL_LIMIT = 25;
 const LOAD_STEP = 25;
 const EMPTY_OPTED_OUT: ReadonlySet<string> = new Set();
-
-function hasMouse(): boolean {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
-    return window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-}
 
 interface SecondaryPanelProps {
     open: boolean;
@@ -294,7 +289,8 @@ export default function SecondaryPanel({
     onDeleteMany,
 }: SecondaryPanelProps) {
     const isMobile = useIsMobile();
-    const copiesContact = !isMobile && hasMouse();
+    const hasMouse = useHasMouse();
+    const copiesContact = !isMobile && hasMouse;
     const [mobileTab, setMobileTab] = useState<'withdrawn' | 'rejected'>('withdrawn');
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
     const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);

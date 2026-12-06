@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef, useDeferredValue, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useState, useEffect, useRef, useDeferredValue, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, UserPlus, BookOpen, KanbanSquare, Clock, RefreshCw, ArrowRight, AlertCircle, AlertTriangle, type LucideIcon } from 'lucide-react';
 import { fetchDashboardStats, type DashboardStats } from '../lib/queries';
@@ -21,12 +21,13 @@ import { SENT_REMINDER_QUERY_KEYS, setReminderSentStatus, useSentReminders } fro
 import { todayISO } from '../lib/dateUtils';
 import { toast } from '../lib/toast';
 import {
-    buildActivityGroups,
     calculateExpiredInvites,
     countStaleRequests,
     daysBetween,
     dueReminders,
     groupUpcomingCohorts,
+    hydrateActivityGroups,
+    indexActivityGroups,
     localDateKey,
     type ReminderItem,
     type UpcomingCohortItem,
@@ -122,18 +123,23 @@ function QuickActionButton({ action, compact = false }: { action: QuickAction; c
     );
 }
 
-export default function Dashboard({
+/**
+ * Owns activity feed filter, search, and pagination state so typing or clicking "Show more"
+ * never re-renders the surrounding Dashboard KPIs/cohorts/cards or re-sorts all enrollments.
+ */
+const DashboardActivitySection = memo(function DashboardActivitySection({
+    allEnrollments,
+    filterCounts,
     onNavigate,
     onOpenStudentDetail,
-    pendingApprovalsCount,
-    onOpenApprovals,
-    onAddStudent,
-    onAddEnrollment,
-    onQuickTodo,
-}: DashboardProps) {
-    const isMobile = useIsMobile();
-    const queryClient = useQueryClient();
-
+    loading,
+}: {
+    allEnrollments: EnrollmentRow[];
+    filterCounts: Record<ActivityFilter, number>;
+    onNavigate?: NavigateFn;
+    onOpenStudentDetail?: (studentId: string) => void;
+    loading: boolean;
+}) {
     const [activityFilter, setActivityFilter] = useState<ActivityFilter>(() => {
         try {
             const stored = localStorage.getItem('dashboardActivityFilter') as ActivityFilter;
@@ -154,10 +160,58 @@ export default function Dashboard({
         }
     }, [activityFilter]);
 
-    // Reset paging whenever the feed query changes
-    useEffect(() => {
+    const handleFilterChange = useCallback((next: ActivityFilter) => {
+        setActivityFilter(next);
         setActivityLimit(ACTIVITY_PAGE_SIZE);
-    }, [activityFilter, deferredSearch]);
+    }, []);
+
+    const handleSearchChange = useCallback((next: string) => {
+        setActivitySearch(next);
+        setActivityLimit(ACTIVITY_PAGE_SIZE);
+    }, []);
+
+    const indexed = useMemo(
+        () => indexActivityGroups(allEnrollments, { filter: activityFilter, search: deferredSearch }),
+        [allEnrollments, activityFilter, deferredSearch],
+    );
+
+    const { groups: groupedActivity, total: totalActivityGroups } = useMemo(
+        () => hydrateActivityGroups(indexed, activityLimit),
+        [indexed, activityLimit],
+    );
+
+    const handleShowMore = useCallback(() => {
+        setActivityLimit(l => l + ACTIVITY_PAGE_SIZE);
+    }, []);
+
+    return (
+        <DashboardActivityFeed
+            groupedActivity={groupedActivity}
+            activityFilter={activityFilter}
+            setActivityFilter={handleFilterChange}
+            filterCounts={filterCounts}
+            onNavigate={onNavigate}
+            onOpenStudentDetail={onOpenStudentDetail}
+            loading={loading}
+            search={activitySearch}
+            onSearchChange={handleSearchChange}
+            totalGroups={totalActivityGroups}
+            onShowMore={handleShowMore}
+        />
+    );
+});
+
+export default function Dashboard({
+    onNavigate,
+    onOpenStudentDetail,
+    pendingApprovalsCount,
+    onOpenApprovals,
+    onAddStudent,
+    onAddEnrollment,
+    onQuickTodo,
+}: DashboardProps) {
+    const isMobile = useIsMobile();
+    const queryClient = useQueryClient();
 
     const handleAddStudent = () => (onAddStudent ? onAddStudent() : onNavigate?.('students'));
     const handleAddEnrollment = () => (onAddEnrollment ? onAddEnrollment() : onNavigate?.('enrollments'));
@@ -286,11 +340,6 @@ export default function Dashboard({
             },
         });
     };
-
-    const { groups: groupedActivity, total: totalActivityGroups } = useMemo(
-        () => buildActivityGroups(allEnrollments, { filter: activityFilter, search: deferredSearch, limit: activityLimit }),
-        [allEnrollments, activityFilter, deferredSearch, activityLimit],
-    );
 
     const filterCounts = useMemo((): Record<ActivityFilter, number> => ({
         all: complete ? allEnrollments.length : stats.enrollments,
@@ -434,18 +483,12 @@ export default function Dashboard({
     );
     const statusBreakdown = <StatusBreakdownCard statusBreakdown={statusCounts} loading={countsLoading} onNavigate={onNavigate} />;
     const activity = (
-        <DashboardActivityFeed
-            groupedActivity={groupedActivity}
-            activityFilter={activityFilter}
-            setActivityFilter={setActivityFilter}
+        <DashboardActivitySection
+            allEnrollments={allEnrollments}
             filterCounts={filterCounts}
             onNavigate={onNavigate}
             onOpenStudentDetail={onOpenStudentDetail}
             loading={loading}
-            search={activitySearch}
-            onSearchChange={setActivitySearch}
-            totalGroups={totalActivityGroups}
-            onShowMore={() => setActivityLimit(l => l + ACTIVITY_PAGE_SIZE)}
         />
     );
 

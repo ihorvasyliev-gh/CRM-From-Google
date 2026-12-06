@@ -638,7 +638,7 @@ export default function InvoicePreview({
         <>
             <div className={`rounded-xl bg-surface-elevated/60 border flex flex-col overflow-hidden ${pick ? 'border-brand-500/60 shadow-xs' : 'border-border-subtle'}`}>
                 {/* Pinned Reader Toolbar */}
-                <div className="shrink-0 px-2.5 py-1.5 bg-surface/95 backdrop-blur-sm border-b border-border-subtle flex flex-wrap items-center justify-between gap-1.5">
+                <div className="shrink-0 px-2.5 py-1.5 bg-surface/98 border-b border-border-subtle flex flex-wrap items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
                         <ZoomControls zoom={zoom} onChange={setZoom} />
 
@@ -779,7 +779,7 @@ export default function InvoicePreview({
                 {pick && (
                     <div
                         role="status"
-                        className="shrink-0 px-3 py-2 flex flex-wrap items-center gap-2 text-xs text-primary bg-surface/95 backdrop-blur-sm border-b border-brand-500/30"
+                        className="shrink-0 px-3 py-2 flex flex-wrap items-center gap-2 text-xs text-primary bg-surface/98 border-b border-brand-500/30"
                     >
                         <MousePointerClick size={14} className="shrink-0 text-brand-600 dark:text-brand-400" />
                         <span className="flex-1 min-w-0">

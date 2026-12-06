@@ -798,7 +798,7 @@ export default function EmailsTab({
                     <div
                         role="status"
                         aria-live="polite"
-                        className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-surface/95 backdrop-blur-md border shadow-float ${
+                        className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-surface border shadow-float ${
                             saveStatus === 'error' || !validation.allValid
                                 ? 'border-danger/35'
                                 : saveStatus === 'saved' && !hasChanges

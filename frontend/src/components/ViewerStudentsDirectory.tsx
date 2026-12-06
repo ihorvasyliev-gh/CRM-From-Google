@@ -367,7 +367,7 @@ export default function ViewerStudentsDirectory() {
             {/* Floating bulk action bar */}
             {selectedRows.length > 0 && (
                 <div className="fixed left-1/2 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] lg:bottom-6 z-30 w-[calc(100%-1.5rem)] sm:w-auto max-w-2xl animate-slideUpCenter" role="toolbar" aria-label="Bulk actions">
-                    <div className="flex items-center gap-1.5 p-1.5 pl-3 bg-surface/95 backdrop-blur-md border border-border-subtle rounded-2xl shadow-float overflow-x-auto scrollbar-none">
+                    <div className="flex items-center gap-1.5 p-1.5 pl-3 bg-surface border border-border-subtle rounded-2xl shadow-float overflow-x-auto scrollbar-none">
                         <span className="text-xs font-bold text-primary whitespace-nowrap pr-1">{selectedRows.length} selected</span>
                         <Button size="sm" variant="ghost" onClick={() => copyList(selectedRows.map(s => s.email), 'Emails')} title="Copy emails (comma separated, ready for BCC)">
                             <Copy size={13} /> Copy Emails

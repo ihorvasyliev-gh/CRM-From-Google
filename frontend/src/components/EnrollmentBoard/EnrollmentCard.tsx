@@ -7,18 +7,18 @@ import { getCoursePill, type EnrollmentStatus, type StudentFlag } from '../../li
 import { formatDateChoiceList, formatLocalDate, formatShortDate, formatShortDateList, formatDisplayDate } from '../../lib/dateUtils';
 import { formatPhoneForWhatsApp, formatPhoneForCall, formatPhoneDisplay, formatWhatsAppUrlWithText, formatWhatsAppInviteMessage, formatWhatsAppReminderMessage } from '../../lib/contactUtils';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
-import { useIsMobile, useIsSmallScreen } from '../../hooks/useScreenSize';
+import { useIsMobile, useIsSmallScreen, useHasMouse } from '../../hooks/useScreenSize';
 import { useNowMinute } from '../../hooks/useNow';
 import { getInviteDeadline, formatTimeLeft, DEFAULT_RESPONSE_DAYS } from '../../lib/inviteDeadline';
 import { CustomTooltip } from '../ui/Tooltip';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { sessionShortNote, sessionTooltip, type CourseSession } from '../../lib/courseSessions';
-
-/** Statuses offered by the card's "move to" menu, in menu order. */
-const MOVE_TARGETS: readonly EnrollmentStatus[] = ['requested', 'invited', 'confirmed', 'completed', 'rejected', 'withdrawn'];
 import { useModalBehavior } from '../../hooks/useModalBehavior';
 import { useDialogMount } from '../../hooks/usePresence';
 import DialogLayer from '../ui/DialogLayer';
+
+/** Statuses offered by the card's "move to" menu, in menu order. */
+const MOVE_TARGETS: readonly EnrollmentStatus[] = ['requested', 'invited', 'confirmed', 'completed', 'rejected', 'withdrawn'];
 
 interface EnrollmentCardProps {
     enrollment: EnrollmentRow;
@@ -53,6 +53,8 @@ interface EnrollmentCardProps {
     session?: CourseSession | null;
     /** Drop in when it appears (default); read once, when the card mounts */
     dropIn?: boolean;
+    /** True when rendered inside a virtualizer — skips content-visibility:auto to avoid height-measurement jumps */
+    virtualized?: boolean;
 }
 
 /** Props the thin draggable wrapper hands down to the (memoised) card body. */
@@ -88,11 +90,6 @@ const iconBtn = `${iconBtnBase} text-muted hover:text-brand-500 hover:bg-surface
 const contactBtn = 'hit-area w-6 @max-2xs:w-5 h-6 -my-1 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
 // Left out of the contact row when the card is narrow (the four-column board), so the phone number fits
 const narrowHidden = '@max-2xs:hidden';
-/** A computer with a mouse (not a phone or a tablet): a click on a phone or email copies it there */
-function hasMouse(): boolean {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
-    return window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-}
 
 /** The invitation timer under the avatar: as narrow as the avatar allows */
 const timerChip = 'card-timer inline-flex items-center justify-center h-4 px-1 rounded-md text-[10px] leading-none font-bold whitespace-nowrap tabular-nums';
@@ -102,6 +99,133 @@ const flagCountChip = 'inline-flex items-center gap-0.5 h-5 px-1.5 rounded-md bg
 
 /** From this many flags (failed or missed courses) the card is marked red, not just the orange "!". */
 const MANY_FLAGS = 2;
+
+/** Isolated ticking badge so minute updates never re-render the full EnrollmentCardBody. */
+const InviteExpiryBadge = memo(function InviteExpiryBadge({
+    enrollmentId,
+    status,
+    fullName,
+    invitedAt,
+    responseDays,
+    onMoveStatus,
+}: {
+    enrollmentId: string;
+    status: string;
+    fullName: string;
+    invitedAt: string;
+    responseDays: number | null | undefined;
+    onMoveStatus?: (id: string, currentStatus: string, targetStatus: EnrollmentStatus) => void;
+}) {
+    const now = useNowMinute(true);
+    const inviteDeadline = getInviteDeadline(invitedAt, responseDays, now);
+    if (!inviteDeadline) return null;
+    const days = responseDays ?? DEFAULT_RESPONSE_DAYS;
+    if (inviteDeadline.isExpired) {
+        const invitedDate = formatLocalDate(new Date(invitedAt), { day: 'numeric', month: 'short', year: 'numeric' });
+        const about = `Expired (${days}-day deadline) • Invited on ${invitedDate}`;
+        const cls = `${timerChip} bg-red-500/10 text-status-rejected animate-pulse-timer`;
+        return onMoveStatus ? (
+            <button
+                type="button"
+                title={`${about} • Click to invite again`}
+                aria-label={`Invitation expired. Invite ${fullName} again`}
+                onClick={e => { e.stopPropagation(); onMoveStatus(enrollmentId, status, 'invited'); }}
+                onPointerDown={e => e.stopPropagation()}
+                onTouchStart={e => e.stopPropagation()}
+                className={`${cls} hit-area cursor-pointer hover:bg-red-500/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-500`}
+            >
+                Expired
+            </button>
+        ) : <span className={cls} title={about}>Expired</span>;
+    }
+    const timerText = formatTimeLeft(inviteDeadline.remainingMs);
+    return (
+        <span
+            className={`${timerChip} ${inviteDeadline.isDueSoon
+                ? 'bg-orange-500/10 text-orange-700 dark:text-orange-400 animate-pulse-timer'
+                : 'bg-info/10 text-status-invited'
+            }`}
+            title={`${timerText} left to answer (${days}-day deadline)`}
+        >
+            {timerText}
+        </span>
+    );
+});
+
+/** Ultra-lightweight drag ghost rendered inside DragOverlay (zero hooks, tooltips, menus, or content-visibility). */
+function OverlayCardPreview({
+    enrollment,
+    status,
+    isSelected,
+    studentFlags = [],
+    session,
+}: Pick<EnrollmentCardProps, 'enrollment' | 'status' | 'isSelected' | 'studentFlags' | 'session'>) {
+    const cfg = STATUS_CONFIG[status];
+    const fullName = `${enrollment.students?.first_name || ''} ${enrollment.students?.last_name || ''}`.trim();
+    const initials = `${enrollment.students?.first_name?.[0] || ''}${enrollment.students?.last_name?.[0] || ''}`.toUpperCase() || '?';
+    const manyFlags = studentFlags.length >= MANY_FLAGS;
+    const scheduleNote = sessionShortNote(session);
+    const courseLabel = getCoursePill(enrollment);
+    const offeredDates = status === 'invited' && enrollment.invited_dates && enrollment.invited_dates.length > 1
+        ? enrollment.invited_dates
+        : null;
+    const stageDateLabel = status === 'completed' && enrollment.completed_date
+        ? formatShortDate(enrollment.completed_date)
+        : status === 'confirmed' && enrollment.confirmed_date
+            ? formatShortDate(enrollment.confirmed_date)
+            : offeredDates
+                ? formatShortDateList(offeredDates)
+                : status === 'invited' && enrollment.invited_date
+                    ? formatShortDate(enrollment.invited_date)
+                    : formatShortDate(enrollment.created_at);
+
+    return (
+        <div
+            role="group"
+            aria-label={fullName}
+            className={`enrollment-card flex items-start gap-2.5 p-2 md:p-2.5 rounded-lg md:rounded-xl border cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu ${
+                isSelected
+                    ? 'border-brand-500 bg-brand-50/80 dark:bg-brand-500/10'
+                    : manyFlags
+                        ? 'border-red-500/70 bg-red-50 dark:bg-red-500/10 inset-shadow-[4px_0_0_var(--color-red-500)]'
+                        : 'border-border-subtle'
+            }`}
+        >
+            <div className="w-9 shrink-0 flex flex-col items-center gap-1.5">
+                <div className={`relative w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-[13px] font-extrabold select-none ${
+                    isSelected ? 'bg-brand-500 text-white border border-brand-500' : cfg.pillBg
+                }`}>
+                    {isSelected ? <Check size={16} strokeWidth={3} /> : initials}
+                </div>
+            </div>
+            <div className="flex-1 min-w-0">
+                <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13px] md:text-sm leading-tight truncate">
+                    {fullName}
+                </p>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                    <span className={`min-w-0 line-clamp-2 break-words text-xs font-semibold ${cfg.color}`}>
+                        {courseLabel}
+                    </span>
+                    {scheduleNote && (
+                        <span className="inline-flex items-center gap-1 shrink-0 text-xs font-medium text-muted whitespace-nowrap tabular-nums">
+                            <Clock size={10} />{scheduleNote}
+                        </span>
+                    )}
+                </div>
+                <div className="card-contact mt-1.5 flex items-center gap-x-1 text-xs min-w-0">
+                    {enrollment.students?.phone && (
+                        <span className="truncate font-medium tabular-nums text-primary">
+                            {formatPhoneDisplay(enrollment.students.phone)}
+                        </span>
+                    )}
+                    <span className="card-info ml-auto pl-1 text-xs text-muted whitespace-nowrap tabular-nums shrink-0">
+                        {stageDateLabel}
+                    </span>
+                </div>
+            </div>
+        </div>
+    );
+}
 
 const EnrollmentCardBody = function EnrollmentCardBody({
     enrollment,
@@ -126,6 +250,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     onOpenApprovals,
     session,
     dropIn = true,
+    virtualized = false,
     isMobile,
     isEditingNote,
     setIsEditingNote,
@@ -133,8 +258,8 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     dragListeners,
     isDragging,
 }: EnrollmentCardBodyProps) {
-    const now = useNowMinute(status === 'invited');
     const isSmallScreen = useIsSmallScreen();
+    const hasMouse = useHasMouse();
     const [playDropIn] = useState(dropIn);
     const [showCompleted, setShowCompleted] = useState(false);
     const [showQuickMove, setShowQuickMove] = useState(false);
@@ -151,7 +276,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
         const timer = setTimeout(() => setEmailCopied(false), 1500);
         return () => clearTimeout(timer);
     }, [emailCopied]);
-    const copiesContact = !isMobile && hasMouse();
+    const copiesContact = !isMobile && hasMouse;
     const copyPhone = (number: string) => {
         navigator.clipboard?.writeText(number).then(() => setPhoneCopied(true)).catch(() => { /* the number stays on the card to copy by hand */ });
     };
@@ -230,11 +355,11 @@ const EnrollmentCardBody = function EnrollmentCardBody({
         const handleKeyDown = (e: KeyboardEvent) => {
             if (!isSmallScreen && e.key === 'Escape') setShowQuickMove(false);
         };
-        window.addEventListener('scroll', handleDismiss, true);
+        window.addEventListener('scroll', handleDismiss, { capture: true, passive: true });
         window.addEventListener('resize', handleDismiss);
         document.addEventListener('keydown', handleKeyDown);
         return () => {
-            window.removeEventListener('scroll', handleDismiss, true);
+            window.removeEventListener('scroll', handleDismiss, { capture: true });
             window.removeEventListener('resize', handleDismiss);
             document.removeEventListener('keydown', handleKeyDown);
         };
@@ -307,12 +432,6 @@ const EnrollmentCardBody = function EnrollmentCardBody({
         e.stopPropagation();
         openQuickMove(e.currentTarget as HTMLElement);
     };
-
-    // Invitation deadline — same calculation as the dashboard's Expired Invites card
-    const inviteDeadline = useMemo(
-        () => (status === 'invited' ? getInviteDeadline(enrollment.invited_at, enrollment.response_days, now) : null),
-        [status, enrollment.invited_at, enrollment.response_days, now]
-    );
 
     const fullName = `${enrollment.students?.first_name || ''} ${enrollment.students?.last_name || ''}`.trim();
     const initials = `${enrollment.students?.first_name?.[0] || ''}${enrollment.students?.last_name?.[0] || ''}`.toUpperCase() || '?';
@@ -402,21 +521,28 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             : status === 'confirmed'
                 ? { label: 'Complete', shortLabel: 'Complete', icon: <GraduationCap size={14} />, smallIcon: <GraduationCap size={13} />, target: 'completed' as const, tone: 'hover:text-teal-600 dark:hover:text-teal-400 hover:bg-teal-500/10' }
                 : null;
-    const touchMenuItems: MenuItem[] = [
-        ...(onMoveStatus && nextStep ? [{ label: nextStep.label, icon: nextStep.icon, onSelect: () => onMoveStatus(enrollment.id, status, nextStep.target) }] : []),
-        ...(onMoveStatus && status === 'confirmed' ? [{ label: 'Change date…', icon: <Calendar size={14} />, onSelect: () => onMoveStatus(enrollment.id, 'confirmed', 'confirmed') }] : []),
-        ...(onEditCompletedDate && status === 'completed' ? [{ label: 'Edit completion date…', icon: <Calendar size={14} />, onSelect: () => onEditCompletedDate(enrollment) }] : []),
-        ...(onMoveStatus && inviteDeadline?.isExpired ? [{ label: 'Invite again', icon: <Send size={14} />, onSelect: () => onMoveStatus(enrollment.id, status, 'invited') }] : []),
-        ...(onMoveStatus && status === 'invited' && !inviteDeadline?.isExpired ? [{ label: 'Change invite date…', icon: <Calendar size={14} />, onSelect: () => onMoveStatus(enrollment.id, 'invited', 'invited') }] : []),
-        ...(onChangeVariant ? [{ label: 'Change language…', icon: <Globe size={14} />, onSelect: () => onChangeVariant(enrollment) }] : []),
-        ...(onCopyWhatsAppMessage && (status === 'invited' || status === 'confirmed') ? [{ label: 'Copy WhatsApp/SMS', icon: <MessageSquare size={14} />, onSelect: () => onCopyWhatsAppMessage(enrollment) }] : []),
-        ...(onMoveStatus ? [{ label: 'Move to…', icon: <ArrowRightLeft size={14} />, onSelect: () => openQuickMove(moreMenuRef.current) }] : []),
-        { label: enrollment.notes ? 'Edit note' : 'Add note', icon: <Pencil size={14} />, onSelect: startEditNote },
-        { label: 'Student details', icon: <Info size={14} />, onSelect: () => onShowDetail?.(enrollment) },
-        { label: flagCount > 0 ? `Student flags (${flagCount})` : 'Flag student', icon: <AlertTriangle size={14} />, onSelect: () => onFlagClick?.(enrollment) },
-    ];
+    const showTouchMenu = isMobile || !hasMouse;
+    const getTouchMenuItems = (): MenuItem[] => {
+        const deadline = status === 'invited'
+            ? getInviteDeadline(enrollment.invited_at, enrollment.response_days, Date.now())
+            : null;
+        return [
+            ...(onMoveStatus && nextStep ? [{ label: nextStep.label, icon: nextStep.icon, onSelect: () => onMoveStatus(enrollment.id, status, nextStep.target) }] : []),
+            ...(onMoveStatus && status === 'confirmed' ? [{ label: 'Change date…', icon: <Calendar size={14} />, onSelect: () => onMoveStatus(enrollment.id, 'confirmed', 'confirmed') }] : []),
+            ...(onEditCompletedDate && status === 'completed' ? [{ label: 'Edit completion date…', icon: <Calendar size={14} />, onSelect: () => onEditCompletedDate(enrollment) }] : []),
+            ...(onMoveStatus && deadline?.isExpired ? [{ label: 'Invite again', icon: <Send size={14} />, onSelect: () => onMoveStatus(enrollment.id, status, 'invited') }] : []),
+            ...(onMoveStatus && status === 'invited' && !deadline?.isExpired ? [{ label: 'Change invite date…', icon: <Calendar size={14} />, onSelect: () => onMoveStatus(enrollment.id, 'invited', 'invited') }] : []),
+            ...(onChangeVariant ? [{ label: 'Change language…', icon: <Globe size={14} />, onSelect: () => onChangeVariant(enrollment) }] : []),
+            ...(onCopyWhatsAppMessage && (status === 'invited' || status === 'confirmed') ? [{ label: 'Copy WhatsApp/SMS', icon: <MessageSquare size={14} />, onSelect: () => onCopyWhatsAppMessage(enrollment) }] : []),
+            ...(onMoveStatus ? [{ label: 'Move to…', icon: <ArrowRightLeft size={14} />, onSelect: () => openQuickMove(moreMenuRef.current) }] : []),
+            { label: enrollment.notes ? 'Edit note' : 'Add note', icon: <Pencil size={14} />, onSelect: startEditNote },
+            { label: 'Student details', icon: <Info size={14} />, onSelect: () => onShowDetail?.(enrollment) },
+            { label: flagCount > 0 ? `Student flags (${flagCount})` : 'Flag student', icon: <AlertTriangle size={14} />, onSelect: () => onFlagClick?.(enrollment) },
+        ];
+    };
 
     const hasEmail = Boolean(enrollment.students?.email?.trim());
+    const courseLabel = getCoursePill(enrollment);
 
     return (
         // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-noninteractive-element-interactions -- pointer shortcut to select card; keyboard selection uses the avatar checkbox inside
@@ -427,7 +553,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             // A group, not a button: the card holds buttons of its own, and the avatar selects it
             role="group"
             aria-label={fullName}
-            className={`group relative enrollment-card cv-auto-card flex items-start gap-2.5 p-2 md:p-2.5 rounded-lg md:rounded-xl border ${
+            className={`group relative enrollment-card ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex items-start gap-2.5 p-2 md:p-2.5 rounded-lg md:rounded-xl border ${
                 isOverlay
                     ? 'cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu'
                     : isMobile
@@ -479,39 +605,16 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 </button>
 
                 {/* Invitation timer; an expired one invites the person again in one click */}
-                {inviteDeadline && enrollment.invited_at && (() => {
-                    const days = enrollment.response_days ?? DEFAULT_RESPONSE_DAYS;
-                    if (inviteDeadline.isExpired) {
-                        const invitedDate = formatLocalDate(new Date(enrollment.invited_at), { day: 'numeric', month: 'short', year: 'numeric' });
-                        const about = `Expired (${days}-day deadline) • Invited on ${invitedDate}`;
-                        const cls = `${timerChip} bg-red-500/10 text-status-rejected animate-pulse-timer`;
-                        return onMoveStatus && !isOverlay ? (
-                            <button
-                                type="button"
-                                title={`${about} • Click to invite again`}
-                                aria-label={`Invitation expired. Invite ${fullName} again`}
-                                onClick={e => { e.stopPropagation(); onMoveStatus(enrollment.id, status, 'invited'); }}
-                                onPointerDown={e => e.stopPropagation()}
-                                onTouchStart={e => e.stopPropagation()}
-                                className={`${cls} hit-area cursor-pointer hover:bg-red-500/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-500`}
-                            >
-                                Expired
-                            </button>
-                        ) : <span className={cls} title={about}>Expired</span>;
-                    }
-                    const timerText = formatTimeLeft(inviteDeadline.remainingMs);
-                    return (
-                        <span
-                            className={`${timerChip} ${inviteDeadline.isDueSoon
-                                ? 'bg-orange-500/10 text-orange-700 dark:text-orange-400 animate-pulse-timer'
-                                : 'bg-info/10 text-status-invited'
-                            }`}
-                            title={`${timerText} left to answer (${days}-day deadline)`}
-                        >
-                            {timerText}
-                        </span>
-                    );
-                })()}
+                {status === 'invited' && enrollment.invited_at && (
+                    <InviteExpiryBadge
+                        enrollmentId={enrollment.id}
+                        status={status}
+                        fullName={fullName}
+                        invitedAt={enrollment.invited_at}
+                        responseDays={enrollment.response_days}
+                        onMoveStatus={isOverlay ? undefined : onMoveStatus}
+                    />
+                )}
             </div>
 
             {/* A size container: in the narrow four-column layout the contact row drops its decorations
@@ -541,7 +644,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     <div className="card-actions-col flex items-center shrink-0 -my-1.5 lg:-my-1 -mr-1">
                         {/* Desktop hover actions: soft gradient mask over top-right corner so long names fade gently */}
                         <div className="hidden lg:flex items-center absolute top-0.5 right-0.5 z-10 pl-6 pr-0.5 py-0.5 rounded-r-xl bg-linear-to-l from-surface from-75% to-transparent opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity">
-                            <div className="flex items-center p-0.5 rounded-lg bg-surface/95 backdrop-blur-xs border border-border-subtle/80 shadow-xs">
+                            <div className="flex items-center p-0.5 rounded-lg bg-surface/95 border border-border-subtle/80 shadow-xs">
                                 {onMoveStatus && nextStep && (
                                     <CustomTooltip content={nextStep.label}>
                                         <button
@@ -590,18 +693,20 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         {studentFlags.length > 0 && flagButton('lg:group-hover:invisible')}
                         {starButton(enrollment.is_priority ? 'lg:group-hover:invisible' : 'lg:hidden')}
 
-                        {/* Touch screens: the less used actions in a menu */}
-                        <span ref={moreMenuRef} className="lg:hidden inline-flex">
-                            <StopCardEvents>
-                                <Menu
-                                    label={`More actions for ${fullName}`}
-                                    items={touchMenuItems}
-                                    triggerClassName={iconBtn}
-                                >
-                                    <MoreHorizontal size={15} />
-                                </Menu>
-                            </StopCardEvents>
-                        </span>
+                        {/* Touch screens: the less used actions in a menu (skipped on desktop mouse cards) */}
+                        {showTouchMenu && (
+                            <span ref={moreMenuRef} className="lg:hidden inline-flex">
+                                <StopCardEvents>
+                                    <Menu
+                                        label={`More actions for ${fullName}`}
+                                        items={getTouchMenuItems}
+                                        triggerClassName={iconBtn}
+                                    >
+                                        <MoreHorizontal size={15} />
+                                    </Menu>
+                                </StopCardEvents>
+                            </span>
+                        )}
                     </div>
                 </div>
 
@@ -609,10 +714,10 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
                     {/* Up to two lines: a long course name still shows its language */}
                     <span
-                        title={getCoursePill(enrollment)}
+                        title={courseLabel}
                         className={`min-w-0 line-clamp-2 break-words text-xs font-semibold ${cfg.color}`}
                     >
-                        {getCoursePill(enrollment)}
+                        {courseLabel}
                     </span>
                     {scheduleTooltip && (
                         <CustomTooltip content={scheduleTooltip}>
@@ -653,15 +758,20 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 {/* Row 3: Contacts & date; in a narrow card the date wraps under the phone rather than cutting it off */}
                 <div className="card-contact mt-1.5 flex flex-wrap items-center gap-x-0.5 gap-y-1.5 text-xs min-w-0">
                     {enrollment.students?.phone && (() => {
-                        const courseLabel = getCoursePill(enrollment);
-                        const waTemplateText = status === 'confirmed'
-                            ? formatWhatsAppReminderMessage({
-                                courseName: courseLabel,
-                                date: enrollment.confirmed_date || enrollment.invited_date,
-                                session,
-                            })
-                            : status === 'invited'
-                                ? formatWhatsAppInviteMessage({
+                        const rawPhone = enrollment.students.phone;
+                        const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
+                        const hasWaTemplate = status === 'confirmed' || status === 'invited';
+                        const telUrl = formatPhoneForCall(rawPhone);
+                        const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+                            e.stopPropagation();
+                            if (!hasWaTemplate) return;
+                            const waTemplateText = status === 'confirmed'
+                                ? formatWhatsAppReminderMessage({
+                                    courseName: courseLabel,
+                                    date: enrollment.confirmed_date || enrollment.invited_date,
+                                    session,
+                                })
+                                : formatWhatsAppInviteMessage({
                                     courseName: courseLabel,
                                     dates: enrollment.invited_dates?.length
                                         ? enrollment.invited_dates
@@ -669,12 +779,14 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                     sessions: session ? [session] : null,
                                     responseDays: enrollment.response_days,
                                     isFollowUp: true,
-                                })
-                                : '';
-                        const waUrl = waTemplateText
-                            ? formatWhatsAppUrlWithText(enrollment.students.phone, waTemplateText)
-                            : formatPhoneForWhatsApp(enrollment.students.phone);
-                        const telUrl = formatPhoneForCall(enrollment.students.phone);
+                                });
+                            if (!waTemplateText) return;
+                            const templatedUrl = formatWhatsAppUrlWithText(rawPhone, waTemplateText);
+                            if (templatedUrl) {
+                                e.preventDefault();
+                                window.open(templatedUrl, '_blank', 'noopener,noreferrer');
+                            }
+                        };
                         return (
                             <>
                                 {telUrl ? (
@@ -685,7 +797,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                             // A computer has nothing to call with: the number is copied instead
                                             if (copiesContact) {
                                                 e.preventDefault();
-                                                copyPhone(formatPhoneDisplay(enrollment.students!.phone!));
+                                                copyPhone(formatPhoneDisplay(rawPhone));
                                             }
                                         }}
                                         onPointerDown={e => e.stopPropagation()}
@@ -694,21 +806,21 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                         title={copiesContact ? 'Click to copy the number' : 'Click to call'}
                                     >
                                         <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                        <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(enrollment.students.phone)}</span>
+                                        <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
                                     </a>
                                 ) : (
-                                    <span className="flex items-center gap-1 min-w-0 tabular-nums text-primary mr-1 @max-2xs:mr-0" title={enrollment.students.phone}>
+                                    <span className="flex items-center gap-1 min-w-0 tabular-nums text-primary mr-1 @max-2xs:mr-0" title={rawPhone}>
                                         <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                        <span className="truncate">{formatPhoneDisplay(enrollment.students.phone)}</span>
+                                        <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
                                     </span>
                                 )}
-                                {waUrl && (
-                                    <CustomTooltip content={waTemplateText ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
+                                {baseWaUrl && (
+                                    <CustomTooltip content={hasWaTemplate ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
                                         <a
-                                            href={waUrl}
+                                            href={baseWaUrl}
                                             target="_blank"
                                             rel="noopener noreferrer"
-                                            onClick={e => e.stopPropagation()}
+                                            onClick={handleWhatsAppClick}
                                             onPointerDown={e => e.stopPropagation()}
                                             onTouchStart={e => e.stopPropagation()}
                                             className={`${contactBtn} text-status-confirmed hover:bg-emerald-500/15`}
@@ -818,7 +930,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         onPointerDown={e => e.stopPropagation()}
                         onTouchStart={e => e.stopPropagation()}
                         title="Review pending completion approvals"
-                        className="mt-1.5 w-full flex items-center gap-1.5 px-1.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 rounded-md text-status-requested text-xs font-semibold animate-pulse shadow-2xs transition-colors text-left cursor-pointer"
+                        className="mt-1.5 w-full flex items-center gap-1.5 px-1.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 rounded-md text-status-requested text-xs font-semibold shadow-2xs transition-colors text-left cursor-pointer"
                     >
                         <Clock size={11} className="shrink-0" />
                         <span className="truncate">
@@ -827,7 +939,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         </span>
                     </button>
                 ) : (
-                    <div className="mt-1.5 flex items-center gap-1.5 px-1.5 py-1 bg-amber-500/15 border border-amber-500/30 rounded-md text-status-requested text-xs font-semibold animate-pulse shadow-2xs">
+                    <div className="mt-1.5 flex items-center gap-1.5 px-1.5 py-1 bg-amber-500/15 border border-amber-500/40 rounded-md text-status-requested text-xs font-semibold shadow-2xs">
                         <Clock size={11} className="shrink-0" />
                         <span className="truncate">
                             Completion requested for <strong>{formatDisplayDate(enrollment.pending_completion_date)}</strong>
@@ -1119,6 +1231,7 @@ const sameCardData = (prev: EnrollmentCardProps, next: EnrollmentCardProps) =>
     prev.queuePosition === next.queuePosition &&
     prev.queueDetail === next.queueDetail &&
     prev.isOverlay === next.isOverlay &&
+    prev.virtualized === next.virtualized &&
     prev.onUpdateNote === next.onUpdateNote &&
     prev.onEditCompletedDate === next.onEditCompletedDate &&
     prev.onChangeVariant === next.onChangeVariant &&
@@ -1144,7 +1257,7 @@ const MemoCardBody = memo(EnrollmentCardBody, (prev, next) =>
  * pointer move — bypassing `memo`. Keeping that here means only this few-line component re-renders;
  * the heavy card body is skipped unless its own data or drag state actually changed.
  */
-function EnrollmentCard(props: EnrollmentCardProps) {
+function DraggableEnrollmentCard(props: EnrollmentCardProps) {
     const isMobile = useIsMobile();
     const [isEditingNote, setIsEditingNote] = useState(false);
     const draggableData = useMemo(() => ({ status: props.status }), [props.status]);
@@ -1152,7 +1265,7 @@ function EnrollmentCard(props: EnrollmentCardProps) {
     const { listeners, setNodeRef, isDragging } = useDraggable({
         id: props.enrollment.id,
         data: draggableData,
-        disabled: props.isOverlay || isMobile || isEditingNote
+        disabled: isMobile || isEditingNote
     });
 
     return (
@@ -1166,6 +1279,21 @@ function EnrollmentCard(props: EnrollmentCardProps) {
             isDragging={isDragging}
         />
     );
+}
+
+function EnrollmentCard(props: EnrollmentCardProps) {
+    if (props.isOverlay) {
+        return (
+            <OverlayCardPreview
+                enrollment={props.enrollment}
+                status={props.status}
+                isSelected={props.isSelected}
+                studentFlags={props.studentFlags}
+                session={props.session}
+            />
+        );
+    }
+    return <DraggableEnrollmentCard {...props} />;
 }
 
 export default memo(EnrollmentCard, sameCardData);

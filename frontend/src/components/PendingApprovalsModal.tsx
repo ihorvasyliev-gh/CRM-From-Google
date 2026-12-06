@@ -280,7 +280,7 @@ export default function PendingApprovalsModal({
                 onClose={onClose}
                 label="Pending approvals"
                 className="z-50 flex items-center justify-center p-3 sm:p-6"
-                backdropClassName="bg-background/80 backdrop-blur-xs"
+                backdropClassName="bg-black/45"
                 panelClassName="bg-surface rounded-3xl border border-border-subtle shadow-card max-w-4xl w-full max-h-[90dvh] flex flex-col overflow-hidden"
             >
                 {/* Header */}
@@ -656,7 +656,7 @@ export default function PendingApprovalsModal({
                 onClose={() => setRejectionTargets(null)}
                 label="Reject Completion Request"
                 className="z-60 flex items-center justify-center p-4"
-                backdropClassName="bg-background/80 backdrop-blur-xs"
+                backdropClassName="bg-black/45"
                 panelClassName="bg-surface rounded-2xl border border-border-subtle shadow-card max-w-sm w-full p-5 space-y-3"
             >
                 <div className="flex items-center gap-2.5 text-red-500">

@@ -10,6 +10,7 @@ import { sessionForEnrollment, type CourseSession } from '../../lib/courseSessio
 import { CustomTooltip } from '../ui/Tooltip';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { useCardsAnimation } from '../../hooks/useListAnimation';
+import { safeMeasureElement } from '../../hooks/usePageVirtualizer';
 import { todayISO } from '../../lib/dateUtils';
 import { normalizeEmail } from '../../lib/emailOptOut';
 import type { InviteFilter } from '../../lib/inviteDeadline';
@@ -18,16 +19,81 @@ import { computeColumnGroups, pickTopN, type ColumnGroup } from './boardFilters'
 
 // Cards rendered at first for short lists; once a column exceeds VIRTUALIZE_THRESHOLD,
 // @tanstack/react-virtual recycles DOM nodes so 500+ card columns stay smooth.
-const INITIAL_CARDS = 16;
-const MORE_CARDS = 32;
+const INITIAL_CARDS = 24;
+const MORE_CARDS = 24;
 /** Cards slide into place while at most this many are rendered in the column */
-const ANIMATED_CARDS_MAX = 48;
-const VIRTUALIZE_THRESHOLD = 48;
+const ANIMATED_CARDS_MAX = 24;
+const VIRTUALIZE_THRESHOLD = 24;
 const EMPTY_OPTED_OUT: ReadonlySet<string> = new Set();
 
 type VirtualRow =
     | { kind: 'header'; key: string; group: ColumnGroup }
     | { kind: 'card'; key: string; enrollment: EnrollmentRow };
+
+/**
+ * Isolated virtualized body so scroll ticks from `@tanstack/react-virtual` never re-render
+ * `StatusColumn`'s header, counters, or Top-N popover.
+ */
+function StatusColumnVirtualList({
+    status,
+    virtualRows,
+    scrollContainerRef,
+    renderGroupHeader,
+    renderCard,
+    fallbackRender,
+}: {
+    status: string;
+    virtualRows: VirtualRow[];
+    scrollContainerRef: React.RefObject<HTMLDivElement | null>;
+    renderGroupHeader: (group: ColumnGroup) => React.ReactNode;
+    renderCard: (enrollment: EnrollmentRow) => React.ReactNode;
+    fallbackRender: () => React.ReactNode;
+}) {
+    // @tanstack/react-virtual intentionally returns non-memoizable imperative getters
+    // eslint-disable-next-line react-hooks/incompatible-library
+    const rowVirtualizer = useVirtualizer({
+        count: virtualRows.length,
+        getScrollElement: () => scrollContainerRef.current,
+        estimateSize: (index) => (virtualRows[index]?.kind === 'header' ? 34 : 122),
+        getItemKey: (index) => virtualRows[index]?.key ?? index,
+        measureElement: safeMeasureElement,
+        overscan: 4,
+        gap: 6,
+    });
+
+    const vItems = rowVirtualizer.getVirtualItems();
+    if (vItems.length === 0) {
+        return <>{fallbackRender()}</>;
+    }
+
+    return (
+        <div
+            data-testid={`virtual-list-${status}`}
+            style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}
+        >
+            {vItems.map(virtualItem => {
+                const row = virtualRows[virtualItem.index];
+                if (!row) return null;
+                return (
+                    <div
+                        key={virtualItem.key}
+                        data-index={virtualItem.index}
+                        ref={rowVirtualizer.measureElement}
+                        style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            width: '100%',
+                            transform: `translateY(${virtualItem.start}px)`,
+                        }}
+                    >
+                        {row.kind === 'header' ? renderGroupHeader(row.group) : renderCard(row.enrollment)}
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
 
 interface StatusColumnProps {
     status: string;
@@ -312,16 +378,21 @@ const StatusColumn = function StatusColumn({
         return rows;
     }, [virtualized, groups, items]);
 
-    // @tanstack/react-virtual intentionally returns non-memoizable imperative getters
-    // eslint-disable-next-line react-hooks/incompatible-library
-    const rowVirtualizer = useVirtualizer({
-        count: virtualRows.length,
-        getScrollElement: () => scrollContainerRef.current,
-        estimateSize: (index) => (virtualRows[index]?.kind === 'header' ? 34 : 122),
-        getItemKey: (index) => virtualRows[index]?.key ?? index,
-        overscan: 8,
-        gap: 6,
-    });
+    const { allSelected, someSelected, priorityCount } = useMemo(() => {
+        if (items.length === 0) return { allSelected: false, someSelected: false, priorityCount: 0 };
+        let selectedCount = 0;
+        let priority = 0;
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            if (selectedIds.has(item.id)) selectedCount++;
+            if (item.is_priority) priority++;
+        }
+        return {
+            allSelected: selectedCount === items.length,
+            someSelected: selectedCount > 0,
+            priorityCount: priority,
+        };
+    }, [items, selectedIds]);
 
     if (!cfg) return null;
 
@@ -363,9 +434,6 @@ const StatusColumn = function StatusColumn({
         );
     }
 
-    const allSelected = items.length > 0 && items.every(e => selectedIds.has(e.id));
-    const someSelected = items.some(e => selectedIds.has(e.id));
-    const priorityCount = items.filter(e => e.is_priority).length;
     const canPickTopN = status === 'requested' && items.length > 0 && !!(onSelectTopN || selectMany);
 
     const renderCard = (enrollment: EnrollmentRow) => {
@@ -394,6 +462,7 @@ const StatusColumn = function StatusColumn({
                 onOpenApprovals={onOpenApprovals}
                 session={sessionForEnrollment(enrollment, sessions)}
                 dropIn={!refiltered && !virtualized}
+                virtualized={virtualized}
             />
         );
     };
@@ -419,34 +488,49 @@ const StatusColumn = function StatusColumn({
             else if (sent7d) remindedBadge = 'Reminded (7d)';
         }
 
-        const cohortMenuItems: MenuItem[] = [];
-        if (group.kind === 'date' && group.date && singleCourse && firstCourseId) {
-            if (status === 'confirmed' && onCohortRemind) {
-                cohortMenuItems.push({ label: 'Send reminder', icon: <BellRing size={13} />, onSelect: () => onCohortRemind(group.items) });
+        const hasCohortMenu = Boolean(
+            group.kind === 'date' && group.date && singleCourse && firstCourseId && (
+                (status === 'confirmed' && onCohortRemind) ||
+                (status === 'invited' && onCohortFollowUp) ||
+                (status === 'confirmed' && onCohortComplete) ||
+                ((status === 'invited' || status === 'confirmed') && onCohortCopyLink) ||
+                ((status === 'confirmed' || status === 'completed') && onCohortOpenDocuments) ||
+                onEditSession ||
+                onCohortAddTodo
+            ),
+        );
+
+        const buildCohortMenuItems = (): MenuItem[] => {
+            const menuItems: MenuItem[] = [];
+            if (group.kind === 'date' && group.date && singleCourse && firstCourseId) {
+                if (status === 'confirmed' && onCohortRemind) {
+                    menuItems.push({ label: 'Send reminder', icon: <BellRing size={13} />, onSelect: () => onCohortRemind(group.items) });
+                }
+                if (status === 'invited' && onCohortFollowUp) {
+                    menuItems.push({ label: 'Send follow-up', icon: <MailCheck size={13} />, onSelect: () => onCohortFollowUp(group.items) });
+                }
+                if (status === 'confirmed' && onCohortComplete) {
+                    menuItems.push({ label: 'Complete cohort', icon: <GraduationCap size={13} />, onSelect: () => onCohortComplete(group.items) });
+                }
+                if ((status === 'invited' || status === 'confirmed') && onCohortCopyLink) {
+                    menuItems.push({ label: 'Copy /c/:token link', icon: <Link2 size={13} />, onSelect: () => onCohortCopyLink(firstCourseId, group.date!) });
+                }
+                if ((status === 'confirmed' || status === 'completed') && onCohortOpenDocuments) {
+                    menuItems.push({
+                        label: 'Open in Documents Studio',
+                        icon: <FileArchive size={13} />,
+                        onSelect: () => onCohortOpenDocuments(firstCourseId, group.date!, status),
+                    });
+                }
+                if (onEditSession) {
+                    menuItems.push({ label: 'Edit session schedule…', icon: <Pencil size={13} />, onSelect: () => onEditSession(firstCourseId, firstCourseName, group.date!, group.maxCapacity) });
+                }
+                if (onCohortAddTodo) {
+                    menuItems.push({ label: 'Add To-Do for cohort', icon: <ListTodo size={13} />, onSelect: () => onCohortAddTodo(firstCourseId, firstCourseName, group.date!) });
+                }
             }
-            if (status === 'invited' && onCohortFollowUp) {
-                cohortMenuItems.push({ label: 'Send follow-up', icon: <MailCheck size={13} />, onSelect: () => onCohortFollowUp(group.items) });
-            }
-            if (status === 'confirmed' && onCohortComplete) {
-                cohortMenuItems.push({ label: 'Complete cohort', icon: <GraduationCap size={13} />, onSelect: () => onCohortComplete(group.items) });
-            }
-            if ((status === 'invited' || status === 'confirmed') && onCohortCopyLink) {
-                cohortMenuItems.push({ label: 'Copy /c/:token link', icon: <Link2 size={13} />, onSelect: () => onCohortCopyLink(firstCourseId, group.date!) });
-            }
-            if ((status === 'confirmed' || status === 'completed') && onCohortOpenDocuments) {
-                cohortMenuItems.push({
-                    label: 'Open in Documents Studio',
-                    icon: <FileArchive size={13} />,
-                    onSelect: () => onCohortOpenDocuments(firstCourseId, group.date!, status),
-                });
-            }
-            if (onEditSession) {
-                cohortMenuItems.push({ label: 'Edit session schedule…', icon: <Pencil size={13} />, onSelect: () => onEditSession(firstCourseId, firstCourseName, group.date!, group.maxCapacity) });
-            }
-            if (onCohortAddTodo) {
-                cohortMenuItems.push({ label: 'Add To-Do for cohort', icon: <ListTodo size={13} />, onSelect: () => onCohortAddTodo(firstCourseId, firstCourseName, group.date!) });
-            }
-        }
+            return menuItems;
+        };
 
         return (
             <div
@@ -497,10 +581,10 @@ const StatusColumn = function StatusColumn({
                             <Pencil size={10} />
                         </button>
                     )}
-                    {cohortMenuItems.length > 0 && (
+                    {hasCohortMenu && (
                         <Menu
                             label={`Cohort actions for ${group.label}`}
-                            items={cohortMenuItems}
+                            items={buildCohortMenuItems}
                             triggerClassName="p-0.5 rounded-md text-muted hover:text-primary hover:bg-surface transition-colors cursor-pointer"
                         >
                             <MoreHorizontal size={11} />
@@ -527,40 +611,7 @@ const StatusColumn = function StatusColumn({
         );
     };
 
-    const renderCardsList = () => {
-        if (virtualized) {
-            const vItems = rowVirtualizer.getVirtualItems();
-            if (vItems.length > 0) {
-                return (
-                    <div
-                        data-testid={`virtual-list-${status}`}
-                        style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}
-                    >
-                        {vItems.map(virtualItem => {
-                            const row = virtualRows[virtualItem.index];
-                            if (!row) return null;
-                            return (
-                                <div
-                                    key={virtualItem.key}
-                                    data-index={virtualItem.index}
-                                    ref={rowVirtualizer.measureElement}
-                                    style={{
-                                        position: 'absolute',
-                                        top: 0,
-                                        left: 0,
-                                        width: '100%',
-                                        transform: `translateY(${virtualItem.start}px)`,
-                                    }}
-                                >
-                                    {row.kind === 'header' ? renderGroupHeader(row.group) : renderCard(row.enrollment)}
-                                </div>
-                            );
-                        })}
-                    </div>
-                );
-            }
-        }
-
+    const renderNonVirtualizedList = () => {
         if (!groups) {
             return items.slice(0, visibleCount).map(renderCard);
         }
@@ -579,6 +630,22 @@ const StatusColumn = function StatusColumn({
             );
         }
         return nodes;
+    };
+
+    const renderCardsList = () => {
+        if (virtualized) {
+            return (
+                <StatusColumnVirtualList
+                    status={status}
+                    virtualRows={virtualRows}
+                    scrollContainerRef={scrollContainerRef}
+                    renderGroupHeader={renderGroupHeader}
+                    renderCard={renderCard}
+                    fallbackRender={renderNonVirtualizedList}
+                />
+            );
+        }
+        return renderNonVirtualizedList();
     };
 
     return (
@@ -850,9 +917,9 @@ const StatusColumn = function StatusColumn({
                     {!virtualized && visibleCount < items.length && (
                         <div ref={sentinelRef} className="py-3 flex items-center justify-center">
                             <div className="flex gap-1">
-                                <div className="w-1.5 h-1.5 rounded-full bg-brand-400/60 animate-bounce" style={{ animationDelay: '0ms' }} />
-                                <div className="w-1.5 h-1.5 rounded-full bg-brand-400/60 animate-bounce" style={{ animationDelay: '150ms' }} />
-                                <div className="w-1.5 h-1.5 rounded-full bg-brand-400/60 animate-bounce" style={{ animationDelay: '300ms' }} />
+                                <div className="w-1.5 h-1.5 rounded-full bg-brand-400/50" />
+                                <div className="w-1.5 h-1.5 rounded-full bg-brand-400/50" />
+                                <div className="w-1.5 h-1.5 rounded-full bg-brand-400/50" />
                             </div>
                         </div>
                     )}

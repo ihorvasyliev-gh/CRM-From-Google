@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { memo, useCallback, useState, useMemo, useRef, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useSearchParams } from 'react-router-dom';
@@ -46,6 +46,8 @@ import { getAvatarGradient } from '../lib/types';
 import { showToast } from '../lib/toast';
 import OutcomeEditModal, { type OutcomeValues } from './OutcomeEditModal';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
+import { useIsPhone } from '../hooks/useScreenSize';
+import { usePageVirtualizer } from '../hooks/usePageVirtualizer';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { useDebounce } from '../hooks/useDebounce';
 import SearchInput from './ui/SearchInput';
@@ -54,7 +56,6 @@ import OutreachLists from './OutreachLists';
 
 export { type GraduateRow } from '../hooks/useOutcomes';
 import { fetchGraduatesFn, type GraduateRow } from '../hooks/useOutcomes';
-import { useProgressiveList } from '../hooks/useProgressiveList';
 import { SortHeader } from './OutcomeTableSort';
 import { sortOutcomeRows, type OutcomeSort } from '../lib/outcomeSort';
 import {
@@ -198,6 +199,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
     const [filterEmpType, setFilterEmpType] = usePersistentState<EmpTypeFilter>('outcomes.grad.empType', 'all', { validate: isEmpTypeFilter });
     const [sort, setSort] = usePersistentState<OutcomeSort>('outcomes.grad.sort', { key: 'name', dir: 'asc' }, { validate: isOutcomeSort });
 
+    const isPhone = useIsPhone();
     const today = todayISO();
 
     const [callBusy, setCallBusy] = useState<Set<string>>(new Set());
@@ -212,6 +214,8 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
     // Kept while the editor animates out; a fresh editor for every opening
     const editMount = useDialogMount(!!editingGrad);
     const shownGrad = useLastPresent(editingGrad);
+    const filterSheetMount = useDialogMount(filterSheetOpen);
+    const confirmResetMount = useDialogMount(confirmResetOpen);
 
     // Unique courses for filter
     const uniqueCourses = useMemo(() => {
@@ -376,6 +380,17 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         retryNoAnswer: retryNoAnswerMode,
         todayIso: today,
     });
+    const callModeMount = useDialogMount(callSession.callModeOpen);
+    const conflictMount = useDialogMount(!!callSession.conflictPrompt);
+
+    const orderedIdsRef = useRef(orderedIds);
+    const filteredRef = useRef(filtered);
+    const callSessionRef = useRef(callSession);
+    useEffect(() => {
+        orderedIdsRef.current = orderedIds;
+        filteredRef.current = filtered;
+        callSessionRef.current = callSession;
+    }, [orderedIds, filtered, callSession]);
 
     // Esc clears selection when no dialog is open
     useEffect(() => {
@@ -416,12 +431,6 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
             completed_date: effectiveCompletionDate(currentCallGrad, effectiveCourse),
         };
     }, [currentCallGrad, effectiveCourse]);
-
-    // Rows render in steps as the table is scrolled (a full list is hundreds of rows)
-    const { visible: visibleGraduates, hasMore, sentinelRef } = useProgressiveList(
-        filtered,
-        `${filterStatus}|${filterEmployment}|${effectiveCourse}|${filterCompleted}|${completedFrom}|${completedTo}|${callsApplicable ? filterCall : 'all'}|${filterPendingAge}|${filterFollowUpDue}|${filterContactability}|${filterEmpType}|${debouncedSearchQuery}|${sort.key}|${sort.dir}`,
-    );
 
     const completionHint = useMemo(
         () => completionDateRangeHint(filterCompleted, completedFrom, completedTo, today),
@@ -546,8 +555,8 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
     }
 
     /** Sets or clears "called, no answer"; the list shows it at once and goes back if saving fails. */
-    async function toggleCallMark(grad: GraduateRow) {
-        if (lastDialedId === grad.student_id) setLastDialedId(null);
+    const toggleCallMark = useCallback(async (grad: GraduateRow) => {
+        setLastDialedId(prev => (prev === grad.student_id ? null : prev));
         const calledAt = grad.called_no_answer_at ? null : new Date().toISOString();
         const nextAttempts = calledAt ? (grad.call_attempts ?? 0) + 1 : (grad.call_attempts ?? 0);
         const patch = (value: string | null, attempts: number) => queryClient.setQueryData<GraduateRow[]>(['outcomes_graduates'], old =>
@@ -556,7 +565,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         patch(calledAt, nextAttempts);
         try {
             await setGraduateCallMark(grad, calledAt);
-            if (calledAt) callSession.releaseOnComplete(grad.student_id);
+            if (calledAt) callSessionRef.current.releaseOnComplete(grad.student_id);
         } catch (err) {
             console.error(err);
             patch(grad.called_no_answer_at, grad.call_attempts ?? 0);
@@ -564,7 +573,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         } finally {
             setCallBusy(prev => { const next = new Set(prev); next.delete(grad.student_id); return next; });
         }
-    }
+    }, [queryClient]);
 
     async function handleMarkNoAnswerInCallMode(person: CallModePerson, notes?: string | null) {
         const grad = graduates.find(g => g.student_id === person.id);
@@ -662,7 +671,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         });
     }
 
-    async function handleCopyRowEmail(e: React.MouseEvent, id: string, email: string) {
+    const handleCopyRowEmail = useCallback(async (e: React.MouseEvent, id: string, email: string) => {
         e.stopPropagation();
         try {
             await navigator.clipboard?.writeText(email);
@@ -671,7 +680,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         } catch {
             showToast('Could not copy email', 'error');
         }
-    }
+    }, []);
 
     async function handleExportExcel() {
         setExporting(true);
@@ -688,11 +697,11 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         }
     }
 
-    function toggleSelect(id: string, shiftKey = false) {
+    const toggleSelect = useCallback((id: string, shiftKey = false) => {
         const anchor = lastClickedIdRef.current;
         lastClickedIdRef.current = id;
-        setSelectedIds(prev => toggleOutcomeSelection(prev, id, orderedIds, anchor, shiftKey));
-    }
+        setSelectedIds(prev => toggleOutcomeSelection(prev, id, orderedIdsRef.current, anchor, shiftKey));
+    }, []);
 
     function deselectOne(id: string) {
         setSelectedIds(prev => {
@@ -702,18 +711,56 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         });
     }
 
-    function selectAll() {
-        const allSelected = filtered.length > 0 && filtered.every(g => selectedIds.has(g.student_id));
+    const selectAll = useCallback(() => {
+        const list = filteredRef.current;
         lastClickedIdRef.current = null;
         setSelectedIds(prev => {
+            const allSelected = list.length > 0 && list.every(g => prev.has(g.student_id));
             const next = new Set(prev);
-            filtered.forEach(g => {
+            list.forEach(g => {
                 if (allSelected) next.delete(g.student_id);
                 else next.add(g.student_id);
             });
             return next;
         });
-    }
+    }, []);
+
+    const handleReleaseRowClaim = useCallback((id: string) => {
+        void callSessionRef.current.claims.release(id);
+    }, []);
+
+    const handleRequestRowClaim = useCallback((id: string, name: string) => {
+        void callSessionRef.current.requestRowClaim(id, name);
+    }, []);
+
+    const handleToggleRowCalling = useCallback((id: string, name: string) => {
+        void callSessionRef.current.toggleRowCalling(id, name);
+    }, []);
+
+    const handleDialGrad = useCallback((grad: GraduateRow, name: string, blockedByColleague: boolean) => {
+        if (blockedByColleague) {
+            void callSessionRef.current.requestRowClaim(grad.student_id, name, {
+                onProceed: () => setLastDialedId(grad.student_id),
+            });
+            return;
+        }
+        setLastDialedId(grad.student_id);
+        if (grad.tracking_status !== 'responded') {
+            void callSessionRef.current.requestRowClaim(grad.student_id, name);
+        }
+    }, []);
+
+    const handleEditGrad = useCallback((grad: GraduateRow, name: string) => {
+        setLastDialedId(prev => (prev === grad.student_id ? null : prev));
+        if (grad.tracking_status !== 'responded') {
+            void callSessionRef.current.requestRowClaim(grad.student_id, name, {
+                trackAsEditClaim: true,
+                onProceed: () => setEditingGrad(grad),
+            });
+        } else {
+            setEditingGrad(grad);
+        }
+    }, []);
 
     const selectedGraduates = useMemo(
         () => graduates.filter(g => selectedIds.has(g.student_id)),
@@ -1178,7 +1225,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
 
                 {callSession.claims.activeColleagues.length > 0 && (
                     <div className="md:hidden flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" aria-hidden />
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" aria-hidden />
                         <span>{formatActiveColleaguesLabel(callSession.claims.activeColleagues)}</span>
                     </div>
                 )}
@@ -1354,391 +1401,78 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                         <p className="text-sm text-muted mt-1">Try adjusting your filters or wait for students to complete courses</p>
                     </div>
                 ) : (
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
-                            <thead>
-                                <tr className="border-b border-border-subtle bg-surface-elevated/50">
-                                    <th className="py-2.5 sm:py-3 pl-3 pr-1.5 sm:px-4 text-left w-8 sm:w-10">
-                                        <input
-                                            type="checkbox"
-                                            checked={filtered.length > 0 && filtered.every(g => selectedIds.has(g.student_id))}
-                                            onChange={selectAll}
-                                            aria-label="Select all shown graduates"
-                                            className="rounded-sm border-border-strong text-brand-500 focus:ring-brand-500/50 cursor-pointer"
-                                        />
-                                    </th>
-                                    {/* Mobile header: compact count + 1-tap sort across all columns */}
-                                    <th className="sm:hidden py-2.5 pl-1.5 pr-3 text-left font-normal">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className="text-xs font-medium text-muted tabular-nums whitespace-nowrap">
-                                                {filtered.length} / {graduates.length}
-                                            </span>
-                                            <MobileSortSelect
-                                                variant="graduates"
-                                                sort={sort}
-                                                onChange={next => next && setSort(next)}
-                                            />
-                                        </div>
-                                    </th>
-                                    <SortHeader label="Student" column="name" sort={sort} onSort={setSort} className="hidden sm:table-cell" />
-                                    <SortHeader label="Courses" column="courses" sort={sort} onSort={setSort} className="hidden md:table-cell" />
-                                    <SortHeader label="Completed" column="completed" sort={sort} onSort={setSort} className="hidden lg:table-cell" />
-                                    <SortHeader label="Tracking" column="tracking" sort={sort} onSort={setSort} className="hidden sm:table-cell" />
-                                    <SortHeader label="Employment" column="employment" sort={sort} onSort={setSort} className="hidden sm:table-cell" />
-                                    <SortHeader label="Updated" column="updated" sort={sort} onSort={setSort} className="hidden lg:table-cell" />
-                                    <th className="hidden sm:table-cell py-3 px-4 text-right text-xs font-semibold text-muted uppercase tracking-wider">Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {visibleGraduates.map(grad => {
-                                    const isSelected = selectedIds.has(grad.student_id);
-                                    const isJustDialed = lastDialedId === grad.student_id;
-                                    const isOptedOut = optedOutSet.has(normalizeEmail(grad.email));
-                                    const fullDisplayName = `${grad.first_name} ${grad.last_name}`.trim();
-                                    const completedDate = effectiveCompletionDate(grad, effectiveCourse);
-                                    const courseDatesTooltip = effectiveCourse === 'all'
-                                        ? formatCourseDatesTooltip(grad.courses, grad.course_completed_dates)
-                                        : undefined;
-                                    const sentDays = grad.tracking_status === 'pending' ? sentAgeDays(grad.last_sent_at, today) : null;
-                                    const claimState = callSession.claims.getTargetClaim(grad.student_id);
-                                    const rowHighlight = claimState.isMine
-                                        ? 'bg-emerald-500/8 hover:bg-emerald-500/12'
-                                        : claimState.isOther
-                                            ? 'bg-amber-500/6 opacity-75 hover:opacity-95 hover:bg-amber-500/10'
-                                            : isSelected
-                                                ? 'bg-brand-500/5'
-                                                : isJustDialed
-                                                    ? 'bg-emerald-500/5 sm:bg-transparent hover:bg-surface-elevated/50'
-                                                    : 'hover:bg-surface-elevated/50';
-                                    return (
-                                        <tr
-                                            key={grad.student_id}
-                                            onClick={e => {
-                                                if (e.shiftKey) window.getSelection()?.removeAllRanges();
-                                                toggleSelect(grad.student_id, e.shiftKey);
-                                            }}
-                                            className={`border-b border-border-subtle/50 transition-colors cursor-pointer ${rowHighlight}`}
-                                        >
-                                            <td className="py-3 pl-3 pr-1.5 sm:px-4 align-top sm:align-middle" onClick={e => e.stopPropagation()}>
-                                                <input
-                                                    type="checkbox"
-                                                    checked={isSelected}
-                                                    onChange={() => {}}
-                                                    onClick={e => {
-                                                        e.stopPropagation();
-                                                        if (e.shiftKey) window.getSelection()?.removeAllRanges();
-                                                        toggleSelect(grad.student_id, e.shiftKey);
-                                                    }}
-                                                    aria-label={`Select ${grad.first_name} ${grad.last_name}`}
-                                                    className="mt-1.5 sm:mt-0 rounded-sm border-border-strong text-brand-500 focus:ring-brand-500/50 cursor-pointer"
-                                                />
-                                            </td>
-                                            <td className="py-3 pl-1.5 pr-3 sm:px-4">
-                                                <div className="flex items-start sm:items-center gap-2.5 sm:gap-3">
-                                                    <div className={`w-8 h-8 bg-linear-to-br ${getAvatarGradient(grad.student_id)} rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 mt-0.5 sm:mt-0`}>
-                                                        {(grad.first_name[0] || '').toUpperCase()}{(grad.last_name[0] || '').toUpperCase()}
-                                                    </div>
-                                                    <div className="min-w-0 flex-1">
-                                                        <div className="flex items-center flex-wrap gap-1.5 min-w-0">
-                                                            {onOpenStudentDetail ? (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={e => {
-                                                                        e.stopPropagation();
-                                                                        onOpenStudentDetail(grad.student_id);
-                                                                    }}
-                                                                    className="block font-semibold text-primary text-[13px] truncate max-w-full text-left hover:text-brand-500 hover:underline transition-colors cursor-pointer"
-                                                                    title="View student profile"
-                                                                >
-                                                                    {fullDisplayName}
-                                                                </button>
-                                                            ) : (
-                                                                <p className="font-semibold text-primary text-[13px] truncate">
-                                                                    {fullDisplayName}
-                                                                </p>
-                                                            )}
-                                                            {grad.notes?.trim() && (
-                                                                <span
-                                                                    title={grad.notes}
-                                                                    className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-surface-elevated border border-border-subtle text-muted max-w-[140px] truncate"
-                                                                >
-                                                                    <StickyNote size={10} className="shrink-0" aria-hidden />
-                                                                    <span className="truncate">{grad.notes}</span>
-                                                                </span>
-                                                            )}
-                                                            {claimState.claim && (
-                                                                <span className={isJustDialed && claimState.isMine ? 'hidden sm:inline-flex' : 'inline-flex'}>
-                                                                    <CallClaimBadge
-                                                                        claim={claimState.claim}
-                                                                        isMine={claimState.isMine}
-                                                                        nowMs={callSession.claims.nowMs}
-                                                                        onRelease={claimState.isMine ? () => { void callSession.claims.release(grad.student_id); } : undefined}
-                                                                        onTakeOver={claimState.isOther ? () => { void callSession.requestRowClaim(grad.student_id, fullDisplayName); } : undefined}
-                                                                    />
-                                                                </span>
-                                                            )}
-                                                            {isJustDialed && (
-                                                                <span className="sm:hidden shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                                                                    Just called
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                        {grad.email?.trim() && (
-                                                            <div className="flex items-center gap-1 min-w-0 group/email">
-                                                                <p className="text-xs text-muted truncate">{grad.email}</p>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={e => { void handleCopyRowEmail(e, grad.student_id, grad.email); }}
-                                                                    title="Copy email"
-                                                                    aria-label={`Copy email for ${fullDisplayName}`}
-                                                                    className="opacity-0 group-hover/email:opacity-100 focus:opacity-100 p-0.5 rounded text-muted hover:text-primary transition-opacity cursor-pointer shrink-0"
-                                                                >
-                                                                    {copiedEmailId === grad.student_id
-                                                                        ? <Check size={11} className="text-emerald-500" />
-                                                                        : <Copy size={11} />}
-                                                                </button>
-                                                            </div>
-                                                        )}
-                                                        {(grad.phone?.trim() || !grad.email?.trim() || isOptedOut) && (
-                                                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
-                                                                <PhoneLink
-                                                                    phone={grad.phone}
-                                                                    blockedByColleague={claimState.isOther}
-                                                                    onInteract={() => {
-                                                                        if (grad.tracking_status !== 'responded') {
-                                                                            void callSession.requestRowClaim(grad.student_id, fullDisplayName);
-                                                                        }
-                                                                    }}
-                                                                />
-                                                                <EmailStatusBadges email={grad.email} optedOut={isOptedOut} />
-                                                            </div>
-                                                        )}
-                                                        {/* Tablet (sm..md): Courses/Completed columns hidden, show Completed date */}
-                                                        {completedDate && (
-                                                            <p className="hidden sm:block md:hidden text-[11px] text-muted mt-0.5 tabular-nums">
-                                                                Completed {formatDisplayDate(completedDate)}
-                                                            </p>
-                                                        )}
-                                                        {/* Phones (< sm): courses + completion / updated / sent dates */}
-                                                        {(grad.courses.length > 0 || completedDate || grad.status_updated_at || (grad.tracking_status === 'pending' && grad.last_sent_at)) && (
-                                                            <div className="sm:hidden mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                                                                {grad.courses.map(c => (
-                                                                    <span key={c} className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/10 text-brand-700 dark:text-brand-300 truncate max-w-[160px]">
-                                                                        {c}
-                                                                    </span>
-                                                                ))}
-                                                                {completedDate && (
-                                                                    <span className={`text-[11px] tabular-nums ${sort.key === 'completed' ? 'text-primary font-medium' : 'text-muted'}`}>
-                                                                        Completed {formatDisplayDate(completedDate)}
-                                                                    </span>
-                                                                )}
-                                                                {grad.status_updated_at && (
-                                                                    <span className={`text-[11px] tabular-nums ${sort.key === 'updated' ? 'text-primary font-medium' : 'text-muted'}`}>
-                                                                        Updated {formatDisplayDate(grad.status_updated_at)}
-                                                                    </span>
-                                                                )}
-                                                                {grad.tracking_status === 'pending' && grad.last_sent_at && (
-                                                                    <span className="text-[11px] text-muted tabular-nums">
-                                                                        Sent {formatDisplayDate(grad.last_sent_at)}{sentDays !== null && sentDays > 0 ? ` · ${sentDays}d ago` : ''}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                        {/* Phones (< sm): status & employment badges */}
-                                                        <div className="sm:hidden mt-1.5 flex flex-wrap items-center gap-1.5">
-                                                            <TrackingBadge status={grad.tracking_status} />
-                                                            {(grad.tracking_status === 'responded' || (grad.tracking_status === 'pending' && grad.is_working !== null)) && (
-                                                                <EmploymentBadge status={grad.tracking_status} row={grad} />
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                {/* Phones (< sm): thumb-friendly Call / No answer / Edit action bar */}
-                                                <MobileRowActions
-                                                    name={fullDisplayName}
-                                                    phone={grad.phone}
-                                                    status={grad.tracking_status}
-                                                    calledAt={grad.called_no_answer_at}
-                                                    callBusy={callBusy.has(grad.student_id)}
-                                                    blockedByColleague={claimState.isOther}
-                                                    onDial={() => {
-                                                        if (claimState.isOther) {
-                                                            void callSession.requestRowClaim(grad.student_id, fullDisplayName, {
-                                                                onProceed: () => setLastDialedId(grad.student_id),
-                                                            });
-                                                            return;
-                                                        }
-                                                        setLastDialedId(grad.student_id);
-                                                        if (grad.tracking_status !== 'responded') {
-                                                            void callSession.requestRowClaim(grad.student_id, fullDisplayName);
-                                                        }
-                                                    }}
-                                                    onToggleNoAnswer={() => { void toggleCallMark(grad); }}
-                                                    onEdit={() => {
-                                                        if (lastDialedId === grad.student_id) setLastDialedId(null);
-                                                        if (grad.tracking_status !== 'responded') {
-                                                            void callSession.requestRowClaim(grad.student_id, fullDisplayName, {
-                                                                trackAsEditClaim: true,
-                                                                onProceed: () => setEditingGrad(grad),
-                                                            });
-                                                        } else {
-                                                            setEditingGrad(grad);
-                                                        }
-                                                    }}
-                                                />
-                                            </td>
-                                            <td className="py-3 px-4 hidden md:table-cell">
-                                                <div className="flex flex-wrap gap-1">
-                                                    {grad.courses.map(c => (
-                                                        <span key={c} className="text-xs font-medium px-2 py-0.5 rounded-full bg-brand-500/10 text-brand-700 dark:text-brand-300 truncate max-w-[120px]">
-                                                            {c}
-                                                        </span>
-                                                    ))}
-                                                </div>
-                                                {completedDate && (
-                                                    <p className="lg:hidden text-[11px] text-muted mt-1 tabular-nums" title={courseDatesTooltip}>
-                                                        Completed {formatDisplayDate(completedDate)}
-                                                    </p>
-                                                )}
-                                            </td>
-                                            <td className="py-3 px-4 hidden lg:table-cell whitespace-nowrap">
-                                                {completedDate ? (
-                                                    <span className="text-xs text-muted tabular-nums" title={courseDatesTooltip}>
-                                                        {formatDisplayDate(completedDate)}
-                                                    </span>
-                                                ) : (
-                                                    <span className="text-xs text-muted italic">—</span>
-                                                )}
-                                            </td>
-                                            <td className="py-3 px-4 hidden sm:table-cell">
-                                                <TrackingBadge status={grad.tracking_status} />
-                                                {grad.tracking_status === 'pending' && grad.last_sent_at && (
-                                                    <p className="text-xs text-muted mt-0.5 tabular-nums">
-                                                        Sent {formatDisplayDate(grad.last_sent_at)}
-                                                        {sentDays !== null && sentDays > 0 && (
-                                                            <span className={sentDays >= 14 ? 'text-status-requested font-semibold' : ''}>
-                                                                {' · '}{sentDays}d ago
-                                                            </span>
-                                                        )}
-                                                    </p>
-                                                )}
-                                                {grad.tracking_status !== 'responded' && (
-                                                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                                        <CallMarkButton
-                                                            status={grad.tracking_status}
-                                                            calledAt={grad.called_no_answer_at}
-                                                            busy={callBusy.has(grad.student_id)}
-                                                            onToggle={() => toggleCallMark(grad)}
-                                                            name={fullDisplayName}
-                                                        />
-                                                        {(grad.call_attempts ?? 0) > 0 && (
-                                                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-surface-elevated border border-border-subtle text-muted tabular-nums">
-                                                                #{grad.call_attempts}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </td>
-                                            <td className="py-3 px-4 hidden sm:table-cell">
-                                                <EmploymentBadge status={grad.tracking_status} row={grad} />
-                                                {grad.tracking_status === 'responded' && grad.is_working && grad.started_month && (
-                                                    <p className="text-xs text-muted mt-0.5">
-                                                        Since {formatLocalDate(new Date(`${grad.started_month}-01T12:00:00`), { month: 'short', year: 'numeric' }, 'en-GB')}
-                                                    </p>
-                                                )}
-                                            </td>
-                                            <td className="py-3 px-4 hidden lg:table-cell">
-                                                {grad.status_updated_at ? (
-                                                    <span className="text-xs text-muted">{formatDisplayDate(grad.status_updated_at)}</span>
-                                                ) : (
-                                                    <span className="text-xs text-muted italic">—</span>
-                                                )}
-                                            </td>
-                                            <td className="hidden sm:table-cell py-3 px-4 text-right whitespace-nowrap">
-                                                <div className="inline-flex items-center justify-end gap-1.5">
-                                                    {(grad.tracking_status !== 'responded' || claimState.claim) && (
-                                                        <CallingToggleButton
-                                                            name={fullDisplayName}
-                                                            isMine={claimState.isMine}
-                                                            colleagueClaim={claimState.isOther ? claimState.claim : null}
-                                                            busy={callSession.claimBusyId === grad.student_id}
-                                                            onToggle={() => { void callSession.toggleRowCalling(grad.student_id, fullDisplayName); }}
-                                                        />
-                                                    )}
-                                                    <button
-                                                        type="button"
-                                                        onClick={e => {
-                                                            e.stopPropagation();
-                                                            if (grad.tracking_status !== 'responded') {
-                                                                void callSession.requestRowClaim(grad.student_id, fullDisplayName, {
-                                                                    trackAsEditClaim: true,
-                                                                    onProceed: () => setEditingGrad(grad),
-                                                                });
-                                                            } else {
-                                                                setEditingGrad(grad);
-                                                            }
-                                                        }}
-                                                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-brand-500 bg-surface-elevated/60 hover:bg-surface-elevated border border-border-subtle rounded-lg transition-colors cursor-pointer"
-                                                        title="Edit Status"
-                                                    >
-                                                        <Pencil size={12} /> <span className="hidden sm:inline">Status</span>
-                                                    </button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    );
-                                })}
-                                {hasMore && (
-                                    <tr ref={sentinelRef} key={visibleGraduates.length} aria-hidden="true">
-                                        <td colSpan={8} className="py-4 text-center text-xs text-muted">Loading more…</td>
-                                    </tr>
-                                )}
-                            </tbody>
-                        </table>
-                    </div>
+                    <GraduatesTable
+                        filtered={filtered}
+                        totalCount={graduates.length}
+                        isPhone={isPhone}
+                        sort={sort}
+                        onSort={setSort}
+                        selectedIds={selectedIds}
+                        callBusy={callBusy}
+                        copiedEmailId={copiedEmailId}
+                        lastDialedId={lastDialedId}
+                        optedOutSet={optedOutSet}
+                        effectiveCourse={effectiveCourse}
+                        today={today}
+                        getTargetClaim={callSession.claims.getTargetClaim}
+                        claimsNowMs={callSession.claims.nowMs}
+                        claimBusyId={callSession.claimBusyId}
+                        onOpenStudentDetail={onOpenStudentDetail}
+                        onSelectAll={selectAll}
+                        onToggleSelect={toggleSelect}
+                        onCopyRowEmail={handleCopyRowEmail}
+                        onToggleCallMark={toggleCallMark}
+                        onDialGrad={handleDialGrad}
+                        onEditGrad={handleEditGrad}
+                        onReleaseClaim={handleReleaseRowClaim}
+                        onRequestRowClaim={handleRequestRowClaim}
+                        onToggleRowCalling={handleToggleRowCalling}
+                    />
                 )}
             </div>
 
-            <OutcomeFiltersSheet
-                open={filterSheetOpen}
-                onClose={() => setFilterSheetOpen(false)}
-                filteredCount={filtered.length}
-                totalCount={graduates.length}
-                noun="graduate"
-                activeFilterCount={activeMobileFilters.length}
-                onClearAll={clearSheetFilters}
-                filterStatus={filterStatus}
-                onSelectStatus={handleSelectStatus}
-                statusCounts={statusCounts}
-                filterEmployment={filterEmployment}
-                onSelectEmployment={handleSelectEmployment}
-                workingCount={stats.working}
-                notWorkingCount={stats.notWorking}
-                callsApplicable={callsApplicable}
-                filterCall={filterCall}
-                onSelectCall={setFilterCall}
-                callCounts={callCounts}
-                courseFilter={{
-                    courses: uniqueCourses,
-                    value: effectiveCourse,
-                    onChange: setFilterCourse,
-                }}
-                completionFilter={{
-                    value: filterCompleted,
-                    onChange: handleCompletionDateChange,
-                    from: completedFrom,
-                    to: completedTo,
-                    today,
-                    hint: completionHint,
-                    onFromChange: handleCompletedFromChange,
-                    onToChange: handleCompletedToChange,
-                    onResetDates: () => {
-                        setCompletedFrom('');
-                        setCompletedTo('');
-                    },
-                }}
-            />
+            {filterSheetMount.mounted && (
+                <OutcomeFiltersSheet
+                    key={`filters-${filterSheetMount.key}`}
+                    open={filterSheetOpen}
+                    onClose={() => setFilterSheetOpen(false)}
+                    filteredCount={filtered.length}
+                    totalCount={graduates.length}
+                    noun="graduate"
+                    activeFilterCount={activeMobileFilters.length}
+                    onClearAll={clearSheetFilters}
+                    filterStatus={filterStatus}
+                    onSelectStatus={handleSelectStatus}
+                    statusCounts={statusCounts}
+                    filterEmployment={filterEmployment}
+                    onSelectEmployment={handleSelectEmployment}
+                    workingCount={stats.working}
+                    notWorkingCount={stats.notWorking}
+                    callsApplicable={callsApplicable}
+                    filterCall={filterCall}
+                    onSelectCall={setFilterCall}
+                    callCounts={callCounts}
+                    courseFilter={{
+                        courses: uniqueCourses,
+                        value: effectiveCourse,
+                        onChange: setFilterCourse,
+                    }}
+                    completionFilter={{
+                        value: filterCompleted,
+                        onChange: handleCompletionDateChange,
+                        from: completedFrom,
+                        to: completedTo,
+                        today,
+                        hint: completionHint,
+                        onFromChange: handleCompletedFromChange,
+                        onToChange: handleCompletedToChange,
+                        onResetDates: () => {
+                            setCompletedFrom('');
+                            setCompletedTo('');
+                        },
+                    }}
+                />
+            )}
 
             <OutcomeBulkBar
                 selectedItems={selectedBulkItems}
@@ -1767,7 +1501,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
 
             {editMount.mounted && shownGrad && (
                 <OutcomeEditModal
-                    key={editMount.key}
+                    key={`edit-${editMount.key}`}
                     isOpen={!!editingGrad}
                     person={shownGrad}
                     onSave={values => saveGraduateOutcome(shownGrad, values)}
@@ -1784,50 +1518,555 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                 />
             )}
 
-            <OutcomeCallModeModal
-                open={callSession.callModeOpen}
-                person={currentCallPerson}
-                loadingNext={callSession.loadingNext}
-                remainingCount={callSession.eligibleIds.length}
-                stats={callSession.sessionStats}
-                retryNoAnswer={retryNoAnswerMode}
-                claimsAvailable={callSession.claims.available}
-                activeColleagues={callSession.claims.activeColleagues}
-                skippedCount={callSession.skippedIds.size}
-                canGoBack={callSession.canGoBack}
-                includeCalledToday={callSession.includeCalledToday}
-                surveyUrl={`${window.location.origin}/status`}
-                onOpenProfile={onOpenStudentDetail}
-                onSaveOutcome={handleSaveOutcomeInCallMode}
-                onMarkNoAnswer={handleMarkNoAnswerInCallMode}
-                onSkip={person => callSession.advanceAfterAction(person.id, 'skipped')}
-                onGoBack={handleGoBackInCallMode}
-                onToggleIncludeCalledToday={callSession.toggleIncludeCalledToday}
-                onEmailSurvey={handleEmailSurveyInCallMode}
-                onUpdatePhone={handleUpdatePhoneInCallMode}
-                onCallSkipped={callSession.callSkippedContacts}
-                onClose={callSession.closeCallMode}
-            />
+            {callModeMount.mounted && (
+                <OutcomeCallModeModal
+                    key={`call-${callModeMount.key}`}
+                    open={callSession.callModeOpen}
+                    person={currentCallPerson}
+                    loadingNext={callSession.loadingNext}
+                    remainingCount={callSession.eligibleIds.length}
+                    stats={callSession.sessionStats}
+                    retryNoAnswer={retryNoAnswerMode}
+                    claimsAvailable={callSession.claims.available}
+                    activeColleagues={callSession.claims.activeColleagues}
+                    skippedCount={callSession.skippedIds.size}
+                    canGoBack={callSession.canGoBack}
+                    includeCalledToday={callSession.includeCalledToday}
+                    surveyUrl={`${window.location.origin}/status`}
+                    onOpenProfile={onOpenStudentDetail}
+                    onSaveOutcome={handleSaveOutcomeInCallMode}
+                    onMarkNoAnswer={handleMarkNoAnswerInCallMode}
+                    onSkip={person => callSession.advanceAfterAction(person.id, 'skipped')}
+                    onGoBack={handleGoBackInCallMode}
+                    onToggleIncludeCalledToday={callSession.toggleIncludeCalledToday}
+                    onEmailSurvey={handleEmailSurveyInCallMode}
+                    onUpdatePhone={handleUpdatePhoneInCallMode}
+                    onCallSkipped={callSession.callSkippedContacts}
+                    onClose={callSession.closeCallMode}
+                />
+            )}
 
-            <ConfirmDialog
-                open={confirmResetOpen}
-                title="Reset to Not Contacted?"
-                message={`Reset ${selectedGraduates.length} selected graduate${selectedGraduates.length === 1 ? '' : 's'} back to Not Contacted? Their recorded employment outcome and survey timestamps will be cleared.`}
-                confirmLabel="Reset"
-                variant="danger"
-                onConfirm={() => { void handleBulkResetNotContacted(); }}
-                onCancel={() => setConfirmResetOpen(false)}
-            />
+            {confirmResetMount.mounted && (
+                <ConfirmDialog
+                    key={`reset-${confirmResetMount.key}`}
+                    open={confirmResetOpen}
+                    title="Reset to Not Contacted?"
+                    message={`Reset ${selectedGraduates.length} selected graduate${selectedGraduates.length === 1 ? '' : 's'} back to Not Contacted? Their recorded employment outcome and survey timestamps will be cleared.`}
+                    confirmLabel="Reset"
+                    variant="danger"
+                    onConfirm={() => { void handleBulkResetNotContacted(); }}
+                    onCancel={() => setConfirmResetOpen(false)}
+                />
+            )}
 
-            <ConfirmDialog
-                open={!!callSession.conflictPrompt}
-                title={callSession.conflictDialogTitle}
-                message={callSession.conflictDialogMessage}
-                confirmLabel="Take over"
-                variant="warning"
-                onConfirm={callSession.confirmTakeOver}
-                onCancel={callSession.cancelTakeOver}
-            />
+            {conflictMount.mounted && (
+                <ConfirmDialog
+                    key={`conflict-${conflictMount.key}`}
+                    open={!!callSession.conflictPrompt}
+                    title={callSession.conflictDialogTitle}
+                    message={callSession.conflictDialogMessage}
+                    confirmLabel="Take over"
+                    variant="warning"
+                    onConfirm={callSession.confirmTakeOver}
+                    onCancel={callSession.cancelTakeOver}
+                />
+            )}
         </div>
     );
 }
+
+type TargetClaimGetter = ReturnType<typeof useOutcomeCallSession>['claims']['getTargetClaim'];
+type TargetClaimState = ReturnType<TargetClaimGetter>;
+
+interface GraduatesTableProps {
+    filtered: GraduateRow[];
+    totalCount: number;
+    isPhone: boolean;
+    sort: OutcomeSort;
+    onSort: (next: OutcomeSort) => void;
+    selectedIds: Set<string>;
+    callBusy: Set<string>;
+    copiedEmailId: string | null;
+    lastDialedId: string | null;
+    optedOutSet: Set<string>;
+    effectiveCourse: string;
+    today: string;
+    getTargetClaim: TargetClaimGetter;
+    claimsNowMs: number;
+    claimBusyId: string | null;
+    onOpenStudentDetail?: (studentId: string) => void;
+    onSelectAll: () => void;
+    onToggleSelect: (id: string, shiftKey?: boolean) => void;
+    onCopyRowEmail: (e: React.MouseEvent, id: string, email: string) => Promise<void>;
+    onToggleCallMark: (grad: GraduateRow) => Promise<void>;
+    onDialGrad: (grad: GraduateRow, name: string, blockedByColleague: boolean) => void;
+    onEditGrad: (grad: GraduateRow, name: string) => void;
+    onReleaseClaim: (id: string) => void;
+    onRequestRowClaim: (id: string, name: string) => void;
+    onToggleRowCalling: (id: string, name: string) => void;
+}
+
+const GraduatesTable = memo(function GraduatesTable({
+    filtered,
+    totalCount,
+    isPhone,
+    sort,
+    onSort,
+    selectedIds,
+    callBusy,
+    copiedEmailId,
+    lastDialedId,
+    optedOutSet,
+    effectiveCourse,
+    today,
+    getTargetClaim,
+    claimsNowMs,
+    claimBusyId,
+    onOpenStudentDetail,
+    onSelectAll,
+    onToggleSelect,
+    onCopyRowEmail,
+    onToggleCallMark,
+    onDialGrad,
+    onEditGrad,
+    onReleaseClaim,
+    onRequestRowClaim,
+    onToggleRowCalling,
+}: GraduatesTableProps) {
+    const getItemKey = useCallback((index: number) => filtered[index]?.student_id ?? index, [filtered]);
+    const estimateSize = useCallback(() => (isPhone ? 156 : 78), [isPhone]);
+    const { listRef, virtualized, virtualItems, paddingTop, paddingBottom, measureElement } = usePageVirtualizer({
+        count: filtered.length,
+        estimateSize,
+        getItemKey,
+        overscan: 6,
+    });
+
+    const allSelected = useMemo(
+        () => filtered.length > 0 && filtered.every(g => selectedIds.has(g.student_id)),
+        [filtered, selectedIds],
+    );
+    const colSpan = isPhone ? 2 : 8;
+
+    const renderRow = (grad: GraduateRow, index?: number) => {
+        const claimState = getTargetClaim(grad.student_id);
+        return (
+            <GraduateTableRow
+                key={grad.student_id}
+                grad={grad}
+                isPhone={isPhone}
+                sortKey={sort.key}
+                isSelected={selectedIds.has(grad.student_id)}
+                isJustDialed={lastDialedId === grad.student_id}
+                isOptedOut={optedOutSet.has(normalizeEmail(grad.email))}
+                isCopiedEmail={copiedEmailId === grad.student_id}
+                isCallBusy={callBusy.has(grad.student_id)}
+                isClaimBusy={claimBusyId === grad.student_id}
+                claimState={claimState}
+                claimsNowMs={claimState.claim ? claimsNowMs : 0}
+                effectiveCourse={effectiveCourse}
+                today={today}
+                onOpenStudentDetail={onOpenStudentDetail}
+                onToggleSelect={onToggleSelect}
+                onCopyRowEmail={onCopyRowEmail}
+                onToggleCallMark={onToggleCallMark}
+                onDialGrad={onDialGrad}
+                onEditGrad={onEditGrad}
+                onReleaseClaim={onReleaseClaim}
+                onRequestRowClaim={onRequestRowClaim}
+                onToggleRowCalling={onToggleRowCalling}
+                measureRef={index !== undefined ? measureElement : undefined}
+                dataIndex={index}
+            />
+        );
+    };
+
+    return (
+        <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+                <thead>
+                    <tr className="border-b border-border-subtle bg-surface-elevated/50">
+                        <th className="py-2.5 sm:py-3 pl-3 pr-1.5 sm:px-4 text-left w-8 sm:w-10">
+                            <input
+                                type="checkbox"
+                                checked={allSelected}
+                                onChange={onSelectAll}
+                                aria-label="Select all shown graduates"
+                                className="rounded-sm border-border-strong text-brand-500 focus:ring-brand-500/50 cursor-pointer"
+                            />
+                        </th>
+                        {isPhone ? (
+                            <th className="py-2.5 pl-1.5 pr-3 text-left font-normal">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-medium text-muted tabular-nums whitespace-nowrap">
+                                        {filtered.length} / {totalCount}
+                                    </span>
+                                    <MobileSortSelect
+                                        variant="graduates"
+                                        sort={sort}
+                                        onChange={next => next && onSort(next)}
+                                    />
+                                </div>
+                            </th>
+                        ) : (
+                            <>
+                                <SortHeader label="Student" column="name" sort={sort} onSort={onSort} />
+                                <SortHeader label="Courses" column="courses" sort={sort} onSort={onSort} className="hidden md:table-cell" />
+                                <SortHeader label="Completed" column="completed" sort={sort} onSort={onSort} className="hidden lg:table-cell" />
+                                <SortHeader label="Tracking" column="tracking" sort={sort} onSort={onSort} />
+                                <SortHeader label="Employment" column="employment" sort={sort} onSort={onSort} />
+                                <SortHeader label="Updated" column="updated" sort={sort} onSort={onSort} className="hidden lg:table-cell" />
+                                <th className="py-3 px-4 text-right text-xs font-semibold text-muted uppercase tracking-wider">Actions</th>
+                            </>
+                        )}
+                    </tr>
+                </thead>
+                <tbody ref={listRef}>
+                    {virtualized ? (
+                        <>
+                            {paddingTop > 0 && (
+                                <tr aria-hidden="true">
+                                    <td colSpan={colSpan} style={{ height: paddingTop, padding: 0, border: 0 }} />
+                                </tr>
+                            )}
+                            {virtualItems.map(vRow => renderRow(filtered[vRow.index], vRow.index))}
+                            {paddingBottom > 0 && (
+                                <tr aria-hidden="true">
+                                    <td colSpan={colSpan} style={{ height: paddingBottom, padding: 0, border: 0 }} />
+                                </tr>
+                            )}
+                        </>
+                    ) : (
+                        filtered.map(grad => renderRow(grad))
+                    )}
+                </tbody>
+            </table>
+        </div>
+    );
+});
+
+interface GraduateTableRowProps {
+    grad: GraduateRow;
+    isPhone: boolean;
+    sortKey: OutcomeSort['key'];
+    isSelected: boolean;
+    isJustDialed: boolean;
+    isOptedOut: boolean;
+    isCopiedEmail: boolean;
+    isCallBusy: boolean;
+    isClaimBusy: boolean;
+    claimState: TargetClaimState;
+    claimsNowMs: number;
+    effectiveCourse: string;
+    today: string;
+    onOpenStudentDetail?: (studentId: string) => void;
+    onToggleSelect: (id: string, shiftKey?: boolean) => void;
+    onCopyRowEmail: (e: React.MouseEvent, id: string, email: string) => Promise<void>;
+    onToggleCallMark: (grad: GraduateRow) => Promise<void>;
+    onDialGrad: (grad: GraduateRow, name: string, blockedByColleague: boolean) => void;
+    onEditGrad: (grad: GraduateRow, name: string) => void;
+    onReleaseClaim: (id: string) => void;
+    onRequestRowClaim: (id: string, name: string) => void;
+    onToggleRowCalling: (id: string, name: string) => void;
+    measureRef?: (node: Element | null) => void;
+    dataIndex?: number;
+}
+
+const GraduateTableRow = memo(function GraduateTableRow({
+    grad,
+    isPhone,
+    sortKey,
+    isSelected,
+    isJustDialed,
+    isOptedOut,
+    isCopiedEmail,
+    isCallBusy,
+    isClaimBusy,
+    claimState,
+    claimsNowMs,
+    effectiveCourse,
+    today,
+    onOpenStudentDetail,
+    onToggleSelect,
+    onCopyRowEmail,
+    onToggleCallMark,
+    onDialGrad,
+    onEditGrad,
+    onReleaseClaim,
+    onRequestRowClaim,
+    onToggleRowCalling,
+    measureRef,
+    dataIndex,
+}: GraduateTableRowProps) {
+    const fullDisplayName = `${grad.first_name} ${grad.last_name}`.trim();
+    const completedDate = effectiveCompletionDate(grad, effectiveCourse);
+    const courseDatesTooltip = effectiveCourse === 'all'
+        ? formatCourseDatesTooltip(grad.courses, grad.course_completed_dates)
+        : undefined;
+    const sentDays = grad.tracking_status === 'pending' ? sentAgeDays(grad.last_sent_at, today) : null;
+    const rowHighlight = claimState.isMine
+        ? 'bg-emerald-500/8 hover:bg-emerald-500/12'
+        : claimState.isOther
+            ? 'bg-amber-500/6 opacity-75 hover:opacity-95 hover:bg-amber-500/10'
+            : isSelected
+                ? 'bg-brand-500/5'
+                : isJustDialed
+                    ? 'bg-emerald-500/5 sm:bg-transparent hover:bg-surface-elevated/50'
+                    : 'hover:bg-surface-elevated/50';
+
+    return (
+        <tr
+            ref={measureRef}
+            data-index={dataIndex}
+            onClick={e => {
+                if (e.shiftKey) window.getSelection()?.removeAllRanges();
+                onToggleSelect(grad.student_id, e.shiftKey);
+            }}
+            className={`border-b border-border-subtle/50 transition-colors cursor-pointer ${rowHighlight}`}
+        >
+            <td className="py-3 pl-3 pr-1.5 sm:px-4 align-top sm:align-middle" onClick={e => e.stopPropagation()}>
+                <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => {}}
+                    onClick={e => {
+                        e.stopPropagation();
+                        if (e.shiftKey) window.getSelection()?.removeAllRanges();
+                        onToggleSelect(grad.student_id, e.shiftKey);
+                    }}
+                    aria-label={`Select ${grad.first_name} ${grad.last_name}`}
+                    className="mt-1.5 sm:mt-0 rounded-sm border-border-strong text-brand-500 focus:ring-brand-500/50 cursor-pointer"
+                />
+            </td>
+            <td className="py-3 pl-1.5 pr-3 sm:px-4">
+                <div className="flex items-start sm:items-center gap-2.5 sm:gap-3">
+                    <div className={`w-8 h-8 bg-linear-to-br ${getAvatarGradient(grad.student_id)} rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0 mt-0.5 sm:mt-0`}>
+                        {(grad.first_name[0] || '').toUpperCase()}{(grad.last_name[0] || '').toUpperCase()}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                            {onOpenStudentDetail ? (
+                                <button
+                                    type="button"
+                                    onClick={e => {
+                                        e.stopPropagation();
+                                        onOpenStudentDetail(grad.student_id);
+                                    }}
+                                    className="block font-semibold text-primary text-[13px] truncate max-w-full text-left hover:text-brand-500 hover:underline transition-colors cursor-pointer"
+                                    title="View student profile"
+                                >
+                                    {fullDisplayName}
+                                </button>
+                            ) : (
+                                <p className="font-semibold text-primary text-[13px] truncate">
+                                    {fullDisplayName}
+                                </p>
+                            )}
+                            {grad.notes?.trim() && (
+                                <span
+                                    title={grad.notes}
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-surface-elevated border border-border-subtle text-muted max-w-[140px] truncate"
+                                >
+                                    <StickyNote size={10} className="shrink-0" aria-hidden />
+                                    <span className="truncate">{grad.notes}</span>
+                                </span>
+                            )}
+                            {claimState.claim && !(isPhone && isJustDialed && claimState.isMine) && (
+                                <span className="inline-flex">
+                                    <CallClaimBadge
+                                        claim={claimState.claim}
+                                        isMine={claimState.isMine}
+                                        nowMs={claimsNowMs}
+                                        onRelease={claimState.isMine ? () => onReleaseClaim(grad.student_id) : undefined}
+                                        onTakeOver={claimState.isOther ? () => onRequestRowClaim(grad.student_id, fullDisplayName) : undefined}
+                                    />
+                                </span>
+                            )}
+                            {isPhone && isJustDialed && (
+                                <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                                    Just called
+                                </span>
+                            )}
+                        </div>
+                        {grad.email?.trim() && (
+                            <div className="flex items-center gap-1 min-w-0 group/email">
+                                <p className="text-xs text-muted truncate">{grad.email}</p>
+                                <button
+                                    type="button"
+                                    onClick={e => { void onCopyRowEmail(e, grad.student_id, grad.email); }}
+                                    title="Copy email"
+                                    aria-label={`Copy email for ${fullDisplayName}`}
+                                    className="opacity-0 group-hover/email:opacity-100 focus:opacity-100 p-0.5 rounded text-muted hover:text-primary transition-opacity cursor-pointer shrink-0"
+                                >
+                                    {isCopiedEmail
+                                        ? <Check size={11} className="text-emerald-500" />
+                                        : <Copy size={11} />}
+                                </button>
+                            </div>
+                        )}
+                        {(grad.phone?.trim() || !grad.email?.trim() || isOptedOut) && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
+                                <PhoneLink
+                                    phone={grad.phone}
+                                    blockedByColleague={claimState.isOther}
+                                    onInteract={() => {
+                                        if (grad.tracking_status !== 'responded') {
+                                            onRequestRowClaim(grad.student_id, fullDisplayName);
+                                        }
+                                    }}
+                                />
+                                <EmailStatusBadges email={grad.email} optedOut={isOptedOut} />
+                            </div>
+                        )}
+                        {!isPhone && completedDate && (
+                            <p className="block md:hidden text-[11px] text-muted mt-0.5 tabular-nums">
+                                Completed {formatDisplayDate(completedDate)}
+                            </p>
+                        )}
+                        {isPhone && (grad.courses.length > 0 || completedDate || grad.status_updated_at || (grad.tracking_status === 'pending' && grad.last_sent_at)) && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                                {grad.courses.map(c => (
+                                    <span key={c} className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-500/10 text-brand-700 dark:text-brand-300 truncate max-w-[160px]">
+                                        {c}
+                                    </span>
+                                ))}
+                                {completedDate && (
+                                    <span className={`text-[11px] tabular-nums ${sortKey === 'completed' ? 'text-primary font-medium' : 'text-muted'}`}>
+                                        Completed {formatDisplayDate(completedDate)}
+                                    </span>
+                                )}
+                                {grad.status_updated_at && (
+                                    <span className={`text-[11px] tabular-nums ${sortKey === 'updated' ? 'text-primary font-medium' : 'text-muted'}`}>
+                                        Updated {formatDisplayDate(grad.status_updated_at)}
+                                    </span>
+                                )}
+                                {grad.tracking_status === 'pending' && grad.last_sent_at && (
+                                    <span className="text-[11px] text-muted tabular-nums">
+                                        Sent {formatDisplayDate(grad.last_sent_at)}{sentDays !== null && sentDays > 0 ? ` · ${sentDays}d ago` : ''}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                        {isPhone && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                                <TrackingBadge status={grad.tracking_status} />
+                                {(grad.tracking_status === 'responded' || (grad.tracking_status === 'pending' && grad.is_working !== null)) && (
+                                    <EmploymentBadge status={grad.tracking_status} row={grad} />
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {isPhone && (
+                    <MobileRowActions
+                        name={fullDisplayName}
+                        phone={grad.phone}
+                        status={grad.tracking_status}
+                        calledAt={grad.called_no_answer_at}
+                        callBusy={isCallBusy}
+                        blockedByColleague={claimState.isOther}
+                        onDial={() => onDialGrad(grad, fullDisplayName, claimState.isOther)}
+                        onToggleNoAnswer={() => { void onToggleCallMark(grad); }}
+                        onEdit={() => onEditGrad(grad, fullDisplayName)}
+                    />
+                )}
+            </td>
+            {!isPhone && (
+                <>
+                    <td className="py-3 px-4 hidden md:table-cell">
+                        <div className="flex flex-wrap gap-1">
+                            {grad.courses.map(c => (
+                                <span key={c} className="text-xs font-medium px-2 py-0.5 rounded-full bg-brand-500/10 text-brand-700 dark:text-brand-300 truncate max-w-[120px]">
+                                    {c}
+                                </span>
+                            ))}
+                        </div>
+                        {completedDate && (
+                            <p className="lg:hidden text-[11px] text-muted mt-1 tabular-nums" title={courseDatesTooltip}>
+                                Completed {formatDisplayDate(completedDate)}
+                            </p>
+                        )}
+                    </td>
+                    <td className="py-3 px-4 hidden lg:table-cell whitespace-nowrap">
+                        {completedDate ? (
+                            <span className="text-xs text-muted tabular-nums" title={courseDatesTooltip}>
+                                {formatDisplayDate(completedDate)}
+                            </span>
+                        ) : (
+                            <span className="text-xs text-muted italic">—</span>
+                        )}
+                    </td>
+                    <td className="py-3 px-4">
+                        <TrackingBadge status={grad.tracking_status} />
+                        {grad.tracking_status === 'pending' && grad.last_sent_at && (
+                            <p className="text-xs text-muted mt-0.5 tabular-nums">
+                                Sent {formatDisplayDate(grad.last_sent_at)}
+                                {sentDays !== null && sentDays > 0 && (
+                                    <span className={sentDays >= 14 ? 'text-status-requested font-semibold' : ''}>
+                                        {' · '}{sentDays}d ago
+                                    </span>
+                                )}
+                            </p>
+                        )}
+                        {grad.tracking_status !== 'responded' && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                <CallMarkButton
+                                    status={grad.tracking_status}
+                                    calledAt={grad.called_no_answer_at}
+                                    busy={isCallBusy}
+                                    onToggle={() => onToggleCallMark(grad)}
+                                    name={fullDisplayName}
+                                />
+                                {(grad.call_attempts ?? 0) > 0 && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-surface-elevated border border-border-subtle text-muted tabular-nums">
+                                        #{grad.call_attempts}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                    </td>
+                    <td className="py-3 px-4">
+                        <EmploymentBadge status={grad.tracking_status} row={grad} />
+                        {grad.tracking_status === 'responded' && grad.is_working && grad.started_month && (
+                            <p className="text-xs text-muted mt-0.5">
+                                Since {formatLocalDate(new Date(`${grad.started_month}-01T12:00:00`), { month: 'short', year: 'numeric' }, 'en-GB')}
+                            </p>
+                        )}
+                    </td>
+                    <td className="py-3 px-4 hidden lg:table-cell">
+                        {grad.status_updated_at ? (
+                            <span className="text-xs text-muted">{formatDisplayDate(grad.status_updated_at)}</span>
+                        ) : (
+                            <span className="text-xs text-muted italic">—</span>
+                        )}
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                            {(grad.tracking_status !== 'responded' || claimState.claim) && (
+                                <CallingToggleButton
+                                    name={fullDisplayName}
+                                    isMine={claimState.isMine}
+                                    colleagueClaim={claimState.isOther ? claimState.claim : null}
+                                    busy={isClaimBusy}
+                                    onToggle={() => onToggleRowCalling(grad.student_id, fullDisplayName)}
+                                />
+                            )}
+                            <button
+                                type="button"
+                                onClick={e => {
+                                    e.stopPropagation();
+                                    onEditGrad(grad, fullDisplayName);
+                                }}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-brand-500 bg-surface-elevated/60 hover:bg-surface-elevated border border-border-subtle rounded-lg transition-colors cursor-pointer"
+                                title="Edit Status"
+                            >
+                                <Pencil size={12} /> <span>Status</span>
+                            </button>
+                        </div>
+                    </td>
+                </>
+            )}
+        </tr>
+    );
+});
