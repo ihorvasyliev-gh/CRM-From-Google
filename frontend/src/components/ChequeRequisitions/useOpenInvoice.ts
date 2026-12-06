@@ -8,7 +8,7 @@ import {
     ocrPhrases,
     photoPage,
     readScan,
-    scannedPdfPages,
+    readScannedPdf,
     type OcrPage,
     type Rotation,
 } from '../../lib/chequeReq/ocr';
@@ -105,20 +105,18 @@ export async function openInvoiceFile(
             scanned = true;
             ocrPagesRead = Math.min(totalPages, maxPages);
             onProgress?.({ stage: 'ocr', label: 'Reading the scan…', progress: 0, canCancel });
-            let pages: OcrPage[] = [];
             try {
-                pages = await scannedPdfPages(pdf.doc, { maxPages, rotation });
-                if (signal?.aborted) throw abortError();
-                const scan = await readScan(
-                    pages,
-                    done => onProgress?.({
+                const scan = await readScannedPdf(pdf.doc, {
+                    maxPages,
+                    rotation,
+                    onProgress: done => onProgress?.({
                         stage: 'ocr',
                         label: `Reading the scan… ${Math.round(done * 100)}%`,
                         progress: done,
                         canCancel,
                     }),
                     signal,
-                );
+                });
                 angles = scan.angles;
                 phrases = ocrPhrases(scan.pageSizes, scan.items);
             } catch (err) {
@@ -128,8 +126,6 @@ export async function openInvoiceFile(
                 }
                 toast.error(err instanceof Error ? `The scan could not be read: ${err.message}` : 'The scan could not be read');
                 phrases = [];
-            } finally {
-                releasePages(pages);
             }
         }
 
@@ -154,7 +150,7 @@ export async function openInvoiceFile(
     } else {
         scanned = true;
         onProgress?.({ stage: 'ocr', label: 'Reading the photo…', progress: 0, canCancel });
-        const page = await photoPage(file, rotation);
+        const page = await photoPage(file, rotation, signal);
         let angles: number[] = [];
         try {
             if (signal?.aborted) throw abortError();
@@ -233,7 +229,7 @@ export async function reReadInvoice(
             throw new Error('The original image file is not available to re-read.');
         }
         onProgress?.({ stage: 'ocr', label: 'Reading the photo…', progress: 0, canCancel });
-        const page = await photoPage(invoice.file, rotation);
+        const page = await photoPage(invoice.file, rotation, signal);
         try {
             if (signal?.aborted) throw abortError();
             const scan = await readScan(
@@ -270,40 +266,35 @@ export async function reReadInvoice(
     const maxPages = opts.maxPages ?? invoice.ocrPagesRead ?? DEFAULT_OCR_MAX_PAGES;
     const ocrPagesRead = Math.min(totalPages, maxPages);
     onProgress?.({ stage: 'ocr', label: 'Reading the scan…', progress: 0, canCancel });
-    const pages = await scannedPdfPages(invoice.pdf.doc, { maxPages, rotation });
-    try {
-        if (signal?.aborted) throw abortError();
-        const scan = await readScan(
-            pages,
-            done => onProgress?.({
-                stage: 'ocr',
-                label: `Reading the scan… ${Math.round(done * 100)}%`,
-                progress: done,
-                canCancel,
-            }),
-            signal,
-        );
-        const phrases = ocrPhrases(scan.pageSizes, scan.items);
-        onProgress?.({ stage: 'extracting', label: 'Extracting invoice details…', canCancel });
-        const nextInvoice: LoadedInvoice = {
-            ...invoice,
-            phrases,
-            angles: scan.angles,
-            rotation,
-            ocrPagesRead,
-            totalPages,
-            scanned: true,
-        };
-        const facts: InvoiceFacts = {
-            ...extractInvoice(phrases),
-            scanned: true,
-            ocrPagesRead,
-            totalPages,
-        };
-        return { invoice: nextInvoice, facts };
-    } finally {
-        releasePages(pages);
-    }
+    const scan = await readScannedPdf(invoice.pdf.doc, {
+        maxPages,
+        rotation,
+        onProgress: done => onProgress?.({
+            stage: 'ocr',
+            label: `Reading the scan… ${Math.round(done * 100)}%`,
+            progress: done,
+            canCancel,
+        }),
+        signal,
+    });
+    const phrases = ocrPhrases(scan.pageSizes, scan.items);
+    onProgress?.({ stage: 'extracting', label: 'Extracting invoice details…', canCancel });
+    const nextInvoice: LoadedInvoice = {
+        ...invoice,
+        phrases,
+        angles: scan.angles,
+        rotation,
+        ocrPagesRead,
+        totalPages,
+        scanned: true,
+    };
+    const facts: InvoiceFacts = {
+        ...extractInvoice(phrases),
+        scanned: true,
+        ocrPagesRead,
+        totalPages,
+    };
+    return { invoice: nextInvoice, facts };
 }
 
 /**

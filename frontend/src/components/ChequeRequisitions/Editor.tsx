@@ -319,7 +319,21 @@ export default function ChequeReqEditor({
         itemsRef.current = items;
         activeIndexRef.current = activeIndex;
     });
-    const unmountTimerRef = useRef<number | null>(null);
+    const closeAllOpenInvoices = useCallback(() => {
+        const closed = new Set<LoadedInvoice>();
+        for (const item of itemsRef.current) {
+            if (item.invoice && !closed.has(item.invoice)) {
+                closed.add(item.invoice);
+                closeInvoice(item.invoice);
+            }
+        }
+    }, []);
+
+    const handleLeaveEditor = useCallback(() => {
+        readAbortRef.current?.abort();
+        closeAllOpenInvoices();
+        onBack();
+    }, [closeAllOpenInvoices, onBack]);
 
     const effectiveDefaults = useMemo(
         () => defaults ?? readDefaults(defaultsKey),
@@ -343,25 +357,16 @@ export default function ChequeReqEditor({
         });
     }, []);
 
-    // StrictMode-safe unmount cleanup: closes every loaded PDF/image in the queue and aborts in-flight OCR
+    // Keep loaded PDF/image invoice handles alive across React <Activity> hide/show transitions
+    // (effect cleanups fire when switching tabs, which would break the open editor on return).
+    // Abort any in-flight OCR on hide/unmount and release open invoices on pagehide or handleLeaveEditor.
     useEffect(() => {
-        if (unmountTimerRef.current !== null) {
-            window.clearTimeout(unmountTimerRef.current);
-            unmountTimerRef.current = null;
-        }
+        window.addEventListener('pagehide', closeAllOpenInvoices);
         return () => {
             readAbortRef.current?.abort();
-            unmountTimerRef.current = window.setTimeout(() => {
-                const closed = new Set<LoadedInvoice>();
-                for (const item of itemsRef.current) {
-                    if (item.invoice && !closed.has(item.invoice)) {
-                        closed.add(item.invoice);
-                        closeInvoice(item.invoice);
-                    }
-                }
-            }, 0);
+            window.removeEventListener('pagehide', closeAllOpenInvoices);
         };
-    }, []);
+    }, [closeAllOpenInvoices]);
 
     const checks = useMemo(
         () => [
@@ -1070,12 +1075,12 @@ export default function ChequeReqEditor({
             />
 
             {/* Sticky workspace header */}
-            <div className="sticky top-14 z-10 -mx-3 px-3 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 py-2.5 bg-background/90 backdrop-blur-md border-b border-border-subtle">
+            <div className="sticky top-14 z-10 -mx-3 px-3 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 py-2.5 bg-background/98 border-b border-border-subtle">
                 <div className="flex flex-wrap items-center gap-2">
                     <Button
                         variant="ghost"
                         aria-label={backLabel}
-                        onClick={() => (anyUnsaved ? setConfirmLeave(true) : onBack())}
+                        onClick={() => (anyUnsaved ? setConfirmLeave(true) : handleLeaveEditor())}
                     >
                         <ArrowLeft size={15} />
                         <span className="sm:hidden">Back</span>
@@ -1570,7 +1575,7 @@ export default function ChequeReqEditor({
                 confirmLabel="Leave"
                 onConfirm={() => {
                     setConfirmLeave(false);
-                    onBack();
+                    handleLeaveEditor();
                 }}
                 onCancel={() => setConfirmLeave(false)}
             />

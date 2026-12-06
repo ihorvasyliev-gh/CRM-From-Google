@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useDeferredValue } from 'react';
 import {
     Briefcase,
     Copy,
@@ -63,9 +63,11 @@ export default function MultiCourseCompletersTab({
     const [selectedCourseIds, setSelectedCourseIds] = useState<string[]>([]);
     const [matchMode, setMatchMode] = useState<'all' | 'any'>('all');
     const [searchQuery, setSearchQuery] = useState('');
+    const deferredSearchQuery = useDeferredValue(searchQuery);
     const [districtFilter, setDistrictFilter] = useState<string>('all');
     const [employmentFilter, setEmploymentFilter] = useState<EmploymentOutcomeFilter>('all');
     const [courseSearch, setCourseSearch] = useState('');
+    const deferredCourseSearch = useDeferredValue(courseSearch);
     const [currentPage, setCurrentPage] = useState(1);
     const [copied, setCopied] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
@@ -133,7 +135,7 @@ export default function MultiCourseCompletersTab({
         const base = filterMultiCourseProfiles(studentProfiles, {
             selectedCourseIds,
             matchMode,
-            searchQuery,
+            searchQuery: deferredSearchQuery,
             districtFilter,
         });
         if (employmentFilter === 'all') return base;
@@ -144,7 +146,7 @@ export default function MultiCourseCompletersTab({
             if (employmentFilter === 'not_working') return answered && es?.is_working === false;
             return !answered;
         });
-    }, [studentProfiles, selectedCourseIds, matchMode, searchQuery, districtFilter, employmentFilter, statusByStudent]);
+    }, [studentProfiles, selectedCourseIds, matchMode, deferredSearchQuery, districtFilter, employmentFilter, statusByStudent]);
 
     // Pagination (clamped so toggling data scope never leaves user on an empty trailing page)
     const totalPages = Math.ceil(filteredProfiles.length / itemsPerPage) || 1;
@@ -190,10 +192,10 @@ export default function MultiCourseCompletersTab({
 
     // Filter courses displayed in selector pills
     const displayedCourses = useMemo(() => {
-        if (!courseSearch.trim()) return availableCourses;
-        const q = courseSearch.toLowerCase();
+        if (!deferredCourseSearch.trim()) return availableCourses;
+        const q = deferredCourseSearch.toLowerCase();
         return availableCourses.filter(c => c.name.toLowerCase().includes(q));
-    }, [availableCourses, courseSearch]);
+    }, [availableCourses, deferredCourseSearch]);
 
     // Summary statistics for active selection
     const stats = useMemo(() => {

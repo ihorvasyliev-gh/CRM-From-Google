@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip } from 'recharts';
 import {
@@ -16,8 +16,9 @@ import { CHART, axisProps, gridProps, tooltipCursor, clickedRow } from '../ui/ch
 import { tableWrapCls, tableCls, theadCls, thCls, tbodyCls, trCls, tdCls } from '../ui/styles';
 import type { EnrollmentWithRelations } from '../../lib/documentUtils';
 import { cleanVariant, type EmploymentStatusRow, type EnrollmentStatus } from '../../lib/types';
-import { computeOutcomeStats, hasOutcomeAnswer } from '../../lib/employmentTypes';
-import { fetchOutreachContactsFn, fetchOutreachListsFn } from '../../hooks/useOutreach';
+import { hasOutcomeAnswer } from '../../lib/employmentTypes';
+import { fetchOutreachListsSummaryFn } from '../../hooks/useOutreach';
+import { useIsSmallScreen } from '../../hooks/useScreenSize';
 import { formatDisplayDate } from '../../lib/dateUtils';
 import { normalizeCorkAddress } from './analyticsUtils';
 import { ageGroup, ageOn, completedIn, normalizeFieldOfWork, registeredIn, type Insights, type Share } from './insights';
@@ -30,6 +31,8 @@ const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'Jul
 
 const REGISTERED = CHART.brand;
 const COMPLETED = CHART.emerald;
+const BAR_CHART_MARGIN = { top: 8, right: 4, left: -22, bottom: 0 };
+const BAR_RADIUS: [number, number, number, number] = [3, 3, 0, 0];
 
 const FATE_RANK: Record<EnrollmentStatus, number> = { withdrawn: 0, rejected: 0, requested: 1, invited: 2, confirmed: 3, completed: 4 };
 const AREA_NAMES: Record<string, string> = {
@@ -72,7 +75,7 @@ function rateDelta(before: number | null | undefined, now: number | null): strin
     return ` · ${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)}pp`;
 }
 
-export default function Overview({
+const Overview = memo(function Overview({
     insights, narrative, enrollments, employmentStatuses = [], runs, everyGraduate, loading, onDrillDown, onSetRunIgnored,
 }: OverviewProps) {
     const { summary, previous, previousOutcomes, outcomes, period } = insights;
@@ -190,7 +193,9 @@ export default function Overview({
             <ExternalListsSummaryCard />
         </div>
     );
-}
+});
+
+export default Overview;
 
 // ── By month ───────────────────────────────────────────────────────
 
@@ -236,7 +241,7 @@ function MonthsCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps, 
                 <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                         data={data}
-                        margin={{ top: 8, right: 4, left: -22, bottom: 0 }}
+                        margin={BAR_CHART_MARGIN}
                         barGap={2}
                         barCategoryGap="22%"
                         onClick={state => {
@@ -248,8 +253,8 @@ function MonthsCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps, 
                         <XAxis dataKey="name" {...axisProps} dy={6} minTickGap={8} />
                         <YAxis {...axisProps} allowDecimals={false} />
                         <RechartsTooltip content={<ChartTooltip />} cursor={tooltipCursor} />
-                        <Bar dataKey="Registered" fill={REGISTERED} radius={[3, 3, 0, 0]} maxBarSize={18} className="cursor-pointer" />
-                        <Bar dataKey="Completed" fill={COMPLETED} radius={[3, 3, 0, 0]} maxBarSize={18} className="cursor-pointer" />
+                        <Bar dataKey="Registered" fill={REGISTERED} radius={BAR_RADIUS} maxBarSize={18} className="cursor-pointer" />
+                        <Bar dataKey="Completed" fill={COMPLETED} radius={BAR_RADIUS} maxBarSize={18} className="cursor-pointer" />
                     </BarChart>
                 </ResponsiveContainer>
             </div>
@@ -323,6 +328,8 @@ function CoursesCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps,
         );
     };
 
+    const isSmallScreen = useIsSmallScreen();
+
     return (
         <Card
             title="Courses"
@@ -332,122 +339,124 @@ function CoursesCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps,
             divided
             flush
         >
-            {/* Phone: a list, since five columns do not fit */}
-            <ul className="sm:hidden divide-y divide-border-subtle">
-                {rows.map(c => {
-                    const waitCount = waiting.get(c.courseId) ?? 0;
-                    return (
-                        <li key={c.courseId} className="px-4 py-3">
-                            <div className="flex items-start justify-between gap-3">
-                                <button type="button" onClick={() => openCourse(c)} className="font-semibold text-sm text-primary text-left hover:underline">
-                                    {c.name}
-                                </button>
-                                {waitCount > 0 && (
-                                    <button
-                                        type="button"
-                                        onClick={e => openWaitingQueue(e, c)}
-                                        className="shrink-0 cursor-pointer"
-                                        title={`View ${waitCount} currently waiting for ${c.name}`}
-                                    >
-                                        <Badge tone="warning" shape="pill" className="tabular-nums">{count(waitCount)} waiting</Badge>
+            {isSmallScreen ? (
+                /* Phone: a list, since five columns do not fit */
+                <ul className="divide-y divide-border-subtle">
+                    {rows.map(c => {
+                        const waitCount = waiting.get(c.courseId) ?? 0;
+                        return (
+                            <li key={c.courseId} className="px-4 py-3">
+                                <div className="flex items-start justify-between gap-3">
+                                    <button type="button" onClick={() => openCourse(c)} className="font-semibold text-sm text-primary text-left hover:underline">
+                                        {c.name}
                                     </button>
-                                )}
-                            </div>
-                            <button type="button" onClick={() => openCourse(c)} className="w-full text-left">
-                                {([['Registered', c.registered, REGISTERED], ['Completed', c.completed, COMPLETED]] as const).map(([label, value, color]) => (
-                                    <span key={label} className="mt-1.5 grid grid-cols-[4.75rem_minmax(0,1fr)_2.25rem] items-center gap-2 text-xs">
-                                        <span className="text-muted">{label}</span>
-                                        <span className="h-2 rounded-full bg-surface-elevated overflow-hidden">
-                                            {value > 0 && <span className="block h-full rounded-full" style={{ width: `${Math.max((value / max) * 100, 3)}%`, background: color }} />}
+                                    {waitCount > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={e => openWaitingQueue(e, c)}
+                                            className="shrink-0 cursor-pointer"
+                                            title={`View ${waitCount} currently waiting for ${c.name}`}
+                                        >
+                                            <Badge tone="warning" shape="pill" className="tabular-nums">{count(waitCount)} waiting</Badge>
+                                        </button>
+                                    )}
+                                </div>
+                                <button type="button" onClick={() => openCourse(c)} className="w-full text-left">
+                                    {([['Registered', c.registered, REGISTERED], ['Completed', c.completed, COMPLETED]] as const).map(([label, value, color]) => (
+                                        <span key={label} className="mt-1.5 grid grid-cols-[4.75rem_minmax(0,1fr)_2.25rem] items-center gap-2 text-xs">
+                                            <span className="text-muted">{label}</span>
+                                            <span className="h-2 rounded-full bg-surface-elevated overflow-hidden">
+                                                {value > 0 && <span className="block h-full rounded-full" style={{ width: `${Math.max((value / max) * 100, 3)}%`, background: color }} />}
+                                            </span>
+                                            <span className="text-right tabular-nums font-semibold text-primary">{count(value)}</span>
                                         </span>
-                                        <span className="text-right tabular-nums font-semibold text-primary">{count(value)}</span>
-                                    </span>
-                                ))}
-                                <span className="mt-1.5 block text-xs text-muted">{plural(c.runs, 'course run')} with graduates</span>
-                            </button>
-                        </li>
-                    );
-                })}
-                <li className="px-4 py-3 text-xs text-muted bg-surface-elevated/40">
-                    Total: <span className="font-semibold text-primary tabular-nums">{count(insights.summary.registrations)}</span> registered ·{' '}
-                    <span className="font-semibold text-primary tabular-nums">{count(insights.summary.completions)}</span> completed ·{' '}
-                    <span className="font-semibold text-primary tabular-nums">{count(insights.queue.waiting)}</span> waiting now
-                </li>
-            </ul>
-
-            <div className={`hidden sm:block ${tableWrapCls}`}>
-                <table className={tableCls}>
-                    <thead className={theadCls}>
-                        <tr>
-                            <th className={thCls}>
-                                <button type="button" onClick={() => toggleSort('name')} className="inline-flex items-center gap-1 hover:text-primary cursor-pointer">
-                                    Course {sortIcon('name')}
+                                    ))}
+                                    <span className="mt-1.5 block text-xs text-muted">{plural(c.runs, 'course run')} with graduates</span>
                                 </button>
-                            </th>
-                            <th className={`${thCls} sm:w-[24%]`}>
-                                <button type="button" onClick={() => toggleSort('registered')} className="inline-flex items-center gap-1 hover:text-primary cursor-pointer">
-                                    Registered {sortIcon('registered')}
-                                </button>
-                            </th>
-                            <th className={`${thCls} sm:w-[24%]`}>
-                                <button type="button" onClick={() => toggleSort('completed')} className="inline-flex items-center gap-1 hover:text-primary cursor-pointer">
-                                    Completed {sortIcon('completed')}
-                                </button>
-                            </th>
-                            <th className={`${thCls} text-right`}>
-                                <button type="button" onClick={() => toggleSort('runs')} className="inline-flex items-center gap-1 justify-end hover:text-primary cursor-pointer">
-                                    Runs {sortIcon('runs')}
-                                </button>
-                            </th>
-                            <th className={`${thCls} text-right`} title="Waiting for an invitation today, whatever the period">
-                                <button type="button" onClick={() => toggleSort('waiting')} className="inline-flex items-center gap-1 justify-end hover:text-primary cursor-pointer">
-                                    Waiting now {sortIcon('waiting')}
-                                </button>
-                            </th>
-                        </tr>
-                    </thead>
-                    <tbody className={tbodyCls}>
-                        {rows.map(c => {
-                            const waitCount = waiting.get(c.courseId) ?? 0;
-                            return (
-                                <tr
-                                    key={c.courseId}
-                                    className={`${trCls} cursor-pointer`}
-                                    onClick={() => openCourse(c)}
-                                >
-                                    <td className={`${tdCls} font-semibold text-primary`}>{c.name}</td>
-                                    <td className={tdCls}><InlineBar value={c.registered} max={max} color={REGISTERED} /></td>
-                                    <td className={tdCls}><InlineBar value={c.completed} max={max} color={COMPLETED} /></td>
-                                    <td className={`${tdCls} text-right tabular-nums text-muted`}>{count(c.runs)}</td>
-                                    <td className={`${tdCls} text-right tabular-nums`}>
-                                        {waitCount > 0 ? (
-                                            <button
-                                                type="button"
-                                                onClick={e => openWaitingQueue(e, c)}
-                                                title={`Open today's waiting list for ${c.name}`}
-                                                className="cursor-pointer hover:scale-105 transition-transform"
-                                            >
-                                                <Badge tone="warning" shape="pill" className="tabular-nums">{count(waitCount)}</Badge>
-                                            </button>
-                                        ) : (
-                                            <span className="text-muted">0</span>
-                                        )}
-                                    </td>
-                                </tr>
-                            );
-                        })}
-                    </tbody>
-                    <tfoot>
-                        <tr className="border-t border-border-subtle bg-surface-elevated/40 font-semibold text-primary">
-                            <td className={tdCls}>Total</td>
-                            <td className={`${tdCls} text-right sm:text-left tabular-nums`}>{count(insights.summary.registrations)}</td>
-                            <td className={`${tdCls} text-right sm:text-left tabular-nums`}>{count(insights.summary.completions)}</td>
-                            <td className={`${tdCls} text-right tabular-nums`}>{count(insights.summary.courseRuns)}</td>
-                            <td className={`${tdCls} text-right tabular-nums`}>{count(insights.queue.waiting)}</td>
-                        </tr>
-                    </tfoot>
-                </table>
-            </div>
+                            </li>
+                        );
+                    })}
+                    <li className="px-4 py-3 text-xs text-muted bg-surface-elevated/40">
+                        Total: <span className="font-semibold text-primary tabular-nums">{count(insights.summary.registrations)}</span> registered ·{' '}
+                        <span className="font-semibold text-primary tabular-nums">{count(insights.summary.completions)}</span> completed ·{' '}
+                        <span className="font-semibold text-primary tabular-nums">{count(insights.queue.waiting)}</span> waiting now
+                    </li>
+                </ul>
+            ) : (
+                <div className={tableWrapCls}>
+                    <table className={tableCls}>
+                        <thead className={theadCls}>
+                            <tr>
+                                <th className={thCls}>
+                                    <button type="button" onClick={() => toggleSort('name')} className="inline-flex items-center gap-1 hover:text-primary cursor-pointer">
+                                        Course {sortIcon('name')}
+                                    </button>
+                                </th>
+                                <th className={`${thCls} sm:w-[24%]`}>
+                                    <button type="button" onClick={() => toggleSort('registered')} className="inline-flex items-center gap-1 hover:text-primary cursor-pointer">
+                                        Registered {sortIcon('registered')}
+                                    </button>
+                                </th>
+                                <th className={`${thCls} sm:w-[24%]`}>
+                                    <button type="button" onClick={() => toggleSort('completed')} className="inline-flex items-center gap-1 hover:text-primary cursor-pointer">
+                                        Completed {sortIcon('completed')}
+                                    </button>
+                                </th>
+                                <th className={`${thCls} text-right`}>
+                                    <button type="button" onClick={() => toggleSort('runs')} className="inline-flex items-center gap-1 justify-end hover:text-primary cursor-pointer">
+                                        Runs {sortIcon('runs')}
+                                    </button>
+                                </th>
+                                <th className={`${thCls} text-right`} title="Waiting for an invitation today, whatever the period">
+                                    <button type="button" onClick={() => toggleSort('waiting')} className="inline-flex items-center gap-1 justify-end hover:text-primary cursor-pointer">
+                                        Waiting now {sortIcon('waiting')}
+                                    </button>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody className={tbodyCls}>
+                            {rows.map(c => {
+                                const waitCount = waiting.get(c.courseId) ?? 0;
+                                return (
+                                    <tr
+                                        key={c.courseId}
+                                        className={`${trCls} cursor-pointer`}
+                                        onClick={() => openCourse(c)}
+                                    >
+                                        <td className={`${tdCls} font-semibold text-primary`}>{c.name}</td>
+                                        <td className={tdCls}><InlineBar value={c.registered} max={max} color={REGISTERED} /></td>
+                                        <td className={tdCls}><InlineBar value={c.completed} max={max} color={COMPLETED} /></td>
+                                        <td className={`${tdCls} text-right tabular-nums text-muted`}>{count(c.runs)}</td>
+                                        <td className={`${tdCls} text-right tabular-nums`}>
+                                            {waitCount > 0 ? (
+                                                <button
+                                                    type="button"
+                                                    onClick={e => openWaitingQueue(e, c)}
+                                                    title={`Open today's waiting list for ${c.name}`}
+                                                    className="cursor-pointer hover:scale-105 transition-transform"
+                                                >
+                                                    <Badge tone="warning" shape="pill" className="tabular-nums">{count(waitCount)}</Badge>
+                                                </button>
+                                            ) : (
+                                                <span className="text-muted">0</span>
+                                            )}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                        <tfoot>
+                            <tr className="border-t border-border-subtle bg-surface-elevated/40 font-semibold text-primary">
+                                <td className={tdCls}>Total</td>
+                                <td className={`${tdCls} text-right sm:text-left tabular-nums`}>{count(insights.summary.registrations)}</td>
+                                <td className={`${tdCls} text-right sm:text-left tabular-nums`}>{count(insights.summary.completions)}</td>
+                                <td className={`${tdCls} text-right tabular-nums`}>{count(insights.summary.courseRuns)}</td>
+                                <td className={`${tdCls} text-right tabular-nums`}>{count(insights.queue.waiting)}</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            )}
             {courses.length > COURSES_SHOWN && (
                 <button
                     type="button"
@@ -983,18 +992,7 @@ function ExternalListsSummaryCard() {
     const { data: summaries = [], isLoading, error } = useQuery({
         queryKey: ['analytics_external_lists_summary_v1'],
         enabled: expanded,
-        queryFn: async () => {
-            const lists = await fetchOutreachListsFn();
-            const results = await Promise.all(
-                lists.map(async list => {
-                    const contacts = await fetchOutreachContactsFn(list.id);
-                    const stats = computeOutcomeStats(contacts.map(c => ({ tracking_status: c.status, is_working: c.is_working })));
-                    const inCrmCount = contacts.filter(c => c.in_crm).length;
-                    return { id: list.id, name: list.name, stats, inCrmCount };
-                }),
-            );
-            return results;
-        },
+        queryFn: fetchOutreachListsSummaryFn,
     });
 
     return (

@@ -9,7 +9,7 @@ export interface MenuItem {
 }
 
 interface MenuProps {
-    items: MenuItem[];
+    items: MenuItem[] | (() => MenuItem[]);
     /** Accessible name of the trigger (and its tooltip) */
     label: string;
     /** What the trigger shows */
@@ -43,16 +43,11 @@ export default function Menu({ items, label, children, triggerClassName, placeme
         if (refocus) triggerRef.current?.focus();
     }, []);
 
-    // Placed next to the trigger before it is painted
+    // Move keyboard focus to the first menu item once portaled into the DOM
     useLayoutEffect(() => {
-        if (!open || !triggerRef.current) return;
-        const rect = triggerRef.current.getBoundingClientRect();
-        setStyle({
-            ...(placement === 'top' ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
-            ...(align === 'end' ? { right: Math.max(8, window.innerWidth - rect.right) } : { left: Math.max(8, rect.left) }),
-        });
+        if (!open) return;
         menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    }, [open, placement, align]);
+    }, [open]);
 
     useEffect(() => {
         if (!open) return;
@@ -65,11 +60,11 @@ export default function Menu({ items, label, children, triggerClassName, placeme
         };
         const onResize = () => close(false);
         document.addEventListener('pointerdown', onDown);
-        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('scroll', onScroll, { capture: true, passive: true });
         window.addEventListener('resize', onResize);
         return () => {
             document.removeEventListener('pointerdown', onDown);
-            window.removeEventListener('scroll', onScroll, true);
+            window.removeEventListener('scroll', onScroll, { capture: true });
             window.removeEventListener('resize', onResize);
         };
     }, [open, close]);
@@ -93,6 +88,8 @@ export default function Menu({ items, label, children, triggerClassName, placeme
         }
     };
 
+    const resolvedItems = open ? (typeof items === 'function' ? items() : items) : null;
+
     return (
         <>
             <button
@@ -102,12 +99,21 @@ export default function Menu({ items, label, children, triggerClassName, placeme
                 aria-expanded={open}
                 aria-label={label}
                 title={label}
-                onClick={() => setOpen(o => !o)}
+                onClick={() => {
+                    if (!open && triggerRef.current) {
+                        const rect = triggerRef.current.getBoundingClientRect();
+                        setStyle({
+                            ...(placement === 'top' ? { bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
+                            ...(align === 'end' ? { right: Math.max(8, window.innerWidth - rect.right) } : { left: Math.max(8, rect.left) }),
+                        });
+                    }
+                    setOpen(o => !o);
+                }}
                 className={triggerClassName}
             >
                 {children}
             </button>
-            {open && createPortal(
+            {open && resolvedItems && createPortal(
                 <div
                     ref={menuRef}
                     role="menu"
@@ -117,7 +123,7 @@ export default function Menu({ items, label, children, triggerClassName, placeme
                     style={style}
                     className={`fixed z-10040 min-w-44 max-w-[calc(100vw-1rem)] p-1.5 bg-surface border border-border-subtle rounded-xl shadow-float animate-popoverScaleIn ${placement === 'top' ? 'origin-bottom' : 'origin-top'}`}
                 >
-                    {items.map(item => (
+                    {resolvedItems.map(item => (
                         <button
                             key={item.label}
                             type="button"

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { usePendingApprovalsList, useApproveCompletion, useRejectCompletion } from '../hooks/useApprovals';
+import { PENDING_COMPLETIONS_KEY, usePendingApprovalsList, useApproveCompletion, useRejectCompletion } from '../hooks/useApprovals';
+import { refreshCachedEnrollments } from '../lib/enrollmentCache';
 import { PendingCompletionRequest, cleanVariant } from '../lib/types';
 import type { NavigateFn } from '../lib/navigation';
 import { supabase } from '../lib/supabase';
@@ -202,13 +203,11 @@ export default function PendingApprovalsModal({
                 })
                 .eq('id', item.enrollment_id);
             if (undoErr) throw undoErr;
-            queryClient.invalidateQueries({ queryKey: ['pending_approvals_count'] });
-            queryClient.invalidateQueries({ queryKey: ['pending_approvals_list'] });
-            queryClient.invalidateQueries({ queryKey: ['enrollments'] });
+            queryClient.invalidateQueries({ queryKey: PENDING_COMPLETIONS_KEY });
+            void refreshCachedEnrollments(queryClient, [item.enrollment_id]);
             queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
             queryClient.invalidateQueries({ queryKey: ['outcomes_graduates'] });
             notify({ message: `Restored ${item.student_name} to pending approvals`, type: 'info' });
-            refetch();
         } catch (err) {
             notify({ message: errorMessage(err, 'Could not undo approval'), type: 'error' });
         }
@@ -231,7 +230,6 @@ export default function PendingApprovalsModal({
                 next.delete(item.enrollment_id);
                 return next;
             });
-            refetch();
         } catch (err) {
             notify({ message: errorMessage(err, 'Failed to approve request'), type: 'error' });
         }
@@ -246,7 +244,6 @@ export default function PendingApprovalsModal({
                 type: 'success',
             });
             setSelectedIds(new Set());
-            refetch();
         } catch (err) {
             notify({ message: errorMessage(err, 'Failed to approve requests'), type: 'error' });
         }
@@ -271,7 +268,6 @@ export default function PendingApprovalsModal({
                 ids.forEach(id => next.delete(id));
                 return next;
             });
-            refetch();
         } catch (err) {
             notify({ message: errorMessage(err, 'Failed to reject request'), type: 'error' });
         }
@@ -284,7 +280,7 @@ export default function PendingApprovalsModal({
                 onClose={onClose}
                 label="Pending approvals"
                 className="z-50 flex items-center justify-center p-3 sm:p-6"
-                backdropClassName="bg-background/80 backdrop-blur-xs"
+                backdropClassName="bg-black/45"
                 panelClassName="bg-surface rounded-3xl border border-border-subtle shadow-card max-w-4xl w-full max-h-[90dvh] flex flex-col overflow-hidden"
             >
                 {/* Header */}
@@ -660,7 +656,7 @@ export default function PendingApprovalsModal({
                 onClose={() => setRejectionTargets(null)}
                 label="Reject Completion Request"
                 className="z-60 flex items-center justify-center p-4"
-                backdropClassName="bg-background/80 backdrop-blur-xs"
+                backdropClassName="bg-black/45"
                 panelClassName="bg-surface rounded-2xl border border-border-subtle shadow-card max-w-sm w-full p-5 space-y-3"
             >
                 <div className="flex items-center gap-2.5 text-red-500">

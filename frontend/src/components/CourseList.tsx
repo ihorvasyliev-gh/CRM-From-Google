@@ -1,7 +1,8 @@
-import { useState, useCallback, useMemo, useEffect } from 'react';
+import { Suspense, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { Plus, Edit2, Trash2, Users, BookOpen, Languages, Globe, ArrowRight, FileText, Archive, ArchiveRestore, Copy, ArrowUpDown } from 'lucide-react';
 import SearchInput from './ui/SearchInput';
 import Badge from './ui/Badge';
@@ -10,26 +11,25 @@ import { Button, IconButton } from './ui/Button';
 import { EmptyState } from './ui/States';
 import { Course, CourseEmailInfo, type EnrollmentStatus } from '../lib/types';
 import { CustomTooltip } from './ui/Tooltip';
-import CourseModal from './CourseModal';
 import { useDialogMount } from '../hooks/usePresence';
 import ConfirmDialog from './ConfirmDialog';
 import { notify } from '../lib/toast';
 import { useDebounce } from '../hooks/useDebounce';
 import { readAllEnrollments, type EnrollmentRow } from '../hooks/useEnrollments';
-import { coursePreset, fetchDocumentTemplates } from '../lib/documentUtils';
-import { fetchCourses } from '../lib/queries';
+import { coursePreset, fetchDocumentTemplates } from '../lib/documentTemplates';
+import {
+    COURSE_ENROLLMENT_COUNTS_KEY,
+    courseEmailTemplatesKey,
+    fetchCourseEmailTemplates,
+    fetchCourseEnrollmentCounts,
+    fetchCourses,
+    type CourseEnrollmentCount,
+} from '../lib/queries';
 import { ENROLLMENTS_KEY, removeCachedEnrollments, updateCachedRelations } from '../lib/enrollmentCache';
 
-interface EnrollmentCount {
-    course_id: string;
-    total: number;
-    requested: number;
-    invited: number;
-    confirmed: number;
-    completed: number;
-    withdrawn: number;
-    rejected: number;
-}
+const CourseModal = lazyWithRetry(() => import('./CourseModal'));
+
+type EnrollmentCount = CourseEnrollmentCount;
 
 type CourseSort = 'name' | 'requested' | 'active';
 
@@ -97,50 +97,6 @@ function StatusBar({
     );
 }
 
-async function fetchCourseEnrollmentCounts(): Promise<Record<string, EnrollmentCount>> {
-    // Counted on the server (migration 44); without that function, count the enrollments here
-    const { data, error } = await supabase.rpc('get_course_enrollment_counts');
-    if (!error && Array.isArray(data)) {
-        const map: Record<string, EnrollmentCount> = {};
-        for (const row of data as Array<Record<keyof EnrollmentCount, string | number | null>>) {
-            const courseId = String(row.course_id);
-            map[courseId] = {
-                course_id: courseId,
-                total: Number(row.total || 0),
-                requested: Number(row.requested || 0),
-                invited: Number(row.invited || 0),
-                confirmed: Number(row.confirmed || 0),
-                completed: Number(row.completed || 0),
-                withdrawn: Number(row.withdrawn || 0),
-                rejected: Number(row.rejected || 0),
-            };
-        }
-        return map;
-    }
-    if (error) console.warn('get_course_enrollment_counts unavailable, counting on the client:', error.message);
-
-    const enrollments = await readAllEnrollments();
-    const counts: Record<string, EnrollmentCount> = {};
-    for (const e of enrollments) {
-        if (!counts[e.course_id]) {
-            counts[e.course_id] = {
-                course_id: e.course_id,
-                total: 0,
-                requested: 0,
-                invited: 0,
-                confirmed: 0,
-                completed: 0,
-                withdrawn: 0,
-                rejected: 0,
-            };
-        }
-        const bucket = counts[e.course_id];
-        bucket.total += 1;
-        bucket[e.status] += 1;
-    }
-    return counts;
-}
-
 export default function CourseList() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -151,8 +107,8 @@ export default function CourseList() {
     });
 
     const { data: enrollmentCounts = {}, isLoading: countsLoading } = useQuery({
-        queryKey: ['course_enrollment_counts'],
-        queryFn: fetchCourseEnrollmentCounts,
+        queryKey: COURSE_ENROLLMENT_COUNTS_KEY,
+        queryFn: () => fetchCourseEnrollmentCounts(readAllEnrollments),
     });
 
     const loading = coursesLoading || countsLoading;
@@ -163,6 +119,7 @@ export default function CourseList() {
     // Kept while it animates out; each opening starts fresh
     const courseModalMount = useDialogMount(modalOpen);
     const [editingCourse, setEditingCourse] = useState<Course | null>(null);
+    const [loadingEmailTemplates, setLoadingEmailTemplates] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState<Course | null>(null);
 
     // Dashboard "+ Course" quick action lands here with { openCreate: true }
@@ -170,6 +127,7 @@ export default function CourseList() {
     useEffect(() => {
         if ((location.state as { openCreate?: boolean } | null)?.openCreate) {
             setEditingCourse(null);
+            setLoadingEmailTemplates(false);
             setModalOpen(true);
             // Clear the flag so a refresh / back navigation doesn't reopen the modal
             navigate(location.pathname, { replace: true, state: null });
@@ -193,6 +151,7 @@ export default function CourseList() {
                 .eq('id', data.id);
             if (error) throw new Error(error.message);
             setCourses(prev => prev.map(c => c.id === data.id ? { ...c, name: data.name, requires_english: data.requires_english, max_capacity: maxCapacity, template_ids: data.template_ids, email_templates: data.email_templates } : c));
+            queryClient.setQueryData(courseEmailTemplatesKey(data.id), data.email_templates);
             // Its enrollments show the new name and settings, without reloading every enrollment
             updateCachedRelations(queryClient, { courses: [{ id: data.id, name: data.name, requires_english: data.requires_english ?? false, max_capacity: maxCapacity }] });
             queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });
@@ -206,7 +165,10 @@ export default function CourseList() {
                 .insert({ name: data.name, requires_english: data.requires_english ?? false, max_capacity: maxCapacity, template_ids: data.template_ids, email_templates: data.email_templates })
                 .select();
             if (error) throw new Error(error.message);
-            if (inserted) setCourses(prev => [...prev, inserted[0]].sort((a, b) => a.name.localeCompare(b.name)));
+            if (inserted?.[0]) {
+                setCourses(prev => [...prev, inserted[0]].sort((a, b) => a.name.localeCompare(b.name)));
+                queryClient.setQueryData(courseEmailTemplatesKey(inserted[0].id), data.email_templates);
+            }
             queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });
             queryClient.invalidateQueries({ queryKey: ['courses'] });
             notify({ message: 'Course created', type: 'success' });
@@ -332,16 +294,57 @@ export default function CourseList() {
             : 'It has no enrollments.'} This can't be undone.`
         : '';
 
-    const openCreate = () => { setEditingCourse(null); setModalOpen(true); };
-    const openDuplicate = (course: Course) => {
-        setEditingCourse({
-            ...course,
-            id: '',
-            name: `${course.name} (Copy)`,
-            archived_at: null,
-        });
+    const modalRequestRef = useRef(0);
+
+    const openCourseWithEmailTemplates = useCallback((sourceCourse: Course, draft: Course) => {
+        const requestId = ++modalRequestRef.current;
+        const cachedTemplates = sourceCourse.email_templates !== undefined
+            ? sourceCourse.email_templates
+            : queryClient.getQueryData<CourseEmailInfo | null>(courseEmailTemplatesKey(sourceCourse.id));
+
+        if (cachedTemplates !== undefined) {
+            setEditingCourse({ ...draft, email_templates: cachedTemplates });
+            setLoadingEmailTemplates(false);
+            setModalOpen(true);
+            return;
+        }
+
+        setEditingCourse(draft);
+        setLoadingEmailTemplates(true);
+        setModalOpen(true);
+        void queryClient
+            .fetchQuery({
+                queryKey: courseEmailTemplatesKey(sourceCourse.id),
+                queryFn: () => fetchCourseEmailTemplates(sourceCourse.id),
+            })
+            .then(info => {
+                queryClient.setQueryData<Course[]>(['courses'], prev =>
+                    prev ? prev.map(c => (c.id === sourceCourse.id ? { ...c, email_templates: info } : c)) : prev,
+                );
+                if (modalRequestRef.current !== requestId) return;
+                setEditingCourse(prev => (prev ? { ...prev, email_templates: info } : prev));
+            })
+            .catch(err => {
+                console.warn('Could not load course email_templates:', err);
+            })
+            .finally(() => {
+                if (modalRequestRef.current === requestId) setLoadingEmailTemplates(false);
+            });
+    }, [queryClient]);
+
+    const openCreate = () => {
+        modalRequestRef.current += 1;
+        setEditingCourse(null);
+        setLoadingEmailTemplates(false);
         setModalOpen(true);
     };
+    const openEdit = (course: Course) => openCourseWithEmailTemplates(course, course);
+    const openDuplicate = (course: Course) => openCourseWithEmailTemplates(course, {
+        ...course,
+        id: '',
+        name: `${course.name} (Copy)`,
+        archived_at: null,
+    });
 
     return (
         <div className="space-y-4">
@@ -476,7 +479,7 @@ export default function CourseList() {
                                             </div>
                                         </div>
                                         <div className="flex gap-0.5 shrink-0">
-                                            <IconButton size="sm" tone="brand" label={`Edit ${course.name}`} onClick={e => { e.stopPropagation(); setEditingCourse(course); setModalOpen(true); }}>
+                                            <IconButton size="sm" tone="brand" label={`Edit ${course.name}`} onClick={e => { e.stopPropagation(); openEdit(course); }}>
                                                 <Edit2 size={14} />
                                             </IconButton>
                                             <IconButton size="sm" tone="default" label={`Duplicate ${course.name}`} onClick={e => { e.stopPropagation(); openDuplicate(course); }}>
@@ -517,7 +520,7 @@ export default function CourseList() {
                                     <CustomTooltip content={course.max_capacity ? `Max ${course.max_capacity} confirmed participants per date (click to edit)` : 'No participant limit (click to set one)'}>
                                         <button
                                             type="button"
-                                            onClick={(e) => { e.stopPropagation(); setEditingCourse(course); setModalOpen(true); }}
+                                            onClick={(e) => { e.stopPropagation(); openEdit(course); }}
                                             className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-semibold border bg-surface border-border-subtle text-muted hover:text-primary hover:border-border-strong transition active:scale-95"
                                         >
                                             <Users size={12} />
@@ -535,7 +538,7 @@ export default function CourseList() {
                                             <CustomTooltip content={title}>
                                                 <button
                                                     type="button"
-                                                    onClick={(e) => { e.stopPropagation(); setEditingCourse(course); setModalOpen(true); }}
+                                                    onClick={(e) => { e.stopPropagation(); openEdit(course); }}
                                                     className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-semibold border transition active:scale-95 ${
                                                         off ? 'bg-warning/10 border-warning/30 text-status-requested' : 'bg-surface border-border-subtle text-muted hover:text-primary hover:border-border-strong'
                                                     }`}
@@ -571,16 +574,23 @@ export default function CourseList() {
             )}
 
             {courseModalMount.mounted && (
-                <CourseModal
-                    key={courseModalMount.key}
-                    open={modalOpen}
-                    course={editingCourse}
-                    templates={allTemplates}
-                    onSave={handleSave}
-                    existingCourses={courses}
-                    confirmedCount={editingMaxPerDateConfirmed}
-                    onClose={() => setModalOpen(false)}
-                />
+                <Suspense fallback={null}>
+                    <CourseModal
+                        key={courseModalMount.key}
+                        open={modalOpen}
+                        course={editingCourse}
+                        templates={allTemplates}
+                        onSave={handleSave}
+                        existingCourses={courses}
+                        confirmedCount={editingMaxPerDateConfirmed}
+                        emailTemplatesLoading={loadingEmailTemplates}
+                        onClose={() => {
+                            modalRequestRef.current += 1;
+                            setLoadingEmailTemplates(false);
+                            setModalOpen(false);
+                        }}
+                    />
+                </Suspense>
             )}
             <ConfirmDialog
                 open={!!deleteTarget}

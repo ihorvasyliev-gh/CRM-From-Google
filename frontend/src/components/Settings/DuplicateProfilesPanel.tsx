@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle,
     ArrowLeftRight,
@@ -137,7 +137,7 @@ function EmailDuplicateGroupCard({
     const orderedTwoStudents = !isMulti && defaultPair ? [defaultPair[0], defaultPair[1]] : group.students;
 
     return (
-        <div className="p-4 space-y-3 hover:bg-surface-elevated/30 transition-colors">
+        <div className="cv-auto-row p-4 space-y-3 hover:bg-surface-elevated/30 transition-colors">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <Badge tone="brand" className="font-mono max-w-full truncate">
@@ -347,7 +347,7 @@ function PotentialMatchCard({
             : '';
 
     return (
-        <div className="p-4 space-y-3 hover:bg-surface-elevated/30 transition-colors">
+        <div className="cv-auto-row p-4 space-y-3 hover:bg-surface-elevated/30 transition-colors">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                     {hasSamePhone && (
@@ -607,7 +607,8 @@ export default function DuplicateProfilesPanel({ onIssuesCountChange, onOpenStud
         setMergeModalOpen(true);
     };
 
-    const q = search.trim().toLowerCase();
+    const deferredSearch = useDeferredValue(search);
+    const q = deferredSearch.trim().toLowerCase();
     const filteredExactGroups = useMemo(() => {
         if (!result) return [];
         if (!q) return result.exactEmailGroups;

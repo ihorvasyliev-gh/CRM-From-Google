@@ -54,7 +54,7 @@ export default function SyncHealthPanel() {
     const [nowMs, setNowMs] = useState(() => Date.now());
     const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useQuery({
         queryKey: SYNC_RUNS_QUERY_KEY,
-        queryFn: () => fetchRecentSyncRuns(40),
+        queryFn: () => fetchRecentSyncRuns(),
         staleTime: 30_000,
     });
 

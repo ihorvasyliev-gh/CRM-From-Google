@@ -1,9 +1,19 @@
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
+import { COLLATOR } from '../../lib/dateUtils';
 
 export type SortOrder = 'date-asc' | 'date-desc' | 'name';
 
 /** What a date sort means in each column, for the sort control's hint */
 export const SORT_HINT = 'Starred people come first. By date: Requested by when they asked, Invited and Confirmed by course date, Completed by completion date (latest first).';
+
+/** Earliest ISO date string in an array without cloning or sorting. */
+function earliestIsoDate(dates: readonly string[]): string {
+    let min = dates[0];
+    for (let i = 1; i < dates.length; i++) {
+        if (dates[i] < min) min = dates[i];
+    }
+    return min;
+}
 
 /**
  * The date a column is ordered by: the queue by when the person asked, Invited and Confirmed by the
@@ -11,13 +21,12 @@ export const SORT_HINT = 'Starred people come first. By date: Requested by when 
  * Dates are ISO strings, so string order is time order.
  */
 function columnDate(e: EnrollmentRow, status: string): string | null {
-    if (status === 'invited') return e.invited_dates?.length ? [...e.invited_dates].sort()[0] : e.invited_date ?? null;
+    if (status === 'invited') return e.invited_dates?.length ? earliestIsoDate(e.invited_dates) : e.invited_date ?? null;
     if (status === 'confirmed') return e.confirmed_date ?? null;
     if (status === 'completed') return e.completed_date ?? null;
     return e.created_at;
 }
 
-const day = (d: string) => d.slice(0, 10);
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -27,23 +36,52 @@ const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
  * A card without the column's date goes last; equal dates keep the order people asked in.
  */
 export function sortColumn(rows: EnrollmentRow[], status: string, sortOrder: SortOrder): EnrollmentRow[] {
+    const len = rows.length;
+    if (len <= 1) return rows;
+
+    if (sortOrder === 'name') {
+        const keyed = new Array<{ row: EnrollmentRow; priority: boolean; name: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const row = rows[i];
+            keyed[i] = {
+                row,
+                priority: Boolean(row.is_priority),
+                name: `${row.students?.last_name || ''} ${row.students?.first_name || ''}`.toLowerCase(),
+            };
+        }
+        keyed.sort((a, b) => {
+            if (a.priority !== b.priority) return a.priority ? -1 : 1;
+            return COLLATOR.compare(a.name, b.name);
+        });
+        for (let i = 0; i < len; i++) rows[i] = keyed[i].row;
+        return rows;
+    }
+
     const direction = status === 'completed' || sortOrder === 'date-desc' ? -1 : 1;
-    return rows.sort((a, b) => {
-        if (a.is_priority !== b.is_priority) return a.is_priority ? -1 : 1;
-        if (sortOrder === 'name') {
-            const aName = `${a.students?.last_name || ''} ${a.students?.first_name || ''}`.toLowerCase();
-            const bName = `${b.students?.last_name || ''} ${b.students?.first_name || ''}`.toLowerCase();
-            return aName.localeCompare(bName);
+    const useFullTimestamp = status === 'requested' || status === 'withdrawn' || status === 'rejected';
+
+    const keyed = new Array<{ row: EnrollmentRow; priority: boolean; dateKey: string | null; createdAt: string }>(len);
+    for (let i = 0; i < len; i++) {
+        const row = rows[i];
+        const rawDate = columnDate(row, status);
+        keyed[i] = {
+            row,
+            priority: Boolean(row.is_priority),
+            dateKey: rawDate ? (useFullTimestamp ? rawDate : rawDate.slice(0, 10)) : null,
+            createdAt: row.created_at,
+        };
+    }
+
+    keyed.sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority ? -1 : 1;
+        if (!a.dateKey || !b.dateKey) {
+            if (a.dateKey || b.dateKey) return a.dateKey ? -1 : 1;
+            return byText(a.createdAt, b.createdAt);
         }
-        const aDate = columnDate(a, status);
-        const bDate = columnDate(b, status);
-        if (!aDate || !bDate) {
-            if (aDate || bDate) return aDate ? -1 : 1;
-            return byText(a.created_at, b.created_at);
-        }
-        const cmp = status === 'requested' || status === 'withdrawn' || status === 'rejected'
-            ? byText(aDate, bDate)
-            : byText(day(aDate), day(bDate));
-        return cmp !== 0 ? direction * cmp : byText(a.created_at, b.created_at);
+        const cmp = byText(a.dateKey, b.dateKey);
+        return cmp !== 0 ? direction * cmp : byText(a.createdAt, b.createdAt);
     });
+
+    for (let i = 0; i < len; i++) rows[i] = keyed[i].row;
+    return rows;
 }

@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 /** Longest an exit may hold a layer on screen (background tabs may never finish the animation). */
 const EXIT_TIMEOUT_MS = 500;
+/** Delay before unmounting a closed dialog wrapper (covers DialogLayer's 150–200ms exit animations). */
+const DIALOG_UNMOUNT_MS = 320;
 
 /**
  * Keeps a layer (dialog, sheet) mounted while it animates out, instead of vanishing on close.
@@ -43,17 +45,28 @@ export function usePresence<T extends HTMLElement = HTMLDivElement>(open: boolea
 
 /**
  * For a dialog its parent mounts only while it is open (`{open && <Dialog open />}`, often lazy):
- * keeps it mounted after the first opening so it can animate out, and gives every opening a new
- * `key`, so it still starts fresh each time.
+ * keeps it mounted across its exit animation after closing, then unmounts it cleanly to free
+ * hooks/DOM, and gives every opening a fresh `key`.
  */
 export function useDialogMount(open: boolean): { mounted: boolean; key: number } {
     const [openings, setOpenings] = useState(open ? 1 : 0);
+    const [kept, setKept] = useState(open);
     const [wasOpen, setWasOpen] = useState(open);
     if (open !== wasOpen) {
         setWasOpen(open);
-        if (open) setOpenings(n => n + 1);
+        if (open) {
+            setOpenings(n => n + 1);
+            setKept(true);
+        }
     }
-    return { mounted: openings > 0, key: openings };
+
+    useEffect(() => {
+        if (open || !kept) return;
+        const timer = setTimeout(() => setKept(false), DIALOG_UNMOUNT_MS);
+        return () => clearTimeout(timer);
+    }, [open, kept]);
+
+    return { mounted: open || kept, key: openings };
 }
 
 /**

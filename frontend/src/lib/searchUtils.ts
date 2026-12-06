@@ -1,3 +1,66 @@
+const PHONE_QUERY_RE = /^[\d\s+\-().]+$/;
+const NON_DIGIT_RE = /\D/g;
+const WS_RE = /\s+/g;
+
+export interface PreparedSearchWord {
+    lower: string;
+    upperCompact: string;
+    phoneDigits: string | null;
+    phoneNoLeadingZero: string | null;
+}
+
+export interface PreparedSearchQuery {
+    words: readonly PreparedSearchWord[];
+}
+
+const EMPTY_PREPARED_QUERY: PreparedSearchQuery = { words: [] };
+let lastPreparedInput = '';
+let lastPreparedQuery: PreparedSearchQuery = EMPTY_PREPARED_QUERY;
+
+/** Pre-tokenizes a search query once so filtering thousands of rows skips per-row splits and regex checks. */
+export function prepareSearchQuery(query: string): PreparedSearchQuery {
+    if (query === lastPreparedInput) return lastPreparedQuery;
+    const trimmed = query.trim();
+    if (!trimmed) {
+        lastPreparedInput = query;
+        lastPreparedQuery = EMPTY_PREPARED_QUERY;
+        return EMPTY_PREPARED_QUERY;
+    }
+    const words = trimmed.toLowerCase().split(WS_RE).map((word): PreparedSearchWord => {
+        let phoneDigits: string | null = null;
+        let phoneNoLeadingZero: string | null = null;
+        if (PHONE_QUERY_RE.test(word)) {
+            const digits = word.replace(NON_DIGIT_RE, '');
+            if (digits.length >= 3) {
+                phoneDigits = digits;
+                if (digits.startsWith('0') && digits.length > 1) {
+                    phoneNoLeadingZero = digits.substring(1);
+                }
+            }
+        }
+        return {
+            lower: word,
+            upperCompact: word.toUpperCase().replace(WS_RE, ''),
+            phoneDigits,
+            phoneNoLeadingZero,
+        };
+    });
+    const prepared: PreparedSearchQuery = { words };
+    lastPreparedInput = query;
+    lastPreparedQuery = prepared;
+    return prepared;
+}
+
+function matchesPreparedPhone(phone: string | null | undefined, word: PreparedSearchWord): boolean {
+    if (!phone || !word.phoneDigits) return false;
+    if (phone.toLowerCase().includes(word.lower)) return true;
+    const pDigits = phone.replace(NON_DIGIT_RE, '');
+    if (!pDigits) return false;
+    if (pDigits.includes(word.phoneDigits)) return true;
+    if (word.phoneNoLeadingZero && pDigits.includes(word.phoneNoLeadingZero)) return true;
+    return false;
+}
+
 /**
  * Checks if a search query matches a phone number.
  * Only activates when the query looks like a phone number (mostly digits).
@@ -11,10 +74,10 @@ export function isPhoneMatch(phone: string | null | undefined, query: string): b
     // (+, spaces, dashes, dots, brackets). Any letter means the query is a
     // name, email or eircode, so "t23y2y" must not match a phone because its
     // digits "232" happen to appear inside "085 782 3299".
-    if (!/^[\d\s+\-().]+$/.test(query.trim())) return false;
+    if (!PHONE_QUERY_RE.test(query.trim())) return false;
 
     // Strip non-digits from the query
-    const qDigits = query.replace(/\D/g, '');
+    const qDigits = query.replace(NON_DIGIT_RE, '');
 
     // Need at least 3 digits to avoid matching almost every phone
     if (qDigits.length < 3) return false;
@@ -23,7 +86,7 @@ export function isPhoneMatch(phone: string | null | undefined, query: string): b
     if (phone.toLowerCase().includes(query.toLowerCase())) return true;
 
     // Strip non-digits from phone
-    const pDigits = phone.replace(/\D/g, '');
+    const pDigits = phone.replace(NON_DIGIT_RE, '');
     if (!pDigits) return false;
 
     // Check if digits match
@@ -38,6 +101,53 @@ export function isPhoneMatch(phone: string | null | undefined, query: string): b
     return false;
 }
 
+export interface SearchableFields {
+    firstName?: string | null;
+    lastName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    notes?: string | null;
+    eircode?: string | null;
+    address?: string | null;
+    course?: string | null;
+    variant?: string | null;
+}
+
+/** Matches a record against an already-tokenized `PreparedSearchQuery`. */
+export function matchesPreparedSearch(fields: SearchableFields, prepared: PreparedSearchQuery): boolean {
+    const words = prepared.words;
+    if (words.length === 0) return true;
+
+    const firstName = fields.firstName ? fields.firstName.toLowerCase() : '';
+    const lastName = fields.lastName ? fields.lastName.toLowerCase() : '';
+    const fullName = firstName && lastName ? `${firstName} ${lastName}` : firstName || lastName;
+    const email = fields.email ? fields.email.toLowerCase() : '';
+    const notes = fields.notes ? fields.notes.toLowerCase() : '';
+    const address = fields.address ? fields.address.toLowerCase() : '';
+    const course = fields.course ? fields.course.toLowerCase() : '';
+    const variant = fields.variant ? fields.variant.toLowerCase() : '';
+    const eircodeClean = fields.eircode ? fields.eircode.toUpperCase().replace(WS_RE, '') : '';
+
+    for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        const lower = w.lower;
+        if (
+            (fullName && fullName.includes(lower))
+            || (email && email.includes(lower))
+            || (notes && notes.includes(lower))
+            || (address && address.includes(lower))
+            || (course && course.includes(lower))
+            || (variant && variant.includes(lower))
+            || matchesPreparedPhone(fields.phone, w)
+            || (w.upperCompact && eircodeClean && eircodeClean.includes(w.upperCompact))
+        ) {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
 /**
  * Unified search helper. Checks whether a query matches any of the provided fields.
  *
@@ -46,52 +156,8 @@ export function isPhoneMatch(phone: string | null | undefined, query: string): b
  *
  * Searchable fields: firstName, lastName, full name, email, phone, notes.
  */
-export function matchesSearch(
-    fields: {
-        firstName?: string | null;
-        lastName?: string | null;
-        email?: string | null;
-        phone?: string | null;
-        notes?: string | null;
-        eircode?: string | null;
-        address?: string | null;
-        course?: string | null;
-        variant?: string | null;
-    },
-    query: string
-): boolean {
-    const trimmed = query.trim();
-    if (!trimmed) return true;
-
-    const words = trimmed.toLowerCase().split(/\s+/);
-
-    const firstName = (fields.firstName || '').toLowerCase();
-    const lastName = (fields.lastName || '').toLowerCase();
-    const fullName = `${firstName} ${lastName}`;
-    const email = (fields.email || '').toLowerCase();
-    const notes = (fields.notes || '').toLowerCase();
-    const address = (fields.address || '').toLowerCase();
-    const course = (fields.course || '').toLowerCase();
-    const variant = (fields.variant || '').toLowerCase();
-    const eircodeClean = (fields.eircode || '').toUpperCase().replace(/\s+/g, '');
-
-    // Every word in the query must match at least one field
-    return words.every(word => {
-        if (firstName.includes(word)) return true;
-        if (lastName.includes(word)) return true;
-        if (fullName.includes(word)) return true;
-        if (email.includes(word)) return true;
-        if (notes.includes(word)) return true;
-        if (address.includes(word)) return true;
-        if (course.includes(word)) return true;
-        if (variant.includes(word)) return true;
-        if (isPhoneMatch(fields.phone, word)) return true;
-        
-        const wordClean = word.toUpperCase().replace(/\s+/g, '');
-        if (wordClean && eircodeClean.includes(wordClean)) return true;
-        
-        return false;
-    });
+export function matchesSearch(fields: SearchableFields, query: string): boolean {
+    return matchesPreparedSearch(fields, prepareSearchQuery(query));
 }
 
 /**

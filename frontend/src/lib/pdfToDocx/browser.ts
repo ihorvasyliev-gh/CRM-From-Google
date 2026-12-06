@@ -3,11 +3,11 @@
 // Word file. Nothing is uploaded: the file never leaves the page.
 
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { extractLayout, loadPdfJs, openPdf } from '../pdfForms/pdfjs';
-import { guessTitle } from '../pdfForms/layout';
+import { loadPdfJs, openPdf, rectsFromOperators, textItemsFromContent } from '../pdfForms/pdfjs';
+import { buildLayout, guessTitle, type RawRect, type RawTextItem } from '../pdfForms/layout';
 import { safeFileName } from '../pdfForms/plan';
 import type { PdfLayout } from '../pdfForms/types';
-import { convertPdf, type ConvertedPage } from './convert';
+import { convertPage, type ConvertedPage } from './convert';
 import { detectFields, type FieldDef, type FieldValues } from './fields';
 import { filledDocx } from './fill';
 import { imageToPng } from './images';
@@ -30,8 +30,29 @@ export async function convertForm(bytes: Uint8Array, fileName: string, onProgres
     const pdfjs = await loadPdfJs();
     const doc = await openPdf(bytes);
     try {
-        const layout = await extractLayout(doc);
-        const pages = await convertPdf(doc, pdfjs, imageToPng, onProgress);
+        // Single pass per page: reuse getOperatorList() for both layout rects and page graphics
+        const pageSizes: { w: number; h: number }[] = [];
+        const items: RawTextItem[] = [];
+        const rects: RawRect[] = [];
+        const pages: ConvertedPage[] = [];
+        const pngCache = new Map<string, Uint8Array | null>();
+
+        for (let p = 0; p < doc.numPages; p++) {
+            const page = await doc.getPage(p + 1);
+            try {
+                const [x0, y0, x1, y1] = page.view;
+                pageSizes.push({ w: x1 - x0, h: y1 - y0 });
+                const [content, ops] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
+                items.push(...textItemsFromContent(content, p, x0, y0));
+                for (const r of rectsFromOperators(pdfjs, ops, p)) rects.push({ ...r, x: r.x - x0, y: r.y - y0 });
+                pages.push(await convertPage(pdfjs, page, p, imageToPng, pngCache, ops));
+            } finally {
+                page.cleanup();
+            }
+            onProgress?.(p + 1, doc.numPages);
+        }
+
+        const layout = buildLayout(pageSizes, items, rects);
         const fields = detectFields({
             layout,
             boxes: pages.flatMap(p => p.boxes),

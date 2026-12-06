@@ -1,8 +1,13 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { setupSleepAndWakeListener, reconnectSupabaseRealtime } from '../lib/realtimeSync';
+import {
+    getGlobalRealtimeStatus,
+    subscribeGlobalRealtimeStatus,
+    type GlobalRealtimeStatus,
+} from '../lib/realtimeBus';
 
 export type NetworkSyncState = 'online' | 'reconnecting' | 'offline';
 
@@ -15,19 +20,33 @@ export interface NetworkSyncStatus {
     isReconnecting: boolean;
 }
 
-export function useNetworkSyncStatus(): NetworkSyncStatus {
+export interface UseNetworkSyncStatusOptions {
+    /**
+     * When true (used by `NetworkStatusProvider` inside `App`), mirrors the single root
+     * `global_sync` channel status via `realtimeBus` instead of opening a second
+     * `system_health` WebSocket channel and a second sleep/wake timer.
+     */
+    useGlobalChannel?: boolean;
+}
+
+export function useNetworkSyncStatus(options: UseNetworkSyncStatusOptions = {}): NetworkSyncStatus {
+    const useGlobalChannel = options.useGlobalChannel ?? false;
     const { user } = useAuth();
     const [isOnline, setIsOnline] = useState<boolean>(() => typeof navigator !== 'undefined' ? navigator.onLine : true);
-    const [realtimeConnected, setRealtimeConnected] = useState<boolean>(true);
+    const [realtimeConnected, setRealtimeConnected] = useState<boolean>(() => {
+        if (!useGlobalChannel) return true;
+        const current = getGlobalRealtimeStatus();
+        return current === 'IDLE' || current === 'SUBSCRIBED';
+    });
     const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
 
-    // Track active channel and retry timer references
+    // Track active channel and retry timer references (standalone fallback mode only)
     const activeChannelRef = useRef<RealtimeChannel | null>(null);
     const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const retryAttemptRef = useRef<number>(0);
     const isMountedRef = useRef<boolean>(true);
     const reconnectRef = useRef<() => Promise<void>>(() => Promise.resolve());
-    const realtimeConnectedRef = useRef<boolean>(true);
+    const realtimeConnectedRef = useRef<boolean>(realtimeConnected);
     // Read synchronously by handlers and channel callbacks (state only updates on the next render)
     const reconnectingRef = useRef<boolean>(false);
     const isOnlineRef = useRef<boolean>(isOnline);
@@ -40,7 +59,7 @@ export function useNetworkSyncStatus(): NetworkSyncStatus {
         isOnlineRef.current = isOnline;
     }, [isOnline]);
 
-    // Clean up channel safely
+    // Clean up channel safely (standalone mode)
     const cleanupChannel = useCallback(() => {
         if (activeChannelRef.current) {
             const chan = activeChannelRef.current;
@@ -53,8 +72,9 @@ export function useNetworkSyncStatus(): NetworkSyncStatus {
         }
     }, []);
 
-    // Core subscription function
+    // Core subscription function (standalone fallback when mounted without useGlobalRealtimeSync)
     const subscribeHealthChannel = useCallback(() => {
+        if (useGlobalChannel) return;
         if (!user || !isOnlineRef.current || !isMountedRef.current) {
             setRealtimeConnected(false);
             return;
@@ -68,43 +88,43 @@ export function useNetworkSyncStatus(): NetworkSyncStatus {
             // Assign before subscribing so status callbacks can tell current vs. replaced channels apart
             activeChannelRef.current = channel;
             channel.subscribe((status, err) => {
-                    if (!isMountedRef.current) return;
-                    if (activeChannelRef.current !== channel) return;
+                if (!isMountedRef.current) return;
+                if (activeChannelRef.current !== channel) return;
 
-                    if (status === 'SUBSCRIBED') {
-                        setRealtimeConnected(true);
-                        setIsReconnecting(false);
-                        retryAttemptRef.current = 0;
-                        if (retryTimeoutRef.current) {
-                            clearTimeout(retryTimeoutRef.current);
-                            retryTimeoutRef.current = null;
-                        }
-                    } else if (status === 'TIMED_OUT' || status === 'CHANNEL_ERROR' || status === 'CLOSED') {
-                        setRealtimeConnected(false);
-                        if (err) {
-                            console.warn(`[useNetworkSyncStatus] system_health channel error (${status}):`, err);
-                        }
-
-                        // Schedule automated reconnect with exponential backoff if online
-                        if (isOnlineRef.current && isMountedRef.current && !retryTimeoutRef.current) {
-                            const delayMs = Math.min(3000 * Math.pow(1.5, retryAttemptRef.current), 30000);
-                            retryAttemptRef.current += 1;
-                            retryTimeoutRef.current = setTimeout(() => {
-                                retryTimeoutRef.current = null;
-                                if (isMountedRef.current && isOnlineRef.current) {
-                                    reconnectRef.current?.();
-                                }
-                            }, delayMs);
-                        }
+                if (status === 'SUBSCRIBED') {
+                    setRealtimeConnected(true);
+                    setIsReconnecting(false);
+                    retryAttemptRef.current = 0;
+                    if (retryTimeoutRef.current) {
+                        clearTimeout(retryTimeoutRef.current);
+                        retryTimeoutRef.current = null;
                     }
-                });
+                } else if (status === 'TIMED_OUT' || status === 'CHANNEL_ERROR' || status === 'CLOSED') {
+                    setRealtimeConnected(false);
+                    if (err) {
+                        console.warn(`[useNetworkSyncStatus] system_health channel error (${status}):`, err);
+                    }
+
+                    // Schedule automated reconnect with exponential backoff if online
+                    if (isOnlineRef.current && isMountedRef.current && !retryTimeoutRef.current) {
+                        const delayMs = Math.min(3000 * Math.pow(1.5, retryAttemptRef.current), 30000);
+                        retryAttemptRef.current += 1;
+                        retryTimeoutRef.current = setTimeout(() => {
+                            retryTimeoutRef.current = null;
+                            if (isMountedRef.current && isOnlineRef.current) {
+                                reconnectRef.current?.();
+                            }
+                        }, delayMs);
+                    }
+                }
+            });
         } catch (err) {
             console.error('[useNetworkSyncStatus] Failed to subscribe system_health:', err);
             if (isMountedRef.current) {
                 setRealtimeConnected(false);
             }
         }
-    }, [user, cleanupChannel]);
+    }, [useGlobalChannel, user, cleanupChannel]);
 
     // Manual or programmatic reconnect action. Guarded by a ref, so two calls in the same tick
     // (online + focus events, a double click) start one reconnect, not two.
@@ -119,14 +139,16 @@ export function useNetworkSyncStatus(): NetworkSyncStatus {
 
         try {
             await reconnectSupabaseRealtime();
-            subscribeHealthChannel();
+            if (!useGlobalChannel) {
+                subscribeHealthChannel();
+            }
         } finally {
             reconnectingRef.current = false;
             if (isMountedRef.current) {
                 setIsReconnecting(false);
             }
         }
-    }, [subscribeHealthChannel]);
+    }, [useGlobalChannel, subscribeHealthChannel]);
 
     useEffect(() => {
         reconnectRef.current = reconnect;
@@ -160,8 +182,29 @@ export function useNetworkSyncStatus(): NetworkSyncStatus {
         };
     }, []);
 
-    // 2. Sleep / Wake & Visibility resume listener
+    // 2A. Global-channel mode: mirror the single root `global_sync` channel status via realtimeBus
     useEffect(() => {
+        if (!useGlobalChannel) return;
+        if (!user || !isOnline) {
+            setRealtimeConnected(false);
+            return;
+        }
+        const applyStatus = (next: GlobalRealtimeStatus) => {
+            if (!isMountedRef.current) return;
+            if (next === 'SUBSCRIBED') {
+                setRealtimeConnected(true);
+                setIsReconnecting(false);
+            } else if (next === 'TIMED_OUT' || next === 'CHANNEL_ERROR' || next === 'CLOSED' || next === 'REJECTED') {
+                setRealtimeConnected(false);
+            }
+        };
+        applyStatus(getGlobalRealtimeStatus());
+        return subscribeGlobalRealtimeStatus(applyStatus);
+    }, [useGlobalChannel, user, isOnline]);
+
+    // 2B. Standalone fallback: sleep/wake listener + dedicated health channel
+    useEffect(() => {
+        if (useGlobalChannel) return;
         const cleanupWakeListener = setupSleepAndWakeListener(
             (reason) => {
                 // A healthy connection doesn't need to be torn down on every focus / tab switch
@@ -169,16 +212,16 @@ export function useNetworkSyncStatus(): NetworkSyncStatus {
                 console.info(`[useNetworkSyncStatus] Resuming from ${reason}. Re-establishing connection...`);
                 reconnectRef.current();
             },
-            { sleepThresholdMs: 8000, checkIntervalMs: 2500 }
+            { sleepThresholdMs: 20_000, checkIntervalMs: 5_000 }
         );
 
         return () => {
             cleanupWakeListener();
         };
-    }, []);
+    }, [useGlobalChannel]);
 
-    // 3. Initial subscription and dependency management
     useEffect(() => {
+        if (useGlobalChannel) return;
         if (user && isOnline) {
             subscribeHealthChannel();
         } else {
@@ -192,26 +235,28 @@ export function useNetworkSyncStatus(): NetworkSyncStatus {
             }
             cleanupChannel();
         };
-    }, [user, isOnline, subscribeHealthChannel, cleanupChannel]);
+    }, [useGlobalChannel, user, isOnline, subscribeHealthChannel, cleanupChannel]);
 
-    // Determine user-friendly status and tooltip
-    let status: NetworkSyncState = 'online';
-    let statusText = 'System Online • Realtime Sync Active';
+    // Determine user-friendly status and tooltip (memoized so NetworkStatusContext stays referentially stable)
+    return useMemo<NetworkSyncStatus>(() => {
+        let status: NetworkSyncState = 'online';
+        let statusText = 'System Online • Realtime Sync Active';
 
-    if (!isOnline) {
-        status = 'offline';
-        statusText = 'You are offline • Edits require a connection (Click to retry)';
-    } else if (!realtimeConnected || isReconnecting) {
-        status = 'reconnecting';
-        statusText = 'Reconnecting to realtime sync... (Click to reconnect now)';
-    }
+        if (!isOnline) {
+            status = 'offline';
+            statusText = 'You are offline • Edits require a connection (Click to retry)';
+        } else if (!realtimeConnected || isReconnecting) {
+            status = 'reconnecting';
+            statusText = 'Reconnecting to realtime sync... (Click to reconnect now)';
+        }
 
-    return {
-        status,
-        isOnline,
-        realtimeConnected,
-        statusText,
-        reconnect,
-        isReconnecting,
-    };
+        return {
+            status,
+            isOnline,
+            realtimeConnected,
+            statusText,
+            reconnect,
+            isReconnecting,
+        };
+    }, [isOnline, realtimeConnected, isReconnecting, reconnect]);
 }

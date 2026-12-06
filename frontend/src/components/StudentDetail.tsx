@@ -1,6 +1,7 @@
-import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import { Suspense, useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { useApproveCompletion, useRejectCompletion } from '../hooks/useApprovals';
 import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus, FileText } from 'lucide-react';
 import { Student, getAvatarGradient, cleanVariant, fullName, type EnrollmentStatus, type EmploymentStatusRow } from '../lib/types';
@@ -17,8 +18,9 @@ import DialogLayer from './ui/DialogLayer';
 import MergeModal from './MergeModal';
 import ConfirmDialog from './ConfirmDialog';
 import StudentFlagModal from './EnrollmentBoard/StudentFlagModal';
-import StudentDocumentModal from './StudentDocumentModal';
 import { CalendarPanel, DateInput } from './ui/DatePicker';
+
+const StudentDocumentModal = lazyWithRetry(() => import('./StudentDocumentModal'));
 import { notify, showToast } from '../lib/toast';
 import type { NavigateFn } from '../lib/navigation';
 import type { TodoDraftSeed } from './Todos/TodoQuickAdd';
@@ -312,12 +314,13 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         // Shown at once; read again on opening, as the page's copy may be old
         initialData: openedWith,
         initialDataUpdatedAt: 0,
+        enabled: open,
     });
     // A failed read (e.g. a student just merged away) keeps the last record shown
     const student = stored ?? openedWith;
 
-    const courseSessions = useCourseSessions();
-    const studentFlagsHook = useStudentFlags(showToast);
+    const courseSessions = useCourseSessions(open);
+    const studentFlagsHook = useStudentFlags(showToast, { enabled: open, studentId: student.id });
     const studentFlags = studentFlagsHook.flagsByStudentId.get(student.id) ?? [];
     const [flagModalOpen, setFlagModalOpen] = useState(false);
 
@@ -326,7 +329,6 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         queryKey: ['email_opt_outs'],
         queryFn: listEmailOptOutsSafe,
         enabled: open,
-        staleTime: 60_000,
     });
     const isOptedOut = useMemo(() => {
         const norm = normalizeEmail(student.email);
@@ -334,8 +336,24 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
     }, [student.email, optOuts]);
     const [resubBusy, setResubBusy] = useState(false);
 
-    // Linked open Team To-Dos for this student (safe try/catch for mocked test environments)
-    const { data: openTodos = [] } = useQuery<AdminTodo[]>({
+    // Linked open Team To-Dos for this student: reuse the cached ['admin_todos'] list when
+    // already loaded (0 extra requests), otherwise fetch only this student's open rows.
+    const cachedTodosState = queryClient.getQueryState(['admin_todos']);
+    const cachedTodosData = queryClient.getQueryData<{ rows: AdminTodo[]; available: boolean }>(['admin_todos']);
+    const hasFreshTodosCache = Boolean(cachedTodosData && cachedTodosState && !cachedTodosState.isInvalidated);
+    const cachedOpenTodos = useMemo<AdminTodo[] | undefined>(() => {
+        if (!hasFreshTodosCache || !cachedTodosData) return undefined;
+        return cachedTodosData.rows
+            .filter(t => t.student_id === student.id && t.status !== 'done')
+            .sort((a, b) => {
+                if (!a.due_date && !b.due_date) return 0;
+                if (!a.due_date) return 1;
+                if (!b.due_date) return -1;
+                return a.due_date < b.due_date ? -1 : a.due_date > b.due_date ? 1 : 0;
+            });
+    }, [hasFreshTodosCache, cachedTodosData, student.id]);
+
+    const { data: queriedOpenTodos = [] } = useQuery<AdminTodo[]>({
         queryKey: ['admin_todos', 'by_student', student.id],
         queryFn: async () => {
             try {
@@ -351,12 +369,13 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                 return [];
             }
         },
-        enabled: open,
-        staleTime: 30_000,
+        enabled: open && !hasFreshTodosCache,
     });
+    const openTodos = cachedOpenTodos ?? queriedOpenTodos;
 
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
     const [mergeModalOpen, setMergeModalOpen] = useState(false);
+    const mergeModalMount = useDialogMount(mergeModalOpen);
     const [busyEnrollmentId, setBusyEnrollmentId] = useState<string | null>(null);
     const [callMarkBusy, setCallMarkBusy] = useState(false);
     const [editingOutcome, setEditingOutcome] = useState<(OutcomeValues & { first_name: string; last_name: string }) | null>(null);
@@ -407,7 +426,6 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
             if (error) throw error;
             return (data || []) as unknown as Enrollment[];
         },
-        staleTime: 10_000,
     });
 
     const flagCourses = useMemo(() => {
@@ -433,7 +451,6 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
             return (data?.[0] ?? null) as EmploymentStatusRow | null;
         },
         enabled: open,
-        staleTime: 10_000,
     });
 
     const trackingStatus: 'not_contacted' | 'pending' | 'responded' = outcomeRow?.status ?? 'not_contacted';
@@ -1603,16 +1620,18 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                 </div>
             </DialogLayer>
             {docTargetEnrollment && (
-                <StudentDocumentModal
-                    open
-                    student={student}
-                    enrollment={docTargetEnrollment}
-                    onClose={() => setDocTargetEnrollment(null)}
-                    onOpenStudio={onNavigate ? (courseId, courseDate, status) => {
-                        onClose();
-                        onNavigate('documents', { courseId, courseDate, status, docTab: 'generate' });
-                    } : undefined}
-                />
+                <Suspense fallback={null}>
+                    <StudentDocumentModal
+                        open
+                        student={student}
+                        enrollment={docTargetEnrollment}
+                        onClose={() => setDocTargetEnrollment(null)}
+                        onOpenStudio={onNavigate ? (courseId, courseDate, status) => {
+                            onClose();
+                            onNavigate('documents', { courseId, courseDate, status, docTab: 'generate' });
+                        } : undefined}
+                    />
+                </Suspense>
             )}
             <ConfirmDialog
                 open={!!confirmDeleteId}
@@ -1676,30 +1695,33 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                     onClose={() => setFlagModalOpen(false)}
                 />
             )}
-            <MergeModal
-                open={mergeModalOpen}
-                student={student}
-                onClose={() => setMergeModalOpen(false)}
-                onSuccess={async (survivingId) => {
-                    if (!survivingId) {
-                        onClose();
-                        return;
-                    }
-                    try {
-                        const updated = await fetchStudent(survivingId);
-                        onStudentUpdated?.(updated);
-                        queryClient.invalidateQueries({ queryKey: studentRecordKey(survivingId) });
-                        queryClient.invalidateQueries({ queryKey: ['enrollments', 'by_student', survivingId] });
-                        queryClient.invalidateQueries({ queryKey: ['outcomes_graduates', 'by_student', survivingId] });
-                        notify({ message: 'Students merged', type: 'success' });
-                    } catch {
-                        onClose();
-                    }
-                }}
-            />
+            {mergeModalMount.mounted && (
+                <MergeModal
+                    key={`merge-${mergeModalMount.key}`}
+                    open={mergeModalOpen}
+                    student={student}
+                    onClose={() => setMergeModalOpen(false)}
+                    onSuccess={async (survivingId) => {
+                        if (!survivingId) {
+                            onClose();
+                            return;
+                        }
+                        try {
+                            const updated = await fetchStudent(survivingId);
+                            onStudentUpdated?.(updated);
+                            queryClient.invalidateQueries({ queryKey: studentRecordKey(survivingId) });
+                            queryClient.invalidateQueries({ queryKey: ['enrollments', 'by_student', survivingId] });
+                            queryClient.invalidateQueries({ queryKey: ['outcomes_graduates', 'by_student', survivingId] });
+                            notify({ message: 'Students merged', type: 'success' });
+                        } catch {
+                            onClose();
+                        }
+                    }}
+                />
+            )}
             {outcomeModalMount.mounted && shownOutcome && (
                 <OutcomeEditModal
-                    key={outcomeModalMount.key}
+                    key={`outcome-${outcomeModalMount.key}`}
                     isOpen={!!editingOutcome}
                     person={shownOutcome}
                     onSave={handleSaveOutcome}

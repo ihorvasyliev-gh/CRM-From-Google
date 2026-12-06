@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -10,12 +10,15 @@ import { fetchAllPages } from '../../lib/queries';
 import { cleanVariant, type ViewerCourseRosterItem } from '../../lib/types';
 import { formatTimeRange } from '../../lib/courseSessions';
 import { placeHref } from '../../lib/maps';
-import { formatDisplayDate } from '../../lib/dateUtils';
+import { COLLATOR, formatDisplayDate } from '../../lib/dateUtils';
 import { formatPhoneDisplay } from '../../lib/contactUtils';
+import { matchesPreparedSearch, prepareSearchQuery } from '../../lib/searchUtils';
 import { exportViewerRosterToExcel } from '../../lib/excelExport';
 import { formatNamesForCertificates, openInCertificates } from '../../lib/certificates/handoff';
 import { toast } from '../../lib/toast';
 import { isAnyModalOpen } from '../../hooks/useModalBehavior';
+import { useIsSmallScreen } from '../../hooks/useScreenSize';
+import { usePageVirtualizer } from '../../hooks/usePageVirtualizer';
 import { useNextSessionByCourse, useViewerCourses, useViewerUpcoming } from './useViewerData';
 import { useUrlParams, useUrlSearchInput } from './useUrlParams';
 import { usePublishStudentList, useStudentDrawer } from './studentDrawer';
@@ -42,21 +45,19 @@ const SORTS: { value: RosterSort; label: string }[] = [
     { value: 'name', label: 'Name A–Z' },
 ];
 const STATUS_RANK: Record<string, number> = { confirmed: 1, invited: 2, requested: 3, completed: 4, rejected: 5, withdrawn: 6 };
-
-function matchesSearch(item: ViewerCourseRosterItem, q: string): boolean {
-    if (!q) return true;
-    const phoneDigits = (item.phone || '').replace(/\D/g, '');
-    const haystack = `${item.first_name} ${item.last_name} ${item.last_name} ${item.first_name} ${item.email} ${item.phone || ''}`.toLowerCase();
-    return q.toLowerCase().split(/\s+/).every(token => {
-        const digits = token.replace(/\D/g, '');
-        return haystack.includes(token) || (digits.length >= 3 && phoneDigits.includes(digits));
-    });
-}
+const cmpIso = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const toCompletionTarget = (r: ViewerCourseRosterItem): CompletionTarget => ({
+    enrollmentId: r.enrollment_id,
+    name: fullName(r),
+    sessionDate: sessionDate(r),
+});
 
 export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
+    const isSmallScreen = useIsSmallScreen();
     const { get, setParams } = useUrlParams();
     const drawer = useStudentDrawer();
     const search = useUrlSearchInput('q');
+    const deferredSearchValue = useDeferredValue(search.value);
 
     const tab = (TABS as string[]).includes(get('status')) ? (get('status') as RosterTab) : 'all';
     const sort = SORTS.some(s => s.value === get('sort')) ? (get('sort') as RosterSort) : 'queue';
@@ -138,34 +139,59 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
             const d = sessionDate(r);
             if (d) map.set(d, (map.get(d) || 0) + 1);
         });
-        return Array.from(map.entries()).map(([date, count]) => ({ date, count, diff: daysFromToday(date) ?? 0 })).sort((a, b) => a.date.localeCompare(b.date));
+        return Array.from(map.entries()).map(([date, count]) => ({ date, count, diff: daysFromToday(date) ?? 0 })).sort((a, b) => cmpIso(a.date, b.date));
     }, [roster, inTab, inStream, showDates]);
     const pastDates = dates.filter(d => d.diff < 0);
     const visibleDates = showPast || pastDates.some(d => d.date === dateFilter) ? dates : dates.filter(d => d.diff >= 0);
 
     const rows = useMemo(() => {
-        const q = search.value.trim();
-        const list = roster.filter(r => inTab(r) && inStream(r) && matchesSearch(r, q) && (!dateFilter || !showDates || sessionDate(r) === dateFilter));
-        const byName = (a: ViewerCourseRosterItem, b: ViewerCourseRosterItem) => nameSortKey(a).localeCompare(nameSortKey(b));
-        const created = (r: ViewerCourseRosterItem) => new Date(r.created_at).getTime();
-        return list.sort((a, b) => {
-            if (sort === 'name') return byName(a, b);
-            if (sort === 'session') {
-                const ad = sessionDate(a) ?? '9999';
-                const bd = sessionDate(b) ?? '9999';
-                return ad.localeCompare(bd) || byName(a, b);
-            }
-            if (tab === 'all' && a.status !== b.status) return (STATUS_RANK[a.status] ?? 99) - (STATUS_RANK[b.status] ?? 99);
-            if (a.is_priority !== b.is_priority) return a.is_priority ? -1 : 1;
-            if (sort === 'newest') return created(b) - created(a) || byName(a, b);
-            if (a.status === 'requested' && b.status === 'requested' && a.queue_position != null && b.queue_position != null && a.queue_position !== b.queue_position) {
-                return a.queue_position - b.queue_position;
-            }
-            return created(a) - created(b) || byName(a, b);
-        });
-    }, [roster, inTab, inStream, search.value, dateFilter, showDates, sort, tab]);
+        const preparedQuery = prepareSearchQuery(deferredSearchValue);
+        const list = roster.filter(r =>
+            inTab(r) &&
+            inStream(r) &&
+            (!preparedQuery || matchesPreparedSearch({
+                firstName: r.first_name,
+                lastName: r.last_name,
+                email: r.email,
+                phone: r.phone,
+            }, preparedQuery)) &&
+            (!dateFilter || !showDates || sessionDate(r) === dateFilter),
+        );
+        if (list.length <= 1) return list;
 
-    usePublishStudentList(rows.map(r => r.student_id));
+        const keyed = list.map(r => {
+            const createdTs = Date.parse(r.created_at);
+            return {
+                r,
+                name: nameSortKey(r),
+                session: sessionDate(r) ?? '9999',
+                rank: STATUS_RANK[r.status] ?? 99,
+                created: Number.isNaN(createdTs) ? 0 : createdTs,
+            };
+        });
+
+        keyed.sort((a, b) => {
+            if (sort === 'name') return COLLATOR.compare(a.name, b.name);
+            if (sort === 'session') {
+                return cmpIso(a.session, b.session) || COLLATOR.compare(a.name, b.name);
+            }
+            if (tab === 'all' && a.r.status !== b.r.status) return a.rank - b.rank;
+            if (a.r.is_priority !== b.r.is_priority) return a.r.is_priority ? -1 : 1;
+            if (sort === 'newest') return b.created - a.created || COLLATOR.compare(a.name, b.name);
+            if (
+                a.r.status === 'requested' && b.r.status === 'requested' &&
+                a.r.queue_position != null && b.r.queue_position != null &&
+                a.r.queue_position !== b.r.queue_position
+            ) {
+                return a.r.queue_position - b.r.queue_position;
+            }
+            return a.created - b.created || COLLATOR.compare(a.name, b.name);
+        });
+        return keyed.map(k => k.r);
+    }, [roster, inTab, inStream, deferredSearchValue, dateFilter, showDates, sort, tab]);
+
+    const rowStudentIds = useMemo(() => rows.map(r => r.student_id), [rows]);
+    usePublishStudentList(rowStudentIds);
 
     // ── Selection ────────────────────────────────────────────
     const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -176,24 +202,30 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
     const allSelected = rows.length > 0 && selectedRows.length === rows.length;
     const someSelected = selectedRows.length > 0 && !allSelected;
 
-    const toggleRow = (index: number, shiftKey: boolean) => {
-        const id = rows[index].enrollment_id;
+    const rowsRef = useRef(rows);
+    useEffect(() => { rowsRef.current = rows; }, [rows]);
+
+    const toggleRow = useCallback((index: number, shiftKey: boolean) => {
+        const list = rowsRef.current;
+        const row = list[index];
+        if (!row) return;
+        const id = row.enrollment_id;
         const anchor = lastClicked.current;
         setSelected(prev => {
             const next = new Set(prev);
             const willSelect = !next.has(id);
-            if (shiftKey && anchor !== null && anchor < rows.length) {
+            if (shiftKey && anchor !== null && anchor < list.length) {
                 const [from, to] = [Math.min(anchor, index), Math.max(anchor, index)];
                 for (let i = from; i <= to; i++) {
-                    if (willSelect) next.add(rows[i].enrollment_id);
-                    else next.delete(rows[i].enrollment_id);
+                    if (willSelect) next.add(list[i].enrollment_id);
+                    else next.delete(list[i].enrollment_id);
                 }
             } else if (willSelect) next.add(id);
             else next.delete(id);
             return next;
         });
         lastClicked.current = index;
-    };
+    }, []);
     const toggleAll = () => setSelected(allSelected ? new Set() : new Set(rows.map(r => r.enrollment_id)));
     const clearSelection = useCallback(() => setSelected(new Set()), []);
 
@@ -216,7 +248,12 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
     const shownTargets = useLastPresent(completionTargets);
     const [exporting, setExporting] = useState(false);
 
-    const toTarget = (r: ViewerCourseRosterItem): CompletionTarget => ({ enrollmentId: r.enrollment_id, name: fullName(r), sessionDate: sessionDate(r) });
+    const handleOpenStudent = useCallback((studentId: string) => {
+        drawer.open(studentId);
+    }, [drawer]);
+    const handleRequestCompletion = useCallback((r: ViewerCourseRosterItem) => {
+        setCompletionTargets([toCompletionTarget(r)]);
+    }, [setCompletionTargets]);
     const completableSelected = selectedRows.filter(r => isCompletable(r.status, r.completion_request_status));
 
     const exportRows = async (items: ViewerCourseRosterItem[], label: string) => {
@@ -372,7 +409,7 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
 
             {/* Toolbar */}
             {/* Sticks right under the viewer header, whatever its height (ViewerHeader publishes it) */}
-            <div className="sticky top-[var(--viewer-header-h,3.5rem)] z-10 -mx-3 sm:mx-0 px-3 sm:px-0 py-2 bg-background sm:bg-background/90 sm:backdrop-blur-md space-y-2">
+            <div className="sticky top-[var(--viewer-header-h,3.5rem)] z-10 -mx-3 sm:mx-0 px-3 sm:px-0 py-2 bg-background sm:bg-background/98 space-y-2">
                 <div className="flex flex-col gap-2">
                     <Segmented className="self-start" ariaLabel="Status" options={tabOptions} value={tab} onChange={v => { setFilter({ status: v === 'all' ? null : v, date: null }); }} />
                     <div className="flex gap-2 flex-1 min-w-0">
@@ -489,26 +526,22 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
                         <span className="hidden md:block w-36">Course date</span>
                         <span className="w-[120px] hidden sm:block" />
                     </div>
-                    <div data-row-list className="divide-y divide-border-subtle">
-                        {rows.map((r, i) => (
-                            <RosterRow
-                                key={r.enrollment_id}
-                                item={r}
-                                courseName={courseName}
-                                selected={selected.has(r.enrollment_id)}
-                                onToggle={shift => toggleRow(i, shift)}
-                                onOpen={() => drawer.open(r.student_id)}
-                                onRequestCompletion={() => setCompletionTargets([toTarget(r)])}
-                            />
-                        ))}
-                    </div>
+                    <ViewerRosterList
+                        rows={rows}
+                        courseName={courseName}
+                        selected={selected}
+                        isSmallScreen={isSmallScreen}
+                        onToggleRow={toggleRow}
+                        onOpenStudent={handleOpenStudent}
+                        onRequestCompletion={handleRequestCompletion}
+                    />
                 </div>
             )}
 
             {/* Floating bulk action bar */}
             {selectedRows.length > 0 && (
                 <div className="fixed left-1/2 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] lg:bottom-6 z-30 w-[calc(100%-1.5rem)] sm:w-auto max-w-3xl animate-slideUpCenter" role="toolbar" aria-label="Bulk actions">
-                    <div className="flex items-center gap-1.5 p-1.5 pl-3 bg-surface/95 backdrop-blur-md border border-border-subtle rounded-2xl shadow-float overflow-x-auto scrollbar-none">
+                    <div className="flex items-center gap-1.5 p-1.5 pl-3 bg-surface border border-border-subtle rounded-2xl shadow-float overflow-x-auto scrollbar-none">
                         <span className="text-xs font-bold text-primary whitespace-nowrap pr-1">{selectedRows.length} selected</span>
                         <Button size="sm" variant="ghost" onClick={() => copyList(selectedRows.map(r => r.email), 'Emails')} title="Copy emails (comma separated, ready for BCC)">
                             <Copy size={13} /> Emails
@@ -559,7 +592,7 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
                             size="sm"
                             variant="success"
                             disabled={completableSelected.length === 0}
-                            onClick={() => setCompletionTargets(completableSelected.map(toTarget))}
+                            onClick={() => setCompletionTargets(completableSelected.map(toCompletionTarget))}
                             title={completableSelected.length === 0 ? 'None of the selected students can be marked completed' : 'Request completion for the selected students'}
                         >
                             <GraduationCap size={13} /> Mark completed{completableSelected.length !== selectedRows.length && completableSelected.length > 0 ? ` (${completableSelected.length})` : ''}
@@ -584,6 +617,76 @@ export default function ViewerCourseRoster({ courseId }: { courseId: string }) {
         </div>
     );
 }
+
+const ViewerRosterList = memo(function ViewerRosterList({
+    rows,
+    courseName,
+    selected,
+    isSmallScreen,
+    onToggleRow,
+    onOpenStudent,
+    onRequestCompletion,
+}: {
+    rows: ViewerCourseRosterItem[];
+    courseName: string;
+    selected: Set<string>;
+    isSmallScreen: boolean;
+    onToggleRow: (index: number, shiftKey: boolean) => void;
+    onOpenStudent: (studentId: string) => void;
+    onRequestCompletion: (item: ViewerCourseRosterItem) => void;
+}) {
+    const getItemKey = useCallback((index: number) => rows[index]?.enrollment_id ?? index, [rows]);
+    const estimateSize = useCallback(() => (isSmallScreen ? 96 : 64), [isSmallScreen]);
+    const { listRef, virtualized, virtualItems, paddingTop, paddingBottom, measureElement } = usePageVirtualizer({
+        count: rows.length,
+        estimateSize,
+        getItemKey,
+        overscan: 6,
+    });
+
+    return (
+        <div ref={listRef} data-row-list className="divide-y divide-border-subtle">
+            {virtualized ? (
+                <>
+                    {paddingTop > 0 && <div aria-hidden="true" className="border-t-0!" style={{ height: paddingTop }} />}
+                    {virtualItems.map(vRow => {
+                        const r = rows[vRow.index];
+                        return (
+                            <RosterRow
+                                key={r.enrollment_id}
+                                item={r}
+                                rowIndex={vRow.index}
+                                courseName={courseName}
+                                isSmallScreen={isSmallScreen}
+                                selected={selected.has(r.enrollment_id)}
+                                onToggle={onToggleRow}
+                                onOpen={onOpenStudent}
+                                onRequestCompletion={onRequestCompletion}
+                                measureRef={measureElement}
+                                dataIndex={vRow.index}
+                            />
+                        );
+                    })}
+                    {paddingBottom > 0 && <div aria-hidden="true" className="border-t-0!" style={{ height: paddingBottom }} />}
+                </>
+            ) : (
+                rows.map((r, i) => (
+                    <RosterRow
+                        key={r.enrollment_id}
+                        item={r}
+                        rowIndex={i}
+                        courseName={courseName}
+                        isSmallScreen={isSmallScreen}
+                        selected={selected.has(r.enrollment_id)}
+                        onToggle={onToggleRow}
+                        onOpen={onOpenStudent}
+                        onRequestCompletion={onRequestCompletion}
+                    />
+                ))
+            )}
+        </div>
+    );
+});
 
 function MinusSquare() {
     return (
@@ -615,20 +718,28 @@ function DateChip({ active, onClick, label, count, title, past, today }: { activ
     );
 }
 
-function RosterRow({
+const RosterRow = memo(function RosterRow({
     item,
+    rowIndex,
     courseName,
+    isSmallScreen,
     selected,
     onToggle,
     onOpen,
     onRequestCompletion,
+    measureRef,
+    dataIndex,
 }: {
     item: ViewerCourseRosterItem;
+    rowIndex: number;
     courseName: string;
+    isSmallScreen: boolean;
     selected: boolean;
-    onToggle: (shift: boolean) => void;
-    onOpen: () => void;
-    onRequestCompletion: () => void;
+    onToggle: (index: number, shift: boolean) => void;
+    onOpen: (studentId: string) => void;
+    onRequestCompletion: (item: ViewerCourseRosterItem) => void;
+    measureRef?: (node: Element | null) => void;
+    dataIndex?: number;
 }) {
     const name = fullName(item);
     const pending = item.completion_request_status === 'pending';
@@ -641,20 +752,22 @@ function RosterRow({
     const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
         if (e.target !== e.currentTarget) return;
         if (handleRowArrowKeys(e)) return;
-        if (e.key === 'Enter') { e.preventDefault(); onOpen(); }
-        else if (e.key === ' ' || e.key === 'x') { e.preventDefault(); onToggle(e.shiftKey); }
+        if (e.key === 'Enter') { e.preventDefault(); onOpen(item.student_id); }
+        else if (e.key === ' ' || e.key === 'x') { e.preventDefault(); onToggle(rowIndex, e.shiftKey); }
     };
 
     return (
         <div
+            ref={measureRef}
+            data-index={dataIndex}
             data-row
             data-testid="roster-row"
             role="button"
             tabIndex={0}
             aria-label={`Open ${name}`}
             onClick={e => {
-                if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); onToggle(e.shiftKey); return; }
-                onOpen();
+                if (e.shiftKey || e.metaKey || e.ctrlKey) { e.preventDefault(); onToggle(rowIndex, e.shiftKey); return; }
+                onOpen(item.student_id);
             }}
             onKeyDown={onKeyDown}
             className={`group flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-1.5 px-3 sm:px-4 py-3 cursor-pointer transition-colors focus-visible:outline-hidden focus-visible:bg-brand-500/5 focus-visible:shadow-[inset_3px_0_0_0] focus-visible:shadow-brand-500 ${
@@ -666,7 +779,7 @@ function RosterRow({
                 role="checkbox"
                 aria-checked={selected}
                 aria-label={selected ? `Deselect ${name}` : `Select ${name}`}
-                onClick={e => { e.stopPropagation(); onToggle(e.shiftKey); }}
+                onClick={e => { e.stopPropagation(); onToggle(rowIndex, e.shiftKey); }}
                 onKeyDown={e => e.stopPropagation()}
                 className="p-1 -m-1 text-muted hover:text-brand-600 shrink-0"
             >
@@ -705,34 +818,38 @@ function RosterRow({
                 )}
             </div>
 
-            <div className="hidden lg:block w-40 text-xs text-muted truncate">
-                {item.phone ? <CopyText value={item.phone} label="Phone" className="tabular-nums">{formatPhoneDisplay(item.phone)}</CopyText> : <span className="text-muted/50">—</span>}
-            </div>
+            {!isSmallScreen && (
+                <>
+                    <div className="hidden lg:block w-40 text-xs text-muted truncate">
+                        {item.phone ? <CopyText value={item.phone} label="Phone" className="tabular-nums">{formatPhoneDisplay(item.phone)}</CopyText> : <span className="text-muted/50">—</span>}
+                    </div>
 
-            <div className="hidden md:block w-36">
-                <StatusBadge status={item.status} queuePosition={item.queue_position} pendingApproval={pending} />
-            </div>
+                    <div className="w-36">
+                        <StatusBadge status={item.status} queuePosition={item.queue_position} pendingApproval={pending} />
+                    </div>
 
-            <div className="hidden md:block w-36 text-xs">
-                {item.status === 'completed' && item.completed_date ? (
-                    <span className="text-muted" title="Completed on">
-                        <GraduationCap size={11} className="inline mr-1 -mt-0.5" />{formatDisplayDate(item.completed_date)}
-                    </span>
-                ) : session ? (
-                    <>
-                        <div className="font-semibold text-primary">{weekdayDate(session)}</div>
-                        <div className={`text-xs ${sessionDiff !== null && sessionDiff >= 0 && sessionDiff <= 2 ? 'text-status-confirmed font-semibold' : 'text-muted'}`}>{relativeDay(session)}</div>
-                    </>
-                ) : (
-                    <span className="text-muted" title="Registered on">Reg. {formatDisplayDate(item.created_at)}</span>
-                )}
-            </div>
+                    <div className="w-36 text-xs">
+                        {item.status === 'completed' && item.completed_date ? (
+                            <span className="text-muted" title="Completed on">
+                                <GraduationCap size={11} className="inline mr-1 -mt-0.5" />{formatDisplayDate(item.completed_date)}
+                            </span>
+                        ) : session ? (
+                            <>
+                                <div className="font-semibold text-primary">{weekdayDate(session)}</div>
+                                <div className={`text-xs ${sessionDiff !== null && sessionDiff >= 0 && sessionDiff <= 2 ? 'text-status-confirmed font-semibold' : 'text-muted'}`}>{relativeDay(session)}</div>
+                            </>
+                        ) : (
+                            <span className="text-muted" title="Registered on">Reg. {formatDisplayDate(item.created_at)}</span>
+                        )}
+                    </div>
+                </>
+            )}
 
             <div className="flex items-center justify-end gap-1 sm:w-[120px] shrink-0">
                 {canComplete ? (
                     <button
                         type="button"
-                        onClick={e => { e.stopPropagation(); onRequestCompletion(); }}
+                        onClick={e => { e.stopPropagation(); onRequestCompletion(item); }}
                         onKeyDown={e => e.stopPropagation()}
                         className="inline-flex items-center gap-1 h-9 sm:h-8 px-2.5 sm:px-2 rounded-lg text-xs font-semibold text-status-confirmed bg-emerald-500/5 sm:bg-transparent hover:bg-emerald-500/10 border border-emerald-500/25 sm:border-transparent hover:border-emerald-500/30 transition-colors"
                         title={declined ? 'Re-submit completion request' : 'Request completion'}
@@ -746,11 +863,13 @@ function RosterRow({
             </div>
 
             {/* Phones and small tablets: status and course day on their own line, under the name */}
-            <div className="md:hidden basis-full flex items-center flex-wrap gap-1.5 pl-[77px]">
-                <StatusBadge status={item.status} queuePosition={item.queue_position} pendingApproval={pending} />
-                {session && <span className="text-xs text-muted inline-flex items-center gap-1"><Calendar size={11} />{weekdayDate(session)}</span>}
-                {variant && <span className="sm:hidden text-xs text-muted">{variant}</span>}
-            </div>
+            {isSmallScreen && (
+                <div className="basis-full flex items-center flex-wrap gap-1.5 pl-[77px]">
+                    <StatusBadge status={item.status} queuePosition={item.queue_position} pendingApproval={pending} />
+                    {session && <span className="text-xs text-muted inline-flex items-center gap-1"><Calendar size={11} />{weekdayDate(session)}</span>}
+                    {variant && <span className="sm:hidden text-xs text-muted">{variant}</span>}
+                </div>
+            )}
         </div>
     );
-}
+});

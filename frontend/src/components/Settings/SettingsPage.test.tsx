@@ -229,18 +229,24 @@ describe('SettingsPage', () => {
         expect(screen.getByText('Account & Profile')).toBeInTheDocument();
         expect(await screen.findByText('Off')).toBeInTheDocument();
         expect(getConfig).toHaveBeenCalled();
+
+        // Inactive tab badge queries stay deferred until those tabs are visited
+        const { supabase } = await import('../../lib/supabase');
+        const { listEmailOptOutsSafe } = await import('../../lib/emailOptOut');
+        expect(supabase.rpc).not.toHaveBeenCalledWith('list_app_users');
+        expect(listEmailOptOutsSafe).not.toHaveBeenCalled();
     });
 
-    it('respects initial URL ?tab=emails and switches tabs on click', () => {
+    it('respects initial URL ?tab=emails and switches tabs on click', async () => {
         renderSettingsPage('/settings?tab=emails');
 
         const tablist = getMainTabsList();
         expect(within(tablist).getByRole('tab', { name: /^Emails/ })).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByRole('region', { name: 'Email templates' })).toBeInTheDocument();
+        expect(await screen.findByRole('region', { name: 'Email templates' })).toBeInTheDocument();
 
         fireEvent.click(within(tablist).getByRole('tab', { name: /^Certificates/ }));
         expect(within(tablist).getByRole('tab', { name: /^Certificates/ })).toHaveAttribute('aria-selected', 'true');
-        expect(screen.getByText('Word placeholder reference')).toBeInTheDocument();
+        expect(await screen.findByText('Word placeholder reference')).toBeInTheDocument();
 
         fireEvent.click(within(tablist).getByRole('tab', { name: /^Users & Roles/ }));
         expect(within(tablist).getByRole('tab', { name: /^Users & Roles/ })).toHaveAttribute('aria-selected', 'true');
@@ -261,7 +267,7 @@ describe('SettingsPage', () => {
     it('preserves unsaved email draft across tab switches and shows sr-only unsaved indicator on Emails tab', async () => {
         renderSettingsPage('/settings?tab=emails');
 
-        const subjectInput = screen.getByLabelText('Email subject');
+        const subjectInput = await screen.findByLabelText('Email subject');
         fireEvent.change(subjectInput, { target: { value: 'Draft subject for {courseName}' } });
 
         const tablist = getMainTabsList();
@@ -276,14 +282,14 @@ describe('SettingsPage', () => {
 
         // Switch back to Emails — draft is still preserved
         fireEvent.click(within(tablist).getByRole('tab', { name: /Emails/ }));
-        expect(screen.getByLabelText('Email subject')).toHaveValue('Draft subject for {courseName}');
+        expect(await screen.findByLabelText('Email subject')).toHaveValue('Draft subject for {courseName}');
     });
 
     it('reverts changes on Discard and saves changes via saveConfig', async () => {
         renderSettingsPage('/settings?tab=emails');
 
         const originalSubject = DEFAULT_CONFIG.emailSubjectFormat;
-        const subjectInput = screen.getByLabelText('Email subject');
+        const subjectInput = await screen.findByLabelText('Email subject');
 
         // Edit then Discard
         fireEvent.change(subjectInput, { target: { value: 'Temporary edit' } });
@@ -329,7 +335,7 @@ describe('SettingsPage', () => {
 
         renderSettingsPage('/settings?tab=emails');
 
-        fireEvent.change(screen.getByLabelText('Email subject'), {
+        fireEvent.change(await screen.findByLabelText('Email subject'), {
             target: { value: 'Offline draft {courseName}' },
         });
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -343,8 +349,9 @@ describe('SettingsPage', () => {
         expect(saveConfig).toHaveBeenCalledTimes(2);
     });
 
-    it('hydrates from onConfigUpdated when clean, and does not clobber an active unsaved draft', () => {
+    it('hydrates from onConfigUpdated when clean, and does not clobber an active unsaved draft', async () => {
         renderSettingsPage('/settings?tab=emails');
+        await screen.findByLabelText('Email subject');
 
         // Clean state: server hydration updates the subject
         const hydratedConfig: AppConfig = {

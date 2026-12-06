@@ -69,36 +69,55 @@ function renderStudentList() {
     );
 }
 
-describe('StudentList Responsive Mobile Cards', () => {
+describe('StudentList Responsive Mobile Cards & Desktop Table', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        window.innerWidth = 1024;
+        window.dispatchEvent(new Event('resize'));
     });
 
-    it('renders students with contact links and metadata in cards', async () => {
+    it('renders desktop table only (no duplicate mobile card DOM) on desktop viewports', async () => {
         renderStudentList();
 
-        // Alice Wonderland should be present in both mobile card and desktop table
+        // Single branch: Alice Wonderland appears once (in desktop table, not duplicated in hidden mobile cards)
         const aliceNames = await screen.findAllByText(/Alice Wonderland/i);
-        expect(aliceNames.length).toBeGreaterThanOrEqual(1);
+        expect(aliceNames).toHaveLength(1);
+        expect(screen.queryByText(/Joined 10 May 2026/i)).not.toBeInTheDocument();
 
-        // Joined date should be visible in mobile card
+        const waLinks = screen.getAllByLabelText('Chat on WhatsApp');
+        expect(waLinks).toHaveLength(2);
+        expect(waLinks[0].getAttribute('href')).toContain('wa.me/353871112233');
+    });
+
+    it('renders students with contact links and metadata in cards on mobile viewports', async () => {
+        window.innerWidth = 375;
+        window.dispatchEvent(new Event('resize'));
+        renderStudentList();
+
+        const aliceNames = await screen.findAllByText(/Alice Wonderland/i);
+        expect(aliceNames).toHaveLength(1);
+
+        // Joined date is visible in mobile card and no desktop table is mounted
         expect(screen.getByText(/Joined 10 May 2026/i)).toBeInTheDocument();
+        expect(screen.queryByRole('table')).not.toBeInTheDocument();
 
         // Check WhatsApp link
         const waLinks = screen.getAllByLabelText('Chat on WhatsApp');
-        expect(waLinks.length).toBeGreaterThanOrEqual(1);
+        expect(waLinks).toHaveLength(2);
         expect(waLinks[0].getAttribute('href')).toContain('wa.me/353871112233');
 
         // Check Call links
         const phoneCalls = screen.getAllByText('087 111 2233');
-        expect(phoneCalls.length).toBeGreaterThanOrEqual(1);
+        expect(phoneCalls).toHaveLength(1);
 
         // Check Eircode badges
         const eircodes = screen.getAllByText('D01AB12');
-        expect(eircodes.length).toBeGreaterThanOrEqual(1);
+        expect(eircodes).toHaveLength(1);
     });
 
     it('renders Enroll button on mobile card to quickly enroll student', async () => {
+        window.innerWidth = 375;
+        window.dispatchEvent(new Event('resize'));
         renderStudentList();
 
         const enrollBtns = await screen.findAllByTitle('Enroll student in course');
@@ -110,11 +129,11 @@ describe('StudentList Responsive Mobile Cards', () => {
         expect(await screen.findByText(/Enroll Student|New Enrollment/i)).toBeInTheDocument();
     });
 
-    it('opens StudentDetail drawer when clicking student card', async () => {
+    it('opens StudentDetail drawer when clicking student row', async () => {
         renderStudentList();
 
-        const aliceCard = (await screen.findAllByText(/Alice Wonderland/i))[0];
-        fireEvent.click(aliceCard);
+        const aliceRow = await screen.findByText(/Alice Wonderland/i);
+        fireEvent.click(aliceRow);
 
         // StudentDetail drawer should open showing Contact Info / Copy Contact Summary
         expect(await screen.findByText('Copy Contact Summary')).toBeInTheDocument();
@@ -122,7 +141,7 @@ describe('StudentList Responsive Mobile Cards', () => {
 
     it('sorts by a column header and tells screen readers which one', async () => {
         renderStudentList();
-        expect((await screen.findAllByText('Alice Wonderland')).length).toBeGreaterThan(0);
+        expect(await screen.findByText('Alice Wonderland')).toBeInTheDocument();
 
         const header = (name: RegExp) => screen.getByRole('columnheader', { name });
         // Newest first to start with
@@ -135,6 +154,6 @@ describe('StudentList Responsive Mobile Cards', () => {
 
         fireEvent.click(within(header(/^Student/)).getByRole('button'));
         expect(header(/^Student/)).toHaveAttribute('aria-sort', 'descending');
-        expect(await screen.findAllByText('Alice Wonderland')).not.toHaveLength(0);
+        expect(await screen.findByText('Alice Wonderland')).toBeInTheDocument();
     });
 });

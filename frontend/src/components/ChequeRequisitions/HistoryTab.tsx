@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
     ArrowUpDown,
     Calendar,
@@ -35,6 +35,7 @@ import { formatDisplayDate } from '../../lib/dateUtils';
 import { downloadBlob } from '../../lib/download';
 import { toast } from '../../lib/toast';
 import { isAnyModalOpen } from '../../hooks/useModalBehavior';
+import { useIsSmallScreen } from '../../hooks/useScreenSize';
 import { chequeReqFileName, chequeReqPdfFileName, renderChequeReq } from '../../lib/chequeReq/docx';
 import { getReqChequeNumber, getReqNotes, getReqStatus, netOfPayment, suppliersSummary } from '../../lib/chequeReq/draft';
 import { exportChequeReqsToExcel, renderChequeReqBatchZip, renderChequeReqPdf } from '../../lib/chequeReq/export';
@@ -175,7 +176,9 @@ export default function HistoryTab({
     onUpdateStatus,
     onBulkUpdateStatus,
 }: HistoryTabProps) {
+    const isSmallScreen = useIsSmallScreen();
     const [query, setQuery] = useState('');
+    const deferredQuery = useDeferredValue(query);
     const [yearFilter, setYearFilter] = useState<string>('all');
     const [periodFilter, setPeriodFilter] = useState<string>('all');
     const [dateFrom, setDateFrom] = useState('');
@@ -227,7 +230,7 @@ export default function HistoryTab({
 
     useEffect(() => {
         setPage(1);
-    }, [query, yearFilter, periodFilter, dateFrom, dateTo, actionFilter, supplierFilter, statusFilter, sortBy]);
+    }, [deferredQuery, yearFilter, periodFilter, dateFrom, dateTo, actionFilter, supplierFilter, statusFilter, sortBy]);
 
     const years = useMemo(() => {
         const set = new Set<string>();
@@ -262,7 +265,7 @@ export default function HistoryTab({
     }, [rows, supplierFilter]);
 
     const baseFiltered = useMemo(() => {
-        const q = query.trim().toLowerCase();
+        const q = deferredQuery.trim().toLowerCase();
         const sup = supplierFilter.trim().toLowerCase();
 
         return rows.filter(r => {
@@ -307,7 +310,7 @@ export default function HistoryTab({
             }
             return true;
         });
-    }, [rows, yearFilter, periodFilter, dateFrom, dateTo, actionFilter, supplierFilter, supplierGroupIds, query]);
+    }, [rows, yearFilter, periodFilter, dateFrom, dateTo, actionFilter, supplierFilter, supplierGroupIds, deferredQuery]);
 
     const statusCounts = useMemo(() => {
         const counts = { all: baseFiltered.length, draft: 0, ready: 0, paid: 0 };
@@ -769,8 +772,9 @@ export default function HistoryTab({
                         </div>
                     )}
 
-                    {/* Desktop table */}
-                    <div className={`hidden md:block ${tableWrapCls}`}>
+                    {/* Desktop table or mobile tappable card list (single branch) */}
+                    {!isSmallScreen ? (
+                    <div className={tableWrapCls}>
                         <table className={tableCls}>
                             <thead className={theadCls}>
                                 <tr>
@@ -822,7 +826,7 @@ export default function HistoryTab({
                                                 onOpen(row);
                                             }}
                                             onKeyDown={e => onRowKeyDown(e, row)}
-                                            className={`${trCls} cursor-pointer focus-visible:outline-hidden focus-visible:bg-brand-500/6 ${isSelected ? 'bg-brand-500/[0.06]' : ''}`}
+                                            className={`${trCls} cv-auto-row cursor-pointer focus-visible:outline-hidden focus-visible:bg-brand-500/6 ${isSelected ? 'bg-brand-500/[0.06]' : ''}`}
                                         >
                                             <td
                                                 className={`${tdCls} w-10`}
@@ -912,7 +916,7 @@ export default function HistoryTab({
                                                         {pdfBusy ? <Loader2 size={14} className="animate-spin text-brand-500" /> : <FileDown size={14} />}
                                                     </IconButton>
                                                     <Menu
-                                                        items={rowMenuItems(row)}
+                                                        items={() => rowMenuItems(row)}
                                                         label={`More actions for ${rowSupplierName(row)}`}
                                                         triggerClassName="hit-area inline-flex items-center justify-center w-7 h-7 rounded-lg text-muted hover:text-primary hover:bg-surface-elevated transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40"
                                                     >
@@ -926,9 +930,8 @@ export default function HistoryTab({
                             </tbody>
                         </table>
                     </div>
-
-                    {/* Mobile tappable card list */}
-                    <div className="md:hidden divide-y divide-border-subtle">
+                    ) : (
+                    <div className="divide-y divide-border-subtle">
                         {pagedRows.map((row, pageIdx) => {
                             const gross = rowGross(row);
                             const net = rowNet(row);
@@ -948,7 +951,7 @@ export default function HistoryTab({
                                     tabIndex={0}
                                     onClick={() => onOpen(row)}
                                     onKeyDown={e => onRowKeyDown(e, row)}
-                                    className={`p-3.5 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:bg-brand-500/6 ${isSelected ? 'bg-brand-500/[0.06]' : 'hover:bg-surface-elevated/40 active:bg-surface-elevated/70'}`}
+                                    className={`cv-auto-row p-3.5 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:bg-brand-500/6 ${isSelected ? 'bg-brand-500/[0.06]' : 'hover:bg-surface-elevated/40 active:bg-surface-elevated/70'}`}
                                 >
                                     <div className="flex items-start justify-between gap-3">
                                         <div className="flex items-start gap-2.5 min-w-0 flex-1">
@@ -1021,7 +1024,7 @@ export default function HistoryTab({
                                                 {pdfBusy ? <Loader2 size={14} className="animate-spin text-brand-500" /> : <FileDown size={14} />}
                                             </IconButton>
                                             <Menu
-                                                items={rowMenuItems(row)}
+                                                items={() => rowMenuItems(row)}
                                                 label={`More actions for ${rowSupplierName(row)}`}
                                                 triggerClassName="hit-area inline-flex items-center justify-center w-7 h-7 rounded-lg text-muted hover:text-primary hover:bg-surface-elevated transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/40"
                                             >
@@ -1033,6 +1036,7 @@ export default function HistoryTab({
                             );
                         })}
                     </div>
+                    )}
 
                     {/* Filtered summary + Pagination */}
                     <div className="border-t border-border-subtle bg-surface-elevated/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
@@ -1071,7 +1075,7 @@ export default function HistoryTab({
                     aria-label="Bulk requisition actions"
                     className="fixed left-1/2 -translate-x-1/2 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] lg:bottom-6 z-30 w-[calc(100%-1.5rem)] sm:w-auto max-w-4xl animate-slideUp"
                 >
-                    <div className="flex items-center gap-1.5 p-1.5 pl-3 bg-surface/95 backdrop-blur-md border border-border-subtle rounded-2xl shadow-float overflow-x-auto scrollbar-none">
+                    <div className="flex items-center gap-1.5 p-1.5 pl-3 bg-surface border border-border-subtle rounded-2xl shadow-float overflow-x-auto scrollbar-none">
                         <span className="text-xs font-bold text-primary whitespace-nowrap pr-1 tabular-nums">
                             {selectedRows.length} selected · €{formatAmount(selectedGross)}
                         </span>

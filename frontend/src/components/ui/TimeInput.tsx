@@ -119,11 +119,11 @@ export function TimeInput({ value, onChange, id, ariaLabel, placeholder = '--:--
             if (!listRef.current?.contains(e.target as Node)) close();
         };
         document.addEventListener('mousedown', onDown);
-        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('scroll', onScroll, { capture: true, passive: true });
         window.addEventListener('resize', place);
         return () => {
             document.removeEventListener('mousedown', onDown);
-            window.removeEventListener('scroll', onScroll, true);
+            window.removeEventListener('scroll', onScroll, { capture: true });
             window.removeEventListener('resize', place);
         };
     }, [open]);

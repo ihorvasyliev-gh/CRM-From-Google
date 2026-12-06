@@ -268,4 +268,52 @@ describe('PendingApprovalsModal', () => {
             );
         });
     });
+
+    it('undoes a single approval by invalidating pending_completions and delta-patching enrollments', async () => {
+        const req = makeRequest({ enrollment_id: 'en-1', student_name: 'Ciara Byrne', course_name: 'Safe Pass' });
+        mockRpc
+            .mockResolvedValueOnce({ data: [req], error: null } as never) // initial list
+            .mockResolvedValueOnce({ data: { success: true }, error: null } as never) // approve RPC
+            .mockResolvedValue({ data: [], error: null } as never); // refetch after approve/undo
+
+        const mockUpdateEq = vi.fn().mockResolvedValue({ error: null });
+        const mockUpdate = vi.fn(() => ({ eq: mockUpdateEq }));
+        const mockSelectIn = vi.fn().mockResolvedValue({
+            data: [{ id: 'en-1', status: 'confirmed', created_at: '2026-04-01T10:00:00Z' }],
+            error: null,
+        });
+        const mockSelect = vi.fn(() => ({ in: mockSelectIn }));
+        vi.mocked(supabase.from).mockReturnValue({ update: mockUpdate, select: mockSelect } as never);
+
+        const { queryClient } = renderModal(true);
+        queryClient.setQueryData(['enrollments'], [{ id: 'en-1', status: 'completed', created_at: '2026-04-01T10:00:00Z' }]);
+        const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+        expect(await screen.findByText('Ciara Byrne')).toBeInTheDocument();
+
+        fireEvent.click(screen.getByRole('button', { name: /^Approve$/i }));
+
+        await waitFor(() => {
+            expect(toasts.some(t => t.type === 'success' && t.action?.label === 'Undo')).toBe(true);
+        });
+
+        // No duplicate explicit refetch(): initial fetch + 1 invalidation refetch = 2 calls
+        await waitFor(() => {
+            const listCalls = mockRpc.mock.calls.filter(([name]) => name === 'get_pending_completions');
+            expect(listCalls).toHaveLength(2);
+        });
+
+        invalidateSpy.mockClear();
+        const undoToast = toasts.find(t => t.type === 'success' && t.action?.label === 'Undo');
+        undoToast?.action?.onClick();
+
+        await waitFor(() => expect(mockUpdateEq).toHaveBeenCalledWith('id', 'en-1'));
+        await waitFor(() => expect(mockSelectIn).toHaveBeenCalledWith('id', ['en-1']));
+
+        const invalidatedKeys = invalidateSpy.mock.calls.map(([arg]) => (arg as { queryKey?: unknown[] })?.queryKey);
+        expect(invalidatedKeys).toContainEqual(['pending_completions']);
+        expect(invalidatedKeys).not.toContainEqual(['pending_approvals_count']);
+        expect(invalidatedKeys).not.toContainEqual(['pending_approvals_list']);
+        expect(invalidatedKeys).not.toContainEqual(['enrollments']);
+    });
 });

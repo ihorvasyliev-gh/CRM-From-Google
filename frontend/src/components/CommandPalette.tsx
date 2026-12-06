@@ -18,8 +18,7 @@ import {
 import type { NavigateFn } from '../lib/navigation';
 import { kbdLabel } from '../lib/platform';
 import { useAdminTodos } from '../hooks/useTodos';
-import { useChequeReqHistory } from '../hooks/useChequeRequisitions';
-import { suppliersSummary } from '../lib/chequeReq/draft';
+import { useChequeSuppliersSummary, type ChequeSupplierSummary } from '../hooks/useChequeRequisitions';
 
 /** A row of the viewer students directory, as the palette's Student. */
 const directoryStudent = (s: ViewerStudentDirectoryItem): Student => ({
@@ -36,6 +35,7 @@ const directoryStudent = (s: ViewerStudentDirectoryItem): Student => ({
 
 const NO_COURSES: Pick<Course, 'id' | 'name' | 'archived_at'>[] = [];
 const NO_STUDENTS: Student[] = [];
+const NO_SUPPLIERS: ChequeSupplierSummary[] = [];
 
 /** Students for the palette: the newest ones, or the matches for `search` (viewers go through their RPC). */
 async function fetchPaletteStudents(isViewer: boolean, search: string): Promise<Student[]> {
@@ -141,12 +141,8 @@ export default function CommandPalette({
     const students = studentsQuery.data ?? NO_STUDENTS;
     const todosQuery = useAdminTodos(open && !isViewer && debouncedQuery.length >= 2);
     const activeTodos = useMemo(() => (todosQuery.data?.rows ?? []).filter(t => t.status !== 'done'), [todosQuery.data?.rows]);
-    const chequeQuery = useChequeReqHistory(open && !isViewer && debouncedQuery.length >= 2);
-    const chequeRows = chequeQuery.data?.rows;
-    const chequeSuppliers = useMemo(
-        () => (chequeRows?.length ? suppliersSummary(chequeRows, 'all') : []),
-        [chequeRows],
-    );
+    const chequeSuppliersQuery = useChequeSuppliersSummary(open && !isViewer && debouncedQuery.length >= 2);
+    const chequeSuppliers = chequeSuppliersQuery.data ?? NO_SUPPLIERS;
     const loadingData = (isViewer ? viewerCourses.isLoading : adminCourses.isLoading) || studentsQuery.isLoading;
 
     // Construct searchable items
@@ -603,8 +599,23 @@ export default function CommandPalette({
         }
     }, [selectedIndex]);
 
-    // Group items by category
-    const categories = ['Recent', 'Navigation', 'Actions', 'To-Do', 'Courses', 'Suppliers', 'Students'] as const;
+    // Pre-group items by category with their global index once per `items` change (independent of `selectedIndex`)
+    const groupedItems = useMemo(() => {
+        const categories = ['Recent', 'Navigation', 'Actions', 'To-Do', 'Courses', 'Suppliers', 'Students'] as const;
+        const byCat = new Map<string, Array<{ item: PaletteItem; globalIndex: number }>>();
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i];
+            let bucket = byCat.get(item.category);
+            if (!bucket) {
+                bucket = [];
+                byCat.set(item.category, bucket);
+            }
+            bucket.push({ item, globalIndex: i });
+        }
+        return categories
+            .map(cat => ({ cat, entries: byCat.get(cat) ?? [] }))
+            .filter(group => group.entries.length > 0);
+    }, [items]);
 
     return (
         <DialogLayer
@@ -613,7 +624,7 @@ export default function CommandPalette({
             label="Command palette"
             onKeyDown={handleKeyDown}
             className="z-100 flex items-start justify-center pt-[10vh] px-4"
-            backdropClassName="bg-background/70 backdrop-blur-md"
+            backdropClassName="bg-black/45"
             panelClassName="w-full max-w-xl bg-surface border border-border-subtle rounded-2xl shadow-float overflow-hidden flex flex-col max-h-[75vh]"
         >
             {/* Search Input Bar */}
@@ -652,74 +663,68 @@ export default function CommandPalette({
                         <p className="text-xs text-muted mt-1">Try searching by student name, email, course, or action.</p>
                     </div>
                 ) : (
-                    categories.map(cat => {
-                        const catItems = items.filter(item => item.category === cat);
-                        if (catItems.length === 0) return null;
+                    groupedItems.map(({ cat, entries }) => (
+                        <div key={cat} className="pt-2 first:pt-0">
+                            <div className="px-3 py-1.5 text-xs font-bold text-muted uppercase tracking-wider">
+                                {cat}
+                            </div>
+                            <div className="space-y-0.5">
+                                {entries.map(({ item, globalIndex }) => {
+                                    const isSelected = globalIndex === selectedIndex;
 
-                        return (
-                            <div key={cat} className="pt-2 first:pt-0">
-                                <div className="px-3 py-1.5 text-xs font-bold text-muted uppercase tracking-wider">
-                                    {cat}
-                                </div>
-                                <div className="space-y-0.5">
-                                    {catItems.map(item => {
-                                        const globalIndex = items.findIndex(i => i.id === item.id);
-                                        const isSelected = globalIndex === selectedIndex;
-
-                                        return (
-                                            <button
-                                                type="button"
-                                                key={item.id}
-                                                data-index={globalIndex}
-                                                onClick={() => item.onSelect()}
-                                                onMouseEnter={() => setSelectedIndex(globalIndex)}
-                                                onFocus={() => setSelectedIndex(globalIndex)}
-                                                className={`w-full text-left flex items-center justify-between px-3 py-2 rounded-xl text-sm cursor-pointer transition-all ${
-                                                    isSelected
-                                                        ? 'bg-brand-500/10 text-brand-500 font-medium'
-                                                        : 'hover:bg-surface/80 text-primary'
-                                                }`}
-                                            >
-                                                <span className="flex items-center gap-3 min-w-0 pr-2">
-                                                    <span className={`shrink-0 ${isSelected ? 'text-brand-500' : 'text-muted'}`}>
-                                                        {item.icon}
-                                                    </span>
-                                                    <span className="min-w-0 block">
-                                                        <span className="text-sm font-semibold truncate flex items-center gap-2">
-                                                            <span className={isSelected ? 'text-brand-500' : 'text-primary'}>
-                                                                {item.title}
-                                                            </span>
-                                                            {item.badge && (
-                                                                <span className="px-1.5 py-0.2 rounded-full text-xs font-bold bg-brand-500 text-white leading-tight">
-                                                                    {item.badge}
-                                                                </span>
-                                                            )}
+                                    return (
+                                        <button
+                                            type="button"
+                                            key={item.id}
+                                            data-index={globalIndex}
+                                            onClick={() => item.onSelect()}
+                                            onMouseEnter={() => setSelectedIndex(globalIndex)}
+                                            onFocus={() => setSelectedIndex(globalIndex)}
+                                            className={`w-full text-left flex items-center justify-between px-3 py-2 rounded-xl text-sm cursor-pointer transition-all ${
+                                                isSelected
+                                                    ? 'bg-brand-500/10 text-brand-500 font-medium'
+                                                    : 'hover:bg-surface/80 text-primary'
+                                            }`}
+                                        >
+                                            <span className="flex items-center gap-3 min-w-0 pr-2">
+                                                <span className={`shrink-0 ${isSelected ? 'text-brand-500' : 'text-muted'}`}>
+                                                    {item.icon}
+                                                </span>
+                                                <span className="min-w-0 block">
+                                                    <span className="text-sm font-semibold truncate flex items-center gap-2">
+                                                        <span className={isSelected ? 'text-brand-500' : 'text-primary'}>
+                                                            {item.title}
                                                         </span>
-                                                        {item.subtitle && (
-                                                            <span className="block text-xs text-muted truncate font-normal">
-                                                                {item.subtitle}
+                                                        {item.badge && (
+                                                            <span className="px-1.5 py-0.2 rounded-full text-xs font-bold bg-brand-500 text-white leading-tight">
+                                                                {item.badge}
                                                             </span>
                                                         )}
                                                     </span>
+                                                    {item.subtitle && (
+                                                        <span className="block text-xs text-muted truncate font-normal">
+                                                            {item.subtitle}
+                                                        </span>
+                                                    )}
                                                 </span>
+                                            </span>
 
-                                                <span className="flex items-center gap-2 shrink-0">
-                                                    {item.shortcut && (
-                                                        <kbd className="px-1.5 py-0.5 text-[10px] font-mono font-bold text-muted bg-surface border border-border-subtle rounded-md">
-                                                            {item.shortcut}
-                                                        </kbd>
-                                                    )}
-                                                    {isSelected && (
-                                                        <CornerDownLeft size={14} className="text-brand-500" />
-                                                    )}
-                                                </span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
+                                            <span className="flex items-center gap-2 shrink-0">
+                                                {item.shortcut && (
+                                                    <kbd className="px-1.5 py-0.5 text-[10px] font-mono font-bold text-muted bg-surface border border-border-subtle rounded-md">
+                                                        {item.shortcut}
+                                                    </kbd>
+                                                )}
+                                                {isSelected && (
+                                                    <CornerDownLeft size={14} className="text-brand-500" />
+                                                )}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
                             </div>
-                        );
-                    })
+                        </div>
+                    ))
                 )}
             </div>
 

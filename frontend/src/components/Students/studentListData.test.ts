@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-    deleteStudentMessage, formatEircode, looksLikeEircode, looksLikePhone, matchesFilters, needsAllStudents,
+    deleteStudentMessage, fetchAllStudents, formatEircode, looksLikeEircode, looksLikePhone, matchesFilters, needsAllStudents,
     NO_FILTERS, sortStudents, DEFAULT_LIST_SORT,
 } from './studentListData';
+import { supabase } from '../../lib/supabase';
 import { studentExportRows } from './studentExport';
 import type { Student } from '../../lib/types';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
@@ -102,5 +103,27 @@ describe('studentExportRows', () => {
             () => [en('x', 'confirmed', 'ECDL')],
         );
         expect(rows[0]).toEqual(['Aoife', 'Murphy', 'a@example.ie', '087 123 4567', '', '', '04/05/1990', '01/01/2026', 'ECDL – Confirmed']);
+    });
+});
+
+describe('fetchAllStudents', () => {
+    it('performs a single bounded range(0, 499) query when maxRows=500 is passed', async () => {
+        const rangeCalls: Array<[number, number]> = [];
+        const batch = Array.from({ length: 500 }, (_, i) => student(`s-${i}`));
+        const chain = {
+            select: vi.fn().mockReturnThis(),
+            order: vi.fn().mockReturnThis(),
+            or: vi.fn().mockReturnThis(),
+            range: vi.fn(async (from: number, to: number) => {
+                rangeCalls.push([from, to]);
+                return { data: batch.slice(0, to - from + 1), error: null };
+            }),
+        };
+        vi.mocked(supabase.from).mockReturnValue(chain as never);
+
+        const result = await fetchAllStudents('', 500);
+
+        expect(result).toHaveLength(500);
+        expect(rangeCalls).toEqual([[0, 499]]);
     });
 });

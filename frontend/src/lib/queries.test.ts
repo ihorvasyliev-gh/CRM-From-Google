@@ -1,5 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
-import { ENROLLMENT_COURSE_FIELDS, ENROLLMENT_SELECT, ENROLLMENT_STUDENT_FIELDS, fetchAllPages, fetchDashboardStats, fetchStudentsPage } from './queries';
+import { QueryClient } from '@tanstack/react-query';
+import {
+    COURSE_ENROLLMENT_COUNTS_KEY,
+    COURSE_LIST_SELECT,
+    ENROLLMENT_COURSE_FIELDS,
+    ENROLLMENT_SELECT,
+    ENROLLMENT_STUDENT_FIELDS,
+    fetchAllPages,
+    fetchCourses,
+    fetchDashboardStats,
+    fetchStudentsPage,
+} from './queries';
 import { supabase } from './supabase';
 
 vi.mock('./supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }));
@@ -38,6 +49,38 @@ describe('fetchAllPages', () => {
         expect(page).toHaveBeenCalledTimes(1);
     });
 
+    it('requests zero empty tail pages when page 0 includes exact count', async () => {
+        // Exactly 1,000 rows → stops after page 0
+        const exactThousand = vi.fn().mockResolvedValueOnce({ data: rows(1000), count: 1000, error: null });
+        expect(await fetchAllPages(exactThousand)).toHaveLength(1000);
+        expect(exactThousand).toHaveBeenCalledTimes(1);
+
+        // 1,050 rows → only page 0 and page 1 (no pages 2 or 3!)
+        const page = vi.fn()
+            .mockResolvedValueOnce({ data: rows(1000), count: 1050, error: null })
+            .mockResolvedValueOnce({ data: rows(50, 1000), count: null, error: null });
+        const all = await fetchAllPages(page);
+        expect(all).toHaveLength(1050);
+        expect(page.mock.calls).toEqual([[0, 999], [1000, 1999]]);
+    });
+
+    it('respects custom concurrency when paginating with exact count', async () => {
+        const inFlight: number[] = [];
+        let active = 0;
+        const page = vi.fn(async (from: number) => {
+            active++;
+            inFlight.push(active);
+            await Promise.resolve();
+            const len = from < 4000 ? 1000 : 12;
+            active--;
+            return { data: rows(len, from), count: from === 0 ? 4012 : null, error: null };
+        });
+        const all = await fetchAllPages(page, { concurrency: 2 });
+        expect(all).toHaveLength(4012);
+        expect(page).toHaveBeenCalledTimes(5);
+        expect(Math.max(...inFlight)).toBeLessThanOrEqual(2);
+    });
+
     it('keeps requesting batches while every page is full', async () => {
         const page = vi.fn((from: number) => Promise.resolve({ data: from < 5000 ? rows(1000, from) : rows(7, from), error: null }));
         const all = await fetchAllPages(page);
@@ -69,6 +112,19 @@ describe('fetchAllPages', () => {
             .mockResolvedValueOnce({ data: null, error: { message: 'timeout' } })
             .mockResolvedValue({ data: [], error: null });
         await expect(fetchAllPages(page)).rejects.toEqual({ message: 'timeout' });
+    });
+});
+
+describe('fetchCourses', () => {
+    it('selects explicit lean columns without email_templates JSONB', async () => {
+        const order = vi.fn().mockResolvedValue({ data: [{ id: 'c1', name: 'Safe Pass', created_at: '2026-01-01' }], error: null });
+        const select = vi.fn(() => ({ order }));
+        vi.mocked(supabase.from).mockReturnValue({ select } as never);
+
+        const list = await fetchCourses();
+        expect(select).toHaveBeenCalledWith(COURSE_LIST_SELECT);
+        expect(COURSE_LIST_SELECT).not.toContain('email_templates');
+        expect(list).toHaveLength(1);
     });
 });
 
@@ -110,8 +166,9 @@ describe('ENROLLMENT_SELECT', () => {
 describe('fetchDashboardStats', () => {
     const counted = (count: number) => ({ select: () => Promise.resolve({ count, error: null }) });
 
-    it('adds up the enrollments in each status from the per-course counts', async () => {
+    it('adds up the enrollments in each status from the per-course counts and shares cache', async () => {
         vi.mocked(supabase.from).mockImplementation(((table: string) => counted(table === 'students' ? 40 : table === 'courses' ? 2 : 7)) as never);
+        vi.mocked(supabase.rpc).mockReset();
         vi.mocked(supabase.rpc).mockResolvedValue({
             data: [
                 { course_id: 'c1', total: 4, requested: 2, invited: 1, confirmed: 0, completed: 1, withdrawn: 0, rejected: 0 },
@@ -120,12 +177,21 @@ describe('fetchDashboardStats', () => {
             error: null,
         } as never);
 
-        expect(await fetchDashboardStats()).toEqual({
+        const queryClient = new QueryClient();
+        const first = await fetchDashboardStats(queryClient);
+        expect(first).toEqual({
             students: 40,
             courses: 2,
             enrollments: 7,
             byStatus: { requested: 3, invited: 1, confirmed: 1, completed: 1, withdrawn: 1, rejected: 0 },
         });
+        expect(queryClient.getQueryData(COURSE_ENROLLMENT_COUNTS_KEY)).toBeDefined();
+        expect(supabase.rpc).toHaveBeenCalledTimes(1);
+
+        // Second call with fresh ['course_enrollment_counts'] reuses cache without calling the RPC again
+        const second = await fetchDashboardStats(queryClient);
+        expect(second.byStatus).toEqual(first.byStatus);
+        expect(supabase.rpc).toHaveBeenCalledTimes(1);
     });
 
     it('leaves them out when the per-course counts cannot be read', async () => {

@@ -26,6 +26,8 @@ interface Props {
     existingCourses?: Pick<Course, 'id' | 'name'>[];
     /** People currently confirmed on this course (all dates), to warn when the limit is set below it */
     confirmedCount?: number;
+    /** True while the course's rich HTML email_templates JSONB is being loaded on demand */
+    emailTemplatesLoading?: boolean;
 }
 
 /** A titled block of the form, with one line of help under the title */
@@ -53,7 +55,7 @@ function compactInfo(t: CourseEmailInfo): CourseEmailInfo {
     return Object.fromEntries(Object.entries(t).filter(([, v]) => v && v.replace(/<[^>]+>|&nbsp;/g, '').trim())) as CourseEmailInfo;
 }
 
-export default function CourseModal({ open, course, templates, onSave, onClose, existingCourses, confirmedCount = 0 }: Props) {
+export default function CourseModal({ open, course, templates, onSave, onClose, existingCourses, confirmedCount = 0, emailTemplatesLoading = false }: Props) {
     const [name, setName] = useState('');
     const [requiresEnglish, setRequiresEnglish] = useState(false);
     const [maxCapacity, setMaxCapacity] = useState('');
@@ -66,6 +68,8 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
     const [confirmDiscard, setConfirmDiscard] = useState(false);
     const [sessionsOpen, setSessionsOpen] = useState(false);
 
+    // Initialize base fields when modal opens or switches to a different course (doesn't clobber edits when email_templates hydrates).
+    const courseKey = course ? `${course.id}:${course.name}` : 'new';
     useEffect(() => {
         if (open) {
             setName(course?.name || '');
@@ -75,7 +79,16 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
             setCourseInfo(course?.email_templates || {});
             setError('');
         }
-    }, [open, course]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally keyed to open + course identity so async email_templates hydration preserves user edits to other fields
+    }, [open, courseKey]);
+
+    // Hydrate email_templates once fetched on demand
+    const loadedEmailTemplates = course?.email_templates;
+    useEffect(() => {
+        if (open && !emailTemplatesLoading && loadedEmailTemplates !== undefined) {
+            setCourseInfo(loadedEmailTemplates || {});
+        }
+    }, [open, emailTemplatesLoading, loadedEmailTemplates]);
 
     const requestClose = () => {
         if (saving) return;
@@ -83,7 +96,7 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
             || requiresEnglish !== Boolean(course?.requires_english)
             || maxCapacity.trim() !== (course?.max_capacity ? String(course.max_capacity) : '')
             || templateIds.join() !== (course?.template_ids || []).join()
-            || JSON.stringify(compactInfo(courseInfo)) !== JSON.stringify(compactInfo(course?.email_templates || {}));
+            || (!emailTemplatesLoading && JSON.stringify(compactInfo(courseInfo)) !== JSON.stringify(compactInfo(course?.email_templates || {})));
         if (dirty) {
             setConfirmDiscard(true);
             return;
@@ -93,7 +106,7 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
 
     async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
         e.preventDefault();
-        if (saving || !check(e.currentTarget)) return;
+        if (saving || emailTemplatesLoading || !check(e.currentTarget)) return;
         if (!name.trim()) {
             setError('Course name is required');
             return;
@@ -142,13 +155,13 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
         <div>
             <span className={labelCls}>{label}</span>
             <EmailEditor
-                // A different course (or reopening the modal) starts from its own text
-                key={`${course?.id ?? 'new'}-${open}`}
+                // A different course (or reopening the modal / completing on-demand email_templates hydration) starts from its own text
+                key={`${course?.id ?? 'new'}-${open}-${emailTemplatesLoading ? 'loading' : 'ready'}`}
                 variant="card"
                 value={courseInfo[key] || ''}
                 onChange={html => setCourseInfo(prev => ({ ...prev, [key]: html }))}
                 textStyle={cardStyle}
-                placeholder={hint}
+                placeholder={emailTemplatesLoading ? 'Loading course email text…' : hint}
                 minHeight={90}
                 maxHeight={280}
                 ariaLabel={label}
@@ -194,7 +207,7 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
             footer={
                 <>
                     <Button variant="ghost" onClick={requestClose}>Cancel</Button>
-                    <Button variant="primary" type="submit" form="course-form" loading={saving}>
+                    <Button variant="primary" type="submit" form="course-form" loading={saving} disabled={emailTemplatesLoading}>
                         {saving ? 'Saving...' : isEditing ? 'Update Course' : 'Add Course'}
                     </Button>
                 </>

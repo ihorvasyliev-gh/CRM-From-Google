@@ -71,8 +71,10 @@ export default function LoginPage() {
         }
     }, []);
 
+    const isLockedOut = lockoutSecondsLeft > 0;
+
     useEffect(() => {
-        if (lockoutSecondsLeft <= 0) return;
+        if (!isLockedOut) return;
 
         const timer = setInterval(() => {
             const { lockedUntil } = getLockoutData();
@@ -87,7 +89,7 @@ export default function LoginPage() {
         }, 1000);
 
         return () => clearInterval(timer);
-    }, [lockoutSecondsLeft]);
+    }, [isLockedOut]);
 
     async function handleSubmit(e: FormEvent<HTMLFormElement>) {
         e.preventDefault();

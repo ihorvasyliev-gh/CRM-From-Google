@@ -2,9 +2,9 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 
 export interface SleepWakeOptions {
-    /** Sleep gap detection threshold in milliseconds (default: 10000ms = 10s) */
+    /** Sleep gap detection threshold in milliseconds (default: 20000ms = 20s) */
     sleepThresholdMs?: number;
-    /** Heartbeat check interval in milliseconds (default: 2500ms) */
+    /** Heartbeat check interval in milliseconds (default: 5000ms) */
     checkIntervalMs?: number;
 }
 
@@ -19,8 +19,8 @@ export function setupSleepAndWakeListener(
     onWake: (reason: 'visibility' | 'focus' | 'online' | 'sleep_gap') => void,
     options: SleepWakeOptions = {}
 ): () => void {
-    const sleepThresholdMs = options.sleepThresholdMs ?? 10000;
-    const checkIntervalMs = options.checkIntervalMs ?? 2500;
+    const sleepThresholdMs = options.sleepThresholdMs ?? 20_000;
+    const checkIntervalMs = options.checkIntervalMs ?? 5_000;
 
     let lastTick = Date.now();
     let isCleanedUp = false;

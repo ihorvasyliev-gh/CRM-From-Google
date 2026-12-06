@@ -4,7 +4,7 @@ import { useNowMinute } from '../../hooks/useNow';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import { ALL_STATUSES, cleanVariant, PIPELINE_STATUSES, type StudentFlag } from '../../lib/types';
 import { todayISO } from '../../lib/dateUtils';
-import { matchesSearch } from '../../lib/searchUtils';
+import { prepareSearchQuery, matchesPreparedSearch } from '../../lib/searchUtils';
 import { getInviteDeadline, matchesInviteFilter, type InviteFilter } from '../../lib/inviteDeadline';
 import { courseDatesOf } from '../../lib/courseDates';
 import { sortColumn, type SortOrder } from './boardSort';
@@ -195,12 +195,14 @@ export function useBoardFilters({
         let result = enrollments;
         if (course !== 'all') result = result.filter(e => e.course_id === course);
         if (variant !== 'all') {
-            result = result.filter(e => cleanVariant(e.courses?.name || '', e.course_variant).toLowerCase() === variant.toLowerCase());
+            const variantLower = variant.toLowerCase();
+            result = result.filter(e => cleanVariant(e.courses?.name || '', e.course_variant).toLowerCase() === variantLower);
         }
         if (courseDate !== 'all') result = result.filter(e => courseDatesOf(e).includes(courseDate));
         if (search.trim()) {
+            const prepared = prepareSearchQuery(search);
             result = result.filter(e =>
-                matchesSearch({
+                matchesPreparedSearch({
                     firstName: e.students?.first_name,
                     lastName: e.students?.last_name,
                     email: e.students?.email,
@@ -209,17 +211,18 @@ export function useBoardFilters({
                     eircode: e.students?.eircode,
                     course: e.courses?.name,
                     variant: cleanVariant(e.courses?.name || '', e.course_variant),
-                }, search),
+                }, prepared),
             );
         }
         if (dateFrom) {
-            const from = new Date(dateFrom);
-            result = result.filter(e => new Date(e.created_at) >= from);
+            const fromMs = new Date(dateFrom).getTime();
+            result = result.filter(e => Date.parse(e.created_at) >= fromMs);
         }
         if (dateTo) {
             const to = new Date(dateTo);
             to.setSeconds(59, 999);
-            result = result.filter(e => new Date(e.created_at) <= to);
+            const toMs = to.getTime();
+            result = result.filter(e => Date.parse(e.created_at) <= toMs);
         }
         if (courseDateFrom) {
             const from = courseDateFrom.split('T')[0];
@@ -264,9 +267,14 @@ export function useBoardFilters({
         );
     }, [scopeFilteredEnrollments, shownFilters, flagsByStudentId, optedOutEmails]);
 
-    const now = useNowMinute();
+    const hasInvited = useMemo(
+        () => baseFilteredEnrollments.some(e => e.status === 'invited'),
+        [baseFilteredEnrollments],
+    );
+    const now = useNowMinute(hasInvited);
     const inviteCounts = useMemo(() => {
         const counts = { expired: 0, soon: 0 };
+        if (!hasInvited) return counts;
         baseFilteredEnrollments.forEach(e => {
             if (e.status !== 'invited') return;
             const d = getInviteDeadline(e.invited_at, e.response_days, now);
@@ -274,7 +282,7 @@ export function useBoardFilters({
             else if (d?.isDueSoon) counts.soon++;
         });
         return counts;
-    }, [baseFilteredEnrollments, now]);
+    }, [baseFilteredEnrollments, hasInvited, now]);
 
     const filteredEnrollments = useMemo(() => {
         const { inviteFilter } = shownFilters;

@@ -204,7 +204,10 @@ export default function ConfirmationPage() {
 
     const fetchCourseInfo = useCallback(async (id: string, date?: string) => {
         try {
-            const { data, error } = await supabase.rpc('get_public_course_info', { p_course_id: id });
+            const [{ data, error }, isFull] = await Promise.all([
+                supabase.rpc('get_public_course_info', { p_course_id: id }),
+                fetchCapacity(id, date),
+            ]);
             if (error) {
                 console.error('Course info error:', error);
                 setState('error');
@@ -219,7 +222,6 @@ export default function ConfirmationPage() {
             setCourseDescription(typeof row.course_description === 'string' ? row.course_description : '');
             setCourseDetails(typeof row.course_details === 'string' ? row.course_details : '');
             setRequiresEnglish(Boolean(row.requires_english));
-            const isFull = await fetchCapacity(id, date);
             setState(isFull ? 'full' : 'form');
         } catch (err) {
             console.error('Course info exception:', err);
@@ -254,34 +256,58 @@ export default function ConfirmationPage() {
         fetchCourseInfo(id, date || undefined);
     }, [resolveToken, fetchCourseInfo]);
 
-    // Keep the places counter fresh while the person is deciding; close the
-    // form as soon as the last place is taken.
+    const courseDateRef = useRef(courseDate);
     useEffect(() => {
-        if (state !== 'form' || !courseId || isMultiDate || !courseDate || !capacity) return;
-        const timer = setInterval(async () => {
-            if (submittingRef.current) return;
+        courseDateRef.current = courseDate;
+    }, [courseDate]);
+
+    // Keep the places counter fresh while the person is deciding; close the
+    // form as soon as the last place is taken. Skip polls while the tab is hidden
+    // and depend on a boolean flag so capacity responses don't reset the timer.
+    const hasCapacityLimit = Boolean(capacity);
+    useEffect(() => {
+        if (state !== 'form' || !courseId || isMultiDate || !courseDate || !hasCapacityLimit) return;
+        const refresh = async () => {
+            if (document.visibilityState === 'hidden' || submittingRef.current) return;
             const isFull = await fetchCapacity(courseId, courseDate);
             if (isFull && !submittingRef.current) setState('full');
-        }, CAPACITY_REFRESH_MS);
-        return () => clearInterval(timer);
-    }, [state, courseId, courseDate, capacity, isMultiDate, fetchCapacity]);
+        };
+        const onVisibility = () => {
+            if (document.visibilityState === 'visible') void refresh();
+        };
+        const timer = setInterval(() => { void refresh(); }, CAPACITY_REFRESH_MS);
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, [state, courseId, courseDate, hasCapacityLimit, isMultiDate, fetchCapacity]);
 
     // Multi-date: refresh every offered date; drop the chosen date if it fills up.
     const hasLimitedDates = Object.values(dateCapacity).some(Boolean);
     useEffect(() => {
         if (state !== 'form' || !courseId || !isMultiDate || !hasLimitedDates) return;
-        const timer = setInterval(async () => {
-            if (submittingRef.current) return;
+        const refresh = async () => {
+            if (document.visibilityState === 'hidden' || submittingRef.current) return;
             const byDate = await fetchDateCapacities(courseId, courseDates);
             if (submittingRef.current) return;
             if (allDatesFull(courseDates, byDate)) { setState('full'); return; }
-            if (courseDate && byDate[courseDate]?.isFull) {
+            const selectedDate = courseDateRef.current;
+            if (selectedDate && byDate[selectedDate]?.isFull) {
                 setCourseDate('');
                 setDateError('Sorry, the date you selected has just filled up. Please choose another date.');
             }
-        }, CAPACITY_REFRESH_MS);
-        return () => clearInterval(timer);
-    }, [state, courseId, courseDate, courseDates, isMultiDate, hasLimitedDates, fetchDateCapacities]);
+        };
+        const onVisibility = () => {
+            if (document.visibilityState === 'visible') void refresh();
+        };
+        const timer = setInterval(() => { void refresh(); }, CAPACITY_REFRESH_MS);
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', onVisibility);
+        };
+    }, [state, courseId, courseDates, isMultiDate, hasLimitedDates, fetchDateCapacities]);
 
     function showError(message: string, canRetry = false) {
         setInlineError(message);

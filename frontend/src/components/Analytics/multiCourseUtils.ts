@@ -155,60 +155,61 @@ export function filterMultiCourseProfiles(
 ): StudentMultiCourseProfile[] {
     const { selectedCourseIds, matchMode, searchQuery, districtFilter } = options;
     const cleanSearch = (searchQuery || '').trim().toLowerCase();
+    const hasSelectedCourses = selectedCourseIds.length > 0;
+    const filtered: StudentMultiCourseProfile[] = [];
 
-    return profiles
-        .map(profile => {
-            let matchedCount = 0;
-            if (selectedCourseIds.length > 0) {
-                selectedCourseIds.forEach(id => {
-                    if (profile.completedCourses.has(id)) {
-                        matchedCount++;
-                    }
-                });
-            }
+    for (let i = 0; i < profiles.length; i++) {
+        const profile = profiles[i];
 
-            const hasAll = selectedCourseIds.length > 0 && matchedCount === selectedCourseIds.length;
-
-            return {
-                ...profile,
-                matchedCoursesCount: matchedCount,
-                hasAllSelected: hasAll
-            };
-        })
-        .filter(profile => {
-            // Course intersection / union filter
-            if (selectedCourseIds.length > 0) {
-                if (matchMode === 'all') {
-                    if (!profile.hasAllSelected) return false;
-                } else {
-                    if (profile.matchedCoursesCount === 0) return false;
+        // Course intersection / union filter before cloning
+        let matchedCount = 0;
+        let hasAll = false;
+        if (hasSelectedCourses) {
+            for (let j = 0; j < selectedCourseIds.length; j++) {
+                if (profile.completedCourses.has(selectedCourseIds[j])) {
+                    matchedCount++;
                 }
-            } else {
-                // If no specific courses selected, default to students who have completed >= 2 courses
-                if (profile.completedCount < 2) return false;
             }
+            hasAll = matchedCount === selectedCourseIds.length;
+            if (matchMode === 'all' ? !hasAll : matchedCount === 0) continue;
+        } else if (profile.completedCount < 2) {
+            continue;
+        }
 
-            // District filter
-            if (districtFilter && districtFilter !== 'all') {
-                if (profile.district !== districtFilter) return false;
+        // District filter
+        if (districtFilter && districtFilter !== 'all' && profile.district !== districtFilter) {
+            continue;
+        }
+
+        // Search query filter
+        if (cleanSearch) {
+            let matchText =
+                profile.fullName.toLowerCase().includes(cleanSearch) ||
+                profile.email.toLowerCase().includes(cleanSearch) ||
+                profile.phone.toLowerCase().includes(cleanSearch) ||
+                profile.district.toLowerCase().includes(cleanSearch) ||
+                profile.address.toLowerCase().includes(cleanSearch) ||
+                profile.eircode.toLowerCase().includes(cleanSearch);
+
+            if (!matchText) {
+                for (const c of profile.completedCourses.values()) {
+                    if (c.courseName.toLowerCase().includes(cleanSearch)) {
+                        matchText = true;
+                        break;
+                    }
+                }
             }
+            if (!matchText) continue;
+        }
 
-            // Search query filter
-            if (cleanSearch) {
-                const matchText = 
-                    profile.fullName.toLowerCase().includes(cleanSearch) ||
-                    profile.email.toLowerCase().includes(cleanSearch) ||
-                    profile.phone.toLowerCase().includes(cleanSearch) ||
-                    profile.district.toLowerCase().includes(cleanSearch) ||
-                    profile.address.toLowerCase().includes(cleanSearch) ||
-                    profile.eircode.toLowerCase().includes(cleanSearch) ||
-                    Array.from(profile.completedCourses.values()).some(c => c.courseName.toLowerCase().includes(cleanSearch));
+        filtered.push({
+            ...profile,
+            matchedCoursesCount: matchedCount,
+            hasAllSelected: hasAll,
+        });
+    }
 
-                if (!matchText) return false;
-            }
-
-            return true;
-        })
+    return filtered
         .sort((a, b) => {
             if (selectedCourseIds.length > 0 && matchMode === 'any') {
                 // In ANY mode, sort by highest match count first

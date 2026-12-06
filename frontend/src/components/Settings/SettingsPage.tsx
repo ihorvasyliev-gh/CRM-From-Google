@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Award, Database, Mail, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import {
     EMAIL_CONFIG_KEYS,
@@ -14,15 +14,17 @@ import { normalizeEmailStyle } from '../../lib/emailFormat';
 import { listEmailOptOutsSafe, type EmailOptOut } from '../../lib/emailOptOut';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../lib/toast';
-import { useCertificateTemplates } from '../../hooks/useCertificateTemplates';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
+import { CERT_TEMPLATES_KEY, useCertificateTemplates } from '../../hooks/useCertificateTemplates';
 import type { NavigateFn } from '../../lib/navigation';
 import { UnderlineTabs, type UnderlineTab } from '../ui/Tabs';
 import type { AppUser } from '../UserRolesSection';
-import CertificatesTab from './CertificatesTab';
 import DataHygieneTab from './DataHygieneTab';
-import EmailsTab from './EmailsTab';
 import GeneralTab from './GeneralTab';
 import UsersRolesTab from './UsersRolesTab';
+
+const CertificatesTab = lazyWithRetry(() => import('./CertificatesTab'));
+const EmailsTab = lazyWithRetry(() => import('./EmailsTab'));
 import {
     isDataHygieneSubTab,
     isSettingsTabKey,
@@ -89,6 +91,7 @@ export default function SettingsPage({
     onNavigate,
 }: SettingsPageProps) {
     const [searchParams, setSearchParams] = useSearchParams();
+    const queryClient = useQueryClient();
 
     const tabParam = searchParams.get('tab');
     const subParam = searchParams.get('sub');
@@ -99,6 +102,8 @@ export default function SettingsPage({
     const [storedDataSubTab, setStoredDataSubTab] = useState<DataHygieneSubTab>(() => (isDataHygieneSubTab(subParam) ? subParam : 'duplicates'));
     const activeTab: SettingsTabKey = isSettingsTabKey(tabParam) ? tabParam : storedTab;
     const activeDataSubTab: DataHygieneSubTab = isDataHygieneSubTab(subParam) ? subParam : storedDataSubTab;
+    // Defer badge queries for inactive tabs until visited (or already populated in React Query cache)
+    const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<SettingsTabKey>>(() => new Set([activeTab]));
 
     useEffect(() => {
         if (isSettingsTabKey(tabParam)) setStoredTab(tabParam);
@@ -110,6 +115,7 @@ export default function SettingsPage({
     const handleTabChange = useCallback(
         (nextTab: SettingsTabKey) => {
             setStoredTab(nextTab);
+            setVisitedTabs(prev => (prev.has(nextTab) ? prev : new Set([...prev, nextTab])));
             setSearchParams(
                 prev => {
                     const next = new URLSearchParams(prev);
@@ -128,6 +134,7 @@ export default function SettingsPage({
     const handleDataSubTabChange = useCallback(
         (nextSub: DataHygieneSubTab) => {
             setStoredTab('data');
+            setVisitedTabs(prev => (prev.has('data') ? prev : new Set([...prev, 'data'])));
             setStoredDataSubTab(nextSub);
             setSearchParams(
                 prev => {
@@ -283,16 +290,25 @@ export default function SettingsPage({
         };
     }, [activeTab, hasChanges, canSave, handleSave]);
 
-    // ─── Live badge counts for top tabs ───
-    const certificatesQuery = useCertificateTemplates();
+    // ─── Live badge counts for top tabs (deferred until tab visited or already cached) ───
+    const certificatesEnabled =
+        activeTab === 'certificates'
+        || visitedTabs.has('certificates')
+        || queryClient.getQueryData(CERT_TEMPLATES_KEY) !== undefined;
+    const certificatesQuery = useCertificateTemplates({ enabled: certificatesEnabled });
     const certificatesCount =
         certificatesQuery.data?.available === false
             ? undefined
             : certificatesQuery.data?.templates.length;
 
+    const optOutsEnabled =
+        activeTab === 'data'
+        || visitedTabs.has('data')
+        || queryClient.getQueryData(['email_opt_outs']) !== undefined;
     const optOutsQuery = useQuery<EmailOptOut[]>({
         queryKey: ['email_opt_outs'],
         queryFn: listEmailOptOutsSafe,
+        enabled: optOutsEnabled,
     });
     const [duplicatesCount, setDuplicatesCount] = useState<number | undefined>(undefined);
     const unsubscribedCount = optOutsQuery.data?.length;
@@ -301,10 +317,15 @@ export default function SettingsPage({
             ? undefined
             : (unsubscribedCount ?? 0) + (duplicatesCount ?? 0);
 
+    const usersEnabled =
+        activeTab === 'users'
+        || visitedTabs.has('users')
+        || queryClient.getQueryData(['app_users']) !== undefined;
     const usersQuery = useQuery<AppUser[]>({
         queryKey: ['app_users'],
         queryFn: fetchAppUsers,
         retry: false,
+        enabled: usersEnabled,
     });
     const usersCount = usersQuery.data?.length;
 
@@ -382,20 +403,26 @@ export default function SettingsPage({
                     />
                 )}
                 {activeTab === 'emails' && (
-                    <EmailsTab
-                        config={config}
-                        savedConfig={savedConfig}
-                        hasChanges={hasChanges}
-                        saving={saving}
-                        saveStatus={saveStatus}
-                        saveError={saveError}
-                        onChangeConfig={handleChangeConfig}
-                        onSave={handleSave}
-                        onDiscard={handleDiscard}
-                        onResetAll={handleResetAll}
-                    />
+                    <Suspense fallback={<div className="py-12 flex justify-center"><div className="w-6 h-6 rounded-full border-2 border-brand-500/20 border-t-brand-500 animate-spin" /></div>}>
+                        <EmailsTab
+                            config={config}
+                            savedConfig={savedConfig}
+                            hasChanges={hasChanges}
+                            saving={saving}
+                            saveStatus={saveStatus}
+                            saveError={saveError}
+                            onChangeConfig={handleChangeConfig}
+                            onSave={handleSave}
+                            onDiscard={handleDiscard}
+                            onResetAll={handleResetAll}
+                        />
+                    </Suspense>
                 )}
-                {activeTab === 'certificates' && <CertificatesTab />}
+                {activeTab === 'certificates' && (
+                    <Suspense fallback={<div className="py-12 flex justify-center"><div className="w-6 h-6 rounded-full border-2 border-brand-500/20 border-t-brand-500 animate-spin" /></div>}>
+                        <CertificatesTab />
+                    </Suspense>
+                )}
                 {activeTab === 'data' && (
                     <DataHygieneTab
                         activeSubTab={activeDataSubTab}

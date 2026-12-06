@@ -35,6 +35,14 @@ const mockDb = vi.hoisted(() => ({
 vi.mock('../lib/supabase', () => ({
     supabase: {
         rpc: vi.fn((fn: string, params: Record<string, unknown>) => {
+            if (fn === 'get_outreach_contacts') {
+                return {
+                    range: vi.fn(async (from: number, to: number) => {
+                        if (from === 0) mockDb.fetchContactsCount += 1;
+                        return { data: mockDb.contacts.slice(from, to + 1), error: null };
+                    }),
+                };
+            }
             mockDb.rpcCalls.push({ fn, params });
             return Promise.resolve({ data: null, error: null });
         }),
@@ -196,6 +204,8 @@ describe('OutreachLists', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        window.innerWidth = 1024;
+        window.dispatchEvent(new Event('resize'));
         toasts = [];
         unsubscribeToasts = subscribeToasts(t => toasts.push(t));
 
@@ -585,6 +595,8 @@ describe('OutreachLists', () => {
     });
 
     it('supports mobile Filters bottom sheet, quick To call chip, 1-tap Sort by, and Call/No answer/Edit row actions', async () => {
+        window.innerWidth = 375;
+        window.dispatchEvent(new Event('resize'));
         renderOutreach();
         await screen.findByText('Alice Byrne');
 

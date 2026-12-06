@@ -87,16 +87,24 @@ function isMissingTable(error: unknown): boolean {
     return code === 'PGRST205' || code === '42P01';
 }
 
+const TIMESTAMP_FMT = new Intl.DateTimeFormat('en-IE', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+});
+
 function formatTimestamp(iso: string): string {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleString('en-IE', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-    });
+    return TIMESTAMP_FMT.format(d);
+}
+
+function hasAnyDetails(details: Record<string, unknown> | null): boolean {
+    if (!details || typeof details !== 'object') return false;
+    for (const _ in details) return true;
+    return false;
 }
 
 function humanizeDetailKey(key: string): string {
@@ -396,9 +404,9 @@ export default function ActivityLogPanel({ onOpenStudentDetail, onNavigate }: Ac
                             <tbody className={tbodyCls}>
                                 {rows.map(entry => {
                                     const meta = actionMeta(entry.action);
-                                    const detailPairs = formatDetailsPairs(entry.details);
-                                    const hasDetails = detailPairs.length > 0 || Boolean(entry.entity_id);
                                     const expanded = expandedIds.has(entry.id);
+                                    const hasDetails = hasAnyDetails(entry.details) || Boolean(entry.entity_id);
+                                    const detailPairs = expanded ? formatDetailsPairs(entry.details) : [];
                                     const canOpenStudent = Boolean(
                                         entry.entity_id
                                         && entry.entity_type === 'student'
@@ -413,7 +421,7 @@ export default function ActivityLogPanel({ onOpenStudentDetail, onNavigate }: Ac
                                     );
                                     return (
                                         <Fragment key={entry.id}>
-                                            <tr className="hover:bg-surface-elevated/40 transition-colors">
+                                            <tr className="cv-auto-row hover:bg-surface-elevated/40 transition-colors">
                                                 <td className={`${tdCls} w-8 pr-0!`}>
                                                     {hasDetails && (
                                                         <button

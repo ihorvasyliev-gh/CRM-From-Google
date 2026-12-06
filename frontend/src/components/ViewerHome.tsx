@@ -42,10 +42,12 @@ export default function ViewerHome({ onOpenSearch }: { onOpenSearch?: () => void
 
     const groups = useMemo(() => {
         const map = new Map<Bucket, ViewerUpcomingCourse[]>();
-        upcoming.forEach(s => {
+        for (const s of upcoming) {
             const b = bucketOf(s.course_date);
-            map.set(b, [...(map.get(b) || []), s]);
-        });
+            const list = map.get(b);
+            if (list) list.push(s);
+            else map.set(b, [s]);
+        }
         return (['Today', 'Tomorrow', 'Next 7 days', 'Next 2 weeks', 'Later'] as Bucket[])
             .filter(b => map.has(b))
             .map(b => ({ bucket: b, sessions: map.get(b)! }));

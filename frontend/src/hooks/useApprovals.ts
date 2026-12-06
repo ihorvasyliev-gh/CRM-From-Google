@@ -1,11 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { getGlobalRealtimeStatus } from '../lib/realtimeBus';
 import { PendingCompletionRequest } from '../lib/types';
 import { refreshCachedEnrollments } from '../lib/enrollmentCache';
 
+export const PENDING_COMPLETIONS_KEY = ['pending_completions'] as const;
+
 export function usePendingApprovalsList(enabled: boolean = true) {
     return useQuery<PendingCompletionRequest[]>({
-        queryKey: ['pending_completions'],
+        queryKey: PENDING_COMPLETIONS_KEY,
         queryFn: async () => {
             const { data, error } = await supabase.rpc('get_pending_completions');
             if (error) {
@@ -18,9 +21,10 @@ export function usePendingApprovalsList(enabled: boolean = true) {
             return (data || []) as PendingCompletionRequest[];
         },
         enabled,
-        // Requests are enrollment columns: realtime refreshes the list as they come
-        // (useGlobalRealtimeSync); this is only a fallback
-        refetchInterval: 5 * 60_000,
+        // Requests are enrollment columns: global_sync Realtime pushes updates live;
+        // only fall back to periodic polling when Realtime is not subscribed.
+        refetchInterval: () => (getGlobalRealtimeStatus() === 'SUBSCRIBED' ? false : 5 * 60_000),
+        refetchIntervalInBackground: false,
     });
 }
 
@@ -47,7 +51,7 @@ export function useRequestCompletion() {
             return data;
         },
         onSuccess: (_data, { enrollmentIds }) => {
-            queryClient.invalidateQueries({ queryKey: ['pending_completions'] });
+            queryClient.invalidateQueries({ queryKey: PENDING_COMPLETIONS_KEY });
             queryClient.invalidateQueries({ queryKey: ['viewer_courses'] });
             queryClient.invalidateQueries({ queryKey: ['viewer_course_roster'] });
             queryClient.invalidateQueries({ queryKey: ['restricted_student_detail'] });
@@ -67,8 +71,47 @@ export function useApproveCompletion() {
             if (error) throw error;
             return data;
         },
+        onMutate: async ({ enrollmentIds }) => {
+            await queryClient.cancelQueries({ queryKey: PENDING_COMPLETIONS_KEY });
+            const previousPending = queryClient.getQueryData<PendingCompletionRequest[]>(PENDING_COMPLETIONS_KEY);
+            const previousEnrollments = queryClient.getQueryData<Array<Record<string, unknown>>>(['enrollments']);
+            const idSet = new Set(enrollmentIds);
+            const pendingById = new Map((previousPending ?? []).map(p => [p.enrollment_id, p]));
+
+            if (previousPending) {
+                queryClient.setQueryData<PendingCompletionRequest[]>(
+                    PENDING_COMPLETIONS_KEY,
+                    previousPending.filter(p => !idSet.has(p.enrollment_id)),
+                );
+            }
+            if (previousEnrollments) {
+                queryClient.setQueryData<Array<Record<string, unknown>>>(
+                    ['enrollments'],
+                    previousEnrollments.map(row => {
+                        const rowId = String(row.id ?? '');
+                        if (!idSet.has(rowId)) return row;
+                        const req = pendingById.get(rowId);
+                        return {
+                            ...row,
+                            status: 'completed',
+                            completed_date: req?.pending_completion_date ?? row.completed_date ?? row.confirmed_date ?? null,
+                            completion_request_status: null,
+                        };
+                    }),
+                );
+            }
+            return { previousPending, previousEnrollments };
+        },
+        onError: (_err, _vars, context) => {
+            if (context?.previousPending) {
+                queryClient.setQueryData(PENDING_COMPLETIONS_KEY, context.previousPending);
+            }
+            if (context?.previousEnrollments) {
+                queryClient.setQueryData(['enrollments'], context.previousEnrollments);
+            }
+        },
         onSuccess: (_data, { enrollmentIds }) => {
-            queryClient.invalidateQueries({ queryKey: ['pending_completions'] });
+            queryClient.invalidateQueries({ queryKey: PENDING_COMPLETIONS_KEY });
             void refreshCachedEnrollments(queryClient, enrollmentIds);
             queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
             queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });
@@ -93,8 +136,44 @@ export function useRejectCompletion() {
             if (error) throw error;
             return data;
         },
+        onMutate: async ({ enrollmentIds, reason }) => {
+            await queryClient.cancelQueries({ queryKey: PENDING_COMPLETIONS_KEY });
+            const previousPending = queryClient.getQueryData<PendingCompletionRequest[]>(PENDING_COMPLETIONS_KEY);
+            const previousEnrollments = queryClient.getQueryData<Array<Record<string, unknown>>>(['enrollments']);
+            const idSet = new Set(enrollmentIds);
+
+            if (previousPending) {
+                queryClient.setQueryData<PendingCompletionRequest[]>(
+                    PENDING_COMPLETIONS_KEY,
+                    previousPending.filter(p => !idSet.has(p.enrollment_id)),
+                );
+            }
+            if (previousEnrollments) {
+                queryClient.setQueryData<Array<Record<string, unknown>>>(
+                    ['enrollments'],
+                    previousEnrollments.map(row =>
+                        idSet.has(String(row.id ?? ''))
+                            ? {
+                                ...row,
+                                completion_request_status: 'rejected',
+                                completion_rejection_reason: reason || null,
+                            }
+                            : row,
+                    ),
+                );
+            }
+            return { previousPending, previousEnrollments };
+        },
+        onError: (_err, _vars, context) => {
+            if (context?.previousPending) {
+                queryClient.setQueryData(PENDING_COMPLETIONS_KEY, context.previousPending);
+            }
+            if (context?.previousEnrollments) {
+                queryClient.setQueryData(['enrollments'], context.previousEnrollments);
+            }
+        },
         onSuccess: (_data, { enrollmentIds }) => {
-            queryClient.invalidateQueries({ queryKey: ['pending_completions'] });
+            queryClient.invalidateQueries({ queryKey: PENDING_COMPLETIONS_KEY });
             void refreshCachedEnrollments(queryClient, enrollmentIds);
             queryClient.invalidateQueries({ queryKey: ['viewer_courses'] });
             queryClient.invalidateQueries({ queryKey: ['viewer_course_roster'] });

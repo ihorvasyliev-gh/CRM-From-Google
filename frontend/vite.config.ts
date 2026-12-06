@@ -12,6 +12,11 @@ const chunkGroups: Record<string, string[]> = {
     'docx-gen': ['docxtemplater'],
     // Shared by Word documents and the .xlsx reader
     zip: ['pizzip'],
+    // Heavy document/PDF/OCR engines in immutable long-lived vendor chunks
+    pdfjs: ['pdfjs-dist'],
+    'pdf-lib': ['pdf-lib', '@pdf-lib/fontkit'],
+    'docx-preview': ['docx-preview'],
+    ocr: ['tesseract.js'],
 }
 
 /** Email template editor: TipTap and the ProseMirror packages under it. */

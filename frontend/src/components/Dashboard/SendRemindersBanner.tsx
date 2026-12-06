@@ -39,7 +39,7 @@ export default function SendRemindersBanner({ items, onSend, onMarkSent, onOpenC
         <div className="p-3 pl-4 rounded-2xl bg-sky-500/10 border border-sky-500/40 ring-1 ring-sky-500/20 space-y-2.5">
             <div className="flex items-center gap-3">
                 <span className="flex items-center justify-center w-8 h-8 rounded-xl bg-sky-500/20 text-sky-600 dark:text-sky-400 shrink-0">
-                    <BellRing size={16} className="animate-pulse" />
+                    <BellRing size={16} />
                 </span>
                 <div className="min-w-0">
                     <p className="text-[13px] font-semibold text-primary">

@@ -6,10 +6,9 @@ import { toast } from '../lib/toast';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { useEnrollmentList } from '../hooks/useEnrollments';
-import { useLastPresent } from '../hooks/usePresence';
+import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import type { EnrollmentWithRelations } from '../lib/documentUtils';
 import { cleanVariant, type EmploymentStatusRow, type Student } from '../lib/types';
-import StudentDetail from './StudentDetail';
 import { Button } from './ui/Button';
 import { Segmented, UnderlineTabs, type UnderlineTab } from './ui/Tabs';
 import { DateInput } from './ui/DatePicker';
@@ -29,6 +28,7 @@ import {
 // tool only needs to re-render when its data changes
 const MultiCourseCompletersTab = memo(lazyWithRetry(() => import('./Analytics/MultiCourseCompletersTab')));
 const SummaryReportModal = lazyWithRetry(() => import('./Analytics/SummaryReportModal'));
+const StudentDetail = lazyWithRetry(() => import('./StudentDetail'));
 
 const EMPTY_ENROLLMENTS: EnrollmentWithRelations[] = [];
 const EMPTY_STATUSES: EmploymentStatusRow[] = [];
@@ -137,22 +137,32 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
         return presetPeriod(preset);
     }, [preset, custom, counted]);
 
-    // The figures render from deferred copies: the period buttons respond at once while the
-    // page re-counts in the background
-    const deferredCounted = useDeferredValue(counted);
-    const deferredAllReportable = useDeferredValue(allReportable);
-    const deferredPeriod = useDeferredValue(period);
-    const isStale = deferredCounted !== counted || deferredPeriod !== period;
+    // The figures render from a single deferred bundle so changing preset/compareMode/period
+    // never runs buildInsights twice in a row.
+    const reportInputs = useMemo(
+        () => ({ counted, allReportable, scoped, period, preset, compareMode }),
+        [counted, allReportable, scoped, period, preset, compareMode],
+    );
+    const deferredInputs = useDeferredValue(reportInputs);
+    const {
+        counted: deferredCounted,
+        allReportable: deferredAllReportable,
+        scoped: deferredScoped,
+        period: deferredPeriod,
+        preset: deferredPreset,
+        compareMode: deferredCompareMode,
+    } = deferredInputs;
+    const isStale = deferredInputs !== reportInputs;
 
     const insights = useMemo(
         () => buildInsights(deferredCounted, employmentStatuses, deferredPeriod, {
-            compare: preset !== 'all',
-            compareMode,
+            compare: deferredPreset !== 'all',
+            compareMode: deferredCompareMode,
         }),
-        [deferredCounted, employmentStatuses, deferredPeriod, preset, compareMode],
+        [deferredCounted, employmentStatuses, deferredPeriod, deferredPreset, deferredCompareMode],
     );
     const narrative = useMemo(() => buildNarrative(insights), [insights]);
-    const runs = useMemo(() => listCourseRuns(scoped, e => completedIn(e, deferredPeriod)), [scoped, deferredPeriod]);
+    const runs = useMemo(() => listCourseRuns(deferredScoped, e => completedIn(e, deferredPeriod)), [deferredScoped, deferredPeriod]);
     const inPeriod = useMemo(
         () => deferredCounted.filter(e => registeredIn(e, deferredPeriod) || completedIn(e, deferredPeriod)),
         [deferredCounted, deferredPeriod],
@@ -190,6 +200,16 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     const handleDrillDown = useCallback((title: string, data: EnrollmentWithRelations[], runKey?: string) => {
         setDrillDown({ isOpen: true, title, data, runKey });
     }, []);
+    const handleCloseDrillDown = useCallback(() => {
+        setDrillDown(prev => ({ ...prev, isOpen: false }));
+    }, []);
+    const handleOpenStudent = useCallback((student: Student) => {
+        if (onOpenStudentDetail) {
+            onOpenStudentDetail(student.id);
+        } else {
+            setSelectedStudent(student);
+        }
+    }, [onOpenStudentDetail]);
 
     // A whole course run (all its enrollments, whatever the filters) in or out of reports
     const queryClient = useQueryClient();
@@ -209,6 +229,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     }, [allEnrollments, queryClient]);
 
     // The course run a drill-down lists: ignored when none of its enrollments is counted
+    const drillDownMount = useDialogMount(drillDown.isOpen);
     const drillRunKey = drillDown.runKey;
     const drillRunIgnored = useMemo(() => {
         if (!drillRunKey) return false;
@@ -340,13 +361,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                             allEnrollments={deferredAllReportable}
                             filteredEnrollments={inPeriodAllCourses}
                             employmentStatuses={employmentStatuses}
-                            onOpenStudent={student => {
-                                if (onOpenStudentDetail) {
-                                    onOpenStudentDetail(student.id);
-                                } else {
-                                    setSelectedStudent(student);
-                                }
-                            }}
+                            onOpenStudent={handleOpenStudent}
                         />
                     </Suspense>
                 )}
@@ -364,42 +379,47 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                 </Suspense>
             )}
 
-            <DrillDownModal
-                isOpen={drillDown.isOpen}
-                onClose={() => setDrillDown(prev => ({ ...prev, isOpen: false }))}
-                title={drillDown.title}
-                data={drillDown.data}
-                employmentStatuses={employmentStatuses}
-                actions={drillRunKey && (
-                    <Button
-                        variant={drillRunIgnored ? 'brand-soft' : 'secondary'}
-                        size="sm"
-                        loading={savingDrillRun}
-                        onClick={toggleDrillRun}
-                        title={drillRunIgnored
-                            ? 'Count this course run in Analytics and the PDF report again'
-                            : 'Leave this course run out of Analytics and the PDF report'}
-                    >
-                        {!savingDrillRun && (drillRunIgnored ? <Eye size={14} /> : <EyeOff size={14} />)}
-                        {drillRunIgnored ? 'Ignored · Count again' : 'Ignore in reports'}
-                    </Button>
-                )}
-                onSelectStudent={student => {
-                    if (onOpenStudentDetail) {
-                        onOpenStudentDetail(student.id);
-                    } else {
-                        setSelectedStudent(student);
-                    }
-                }}
-            />
+            {drillDownMount.mounted && (
+                <DrillDownModal
+                    key={`drill-${drillDownMount.key}`}
+                    isOpen={drillDown.isOpen}
+                    onClose={handleCloseDrillDown}
+                    title={drillDown.title}
+                    data={drillDown.data}
+                    employmentStatuses={employmentStatuses}
+                    actions={drillRunKey && (
+                        <Button
+                            variant={drillRunIgnored ? 'brand-soft' : 'secondary'}
+                            size="sm"
+                            loading={savingDrillRun}
+                            onClick={toggleDrillRun}
+                            title={drillRunIgnored
+                                ? 'Count this course run in Analytics and the PDF report again'
+                                : 'Leave this course run out of Analytics and the PDF report'}
+                        >
+                            {!savingDrillRun && (drillRunIgnored ? <Eye size={14} /> : <EyeOff size={14} />)}
+                            {drillRunIgnored ? 'Ignored · Count again' : 'Ignore in reports'}
+                        </Button>
+                    )}
+                    onSelectStudent={student => {
+                        if (onOpenStudentDetail) {
+                            onOpenStudentDetail(student.id);
+                        } else {
+                            setSelectedStudent(student);
+                        }
+                    }}
+                />
+            )}
 
             {!onOpenStudentDetail && shownStudent && (
-                <StudentDetail
-                    open={!!selectedStudent}
-                    student={shownStudent}
-                    onClose={() => setSelectedStudent(null)}
-                    onStudentUpdated={setSelectedStudent}
-                />
+                <Suspense fallback={null}>
+                    <StudentDetail
+                        open={!!selectedStudent}
+                        student={shownStudent}
+                        onClose={() => setSelectedStudent(null)}
+                        onStudentUpdated={setSelectedStudent}
+                    />
+                </Suspense>
             )}
         </div>
     );

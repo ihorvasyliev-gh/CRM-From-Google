@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type MouseEvent, type RefObject } from 'react';
 import {
     AlertTriangle,
     ChevronLeft,
@@ -25,7 +25,7 @@ import { unlevelRect, type Rotation } from '../../lib/chequeReq/ocr';
 import { phrasesOfTexts } from '../../lib/chequeReq/pick';
 import { collapseSpaces } from '../../lib/chequeReq/parse';
 import { INVOICE_ACCEPT } from '../../lib/chequeReq/read';
-import { docxForPreview, finishPages } from '../../lib/chequeReq/docxPreview';
+import { docxForPreview, finishPages, waitForDocxLayout } from '../../lib/chequeReq/docxPreview';
 import { loadChunk } from '../../lib/deployRecovery';
 import type { Phrase, Rect } from '../../lib/pdfForms/types';
 
@@ -210,7 +210,6 @@ function DocxPages({
         const host = hostRef.current;
         if (!host || !shown) return;
         let live = true;
-        let timer: ReturnType<typeof setTimeout> | null = null;
         setPageWidth(null);
         setFailed(false);
         (async () => {
@@ -221,15 +220,12 @@ function DocxPages({
             if (!live) return;
             host.replaceChildren(...Array.from(drawn.childNodes));
             const pages = finishPages(host, DOCX_OPTIONS.className, prepared);
-            // Tab stops are placed 500 ms after the layout, measuring the page: it is scaled after that
-            await new Promise<void>(done => {
-                timer = setTimeout(done, 500);
-            });
+            await waitForDocxLayout(host.ownerDocument);
             if (live) setPageWidth(Math.max(0, ...pages.map(s => (parseFloat(s.style.width) * 4) / 3).filter(w => w > 0)));
         })().catch(() => live && setFailed(true));
         return () => {
             live = false;
-            if (timer !== null) clearTimeout(timer);
+            host.replaceChildren();
         };
     }, [file, shown]);
 
@@ -589,23 +585,33 @@ export default function InvoicePreview({
         if (top < 0 || top > window.innerHeight / 2) box.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
     }, [picking]);
 
-    // Track current visible page on multi-page PDF scroll
-    const handleScroll = useCallback(() => {
-        if (invoice.kind !== 'pdf' || pages.length <= 1) return;
+    // Track current visible page on multi-page PDF scroll via IntersectionObserver (zero scroll layout thrash)
+    useEffect(() => {
+        if (invoice.kind !== 'pdf' || pages.length <= 1 || effectiveWidth <= 0) return;
         const box = scrollRef.current;
-        if (!box) return;
-        const boxTop = box.getBoundingClientRect().top;
-        const probeY = boxTop + Math.min(120, box.clientHeight * 0.25);
-        let visible = 0;
+        if (!box || typeof IntersectionObserver === 'undefined') return;
+        const visiblePages = new Set<number>();
+        const observer = new IntersectionObserver(
+            entries => {
+                for (const entry of entries) {
+                    const idx = Number((entry.target as HTMLElement).dataset.pageIndex);
+                    if (!Number.isFinite(idx)) continue;
+                    if (entry.isIntersecting) visiblePages.add(idx);
+                    else visiblePages.delete(idx);
+                }
+                if (visiblePages.size > 0) {
+                    const topVisible = Math.min(...visiblePages);
+                    setCurrentPage(prev => (prev === topVisible ? prev : topVisible));
+                }
+            },
+            { root: box, rootMargin: '-15% 0px -65% 0px', threshold: 0 },
+        );
         for (let i = 0; i < pages.length; i++) {
             const el = pageRefs.current[i];
-            if (!el) continue;
-            const rect = el.getBoundingClientRect();
-            if (rect.top <= probeY) visible = i;
-            else break;
+            if (el) observer.observe(el);
         }
-        setCurrentPage(prev => (prev === visible ? prev : visible));
-    }, [invoice.kind, pages.length]);
+        return () => observer.disconnect();
+    }, [invoice, pages.length, effectiveWidth]);
 
     const goToPage = (index: number) => {
         const safe = Math.max(0, Math.min(pages.length - 1, index));
@@ -638,7 +644,7 @@ export default function InvoicePreview({
         <>
             <div className={`rounded-xl bg-surface-elevated/60 border flex flex-col overflow-hidden ${pick ? 'border-brand-500/60 shadow-xs' : 'border-border-subtle'}`}>
                 {/* Pinned Reader Toolbar */}
-                <div className="shrink-0 px-2.5 py-1.5 bg-surface/95 backdrop-blur-sm border-b border-border-subtle flex flex-wrap items-center justify-between gap-1.5">
+                <div className="shrink-0 px-2.5 py-1.5 bg-surface/98 border-b border-border-subtle flex flex-wrap items-center justify-between gap-1.5">
                     <div className="flex items-center gap-1.5 min-w-0">
                         <ZoomControls zoom={zoom} onChange={setZoom} />
 
@@ -779,7 +785,7 @@ export default function InvoicePreview({
                 {pick && (
                     <div
                         role="status"
-                        className="shrink-0 px-3 py-2 flex flex-wrap items-center gap-2 text-xs text-primary bg-surface/95 backdrop-blur-sm border-b border-brand-500/30"
+                        className="shrink-0 px-3 py-2 flex flex-wrap items-center gap-2 text-xs text-primary bg-surface/98 border-b border-brand-500/30"
                     >
                         <MousePointerClick size={14} className="shrink-0 text-brand-600 dark:text-brand-400" />
                         <span className="flex-1 min-w-0">
@@ -806,7 +812,6 @@ export default function InvoicePreview({
                 {/* Scrollable Document Viewport */}
                 <div
                     ref={scrollRef}
-                    onScroll={handleScroll}
                     className={`max-h-[75vh] lg:max-h-[calc(100vh-13.5rem)] overflow-y-auto ${zoom !== 'fit' && zoom > 1 ? 'overflow-x-auto' : 'overflow-x-hidden'} p-2 sm:p-3`}
                 >
                     <div ref={measureRef} className="w-full">
@@ -843,6 +848,7 @@ export default function InvoicePreview({
                                     return (
                                         <div
                                             key={i}
+                                            data-page-index={i}
                                             ref={el => {
                                                 pageRefs.current[i] = el;
                                             }}
@@ -856,6 +862,7 @@ export default function InvoicePreview({
                                                     size={size}
                                                     width={effectiveWidth}
                                                     selectableText
+                                                    paused={expanded}
                                                     overlay={renderOverlay}
                                                 />
                                             ) : (
@@ -869,6 +876,7 @@ export default function InvoicePreview({
                                                             page={i}
                                                             size={size}
                                                             width={swapped ? pageHeight : effectiveWidth}
+                                                            paused={expanded}
                                                         />
                                                     </div>
                                                     {renderOverlay(overlayScale)}

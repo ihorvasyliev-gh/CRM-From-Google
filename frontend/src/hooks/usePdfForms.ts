@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS, type PdfFormTemplate, type PdfFormTemplateDraft } fro
 
 // Templates live in public.pdf_form_templates, their PDFs in the private "pdf-forms" bucket (migration 75).
 const PDF_FORMS_BUCKET = 'pdf-forms';
-const PDF_FORMS_KEY = ['pdf_form_templates'] as const;
+export const PDF_FORMS_KEY = ['pdf_form_templates'] as const;
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
 function normalize(row: PdfFormTemplate): PdfFormTemplate {
@@ -24,8 +24,10 @@ export function useFormUserName(): string {
     return (meta.full_name || meta.name || user?.email || '').trim();
 }
 
-async function fetchPdfFormTemplates(): Promise<PdfFormTemplate[]> {
-    const { data, error } = await supabase.from('pdf_form_templates').select('*').order('name');
+const PDF_FORM_TEMPLATE_SELECT = 'id, name, description, pdf_path, pdf_name, revision, fields, column_aliases, settings, created_at, updated_at';
+
+export async function fetchPdfFormTemplates(): Promise<PdfFormTemplate[]> {
+    const { data, error } = await supabase.from('pdf_form_templates').select(PDF_FORM_TEMPLATE_SELECT).order('name');
     if (error) throw error;
     return ((data ?? []) as PdfFormTemplate[]).map(normalize);
 }

@@ -145,7 +145,13 @@ export function UnderlineTabs<T extends string>({
         const el = listRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
         const list = listRef.current;
         if (!el || !list || list.scrollWidth <= list.clientWidth) return;
-        list.scrollTo({ left: el.offsetLeft - list.clientWidth / 2 + el.offsetWidth / 2, behavior: 'smooth' });
+        const reduceMotion = typeof window !== 'undefined'
+            && typeof window.matchMedia === 'function'
+            && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        list.scrollTo({
+            left: el.offsetLeft - list.clientWidth / 2 + el.offsetWidth / 2,
+            behavior: reduceMotion ? 'auto' : 'smooth',
+        });
     }, [value]);
 
     return (

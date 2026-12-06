@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import GeneralTab from './GeneralTab';
 import {
     getPushStatus,
@@ -37,20 +38,39 @@ vi.mock('../../lib/supabase', () => ({
 function renderGeneralTab(overrides?: {
     darkMode?: boolean;
     density?: 'comfortable' | 'compact';
+    queryClient?: QueryClient;
 }) {
+    const queryClient = overrides?.queryClient ?? new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+    });
     const onDarkModeChange = vi.fn();
     const onDensityChange = vi.fn();
 
     const utils = render(
-        <GeneralTab
-            darkMode={overrides?.darkMode ?? false}
-            onDarkModeChange={onDarkModeChange}
-            density={overrides?.density ?? 'comfortable'}
-            onDensityChange={onDensityChange}
-        />,
+        <QueryClientProvider client={queryClient}>
+            <GeneralTab
+                darkMode={overrides?.darkMode ?? false}
+                onDarkModeChange={onDarkModeChange}
+                density={overrides?.density ?? 'comfortable'}
+                onDensityChange={onDensityChange}
+            />
+        </QueryClientProvider>,
     );
 
-    return { ...utils, onDarkModeChange, onDensityChange };
+    const rerenderTab = (next: { darkMode: boolean; density: 'comfortable' | 'compact'; onDarkModeChange?: typeof onDarkModeChange; onDensityChange?: typeof onDensityChange }) => {
+        utils.rerender(
+            <QueryClientProvider client={queryClient}>
+                <GeneralTab
+                    darkMode={next.darkMode}
+                    onDarkModeChange={next.onDarkModeChange ?? onDarkModeChange}
+                    density={next.density}
+                    onDensityChange={next.onDensityChange ?? onDensityChange}
+                />
+            </QueryClientProvider>,
+        );
+    };
+
+    return { ...utils, queryClient, rerenderTab, onDarkModeChange, onDensityChange };
 }
 
 describe('GeneralTab', () => {
@@ -99,7 +119,7 @@ describe('GeneralTab', () => {
     });
 
     it('theme selector cards call onDarkModeChange and reflect aria-pressed', async () => {
-        const { onDarkModeChange, rerender } = renderGeneralTab({ darkMode: false });
+        const { onDarkModeChange, rerenderTab } = renderGeneralTab({ darkMode: false });
         await screen.findByText('Off');
 
         const lightCard = screen.getByRole('button', { name: /^Light/ });
@@ -111,14 +131,7 @@ describe('GeneralTab', () => {
         fireEvent.click(darkCard);
         expect(onDarkModeChange).toHaveBeenCalledWith(true);
 
-        rerender(
-            <GeneralTab
-                darkMode={true}
-                onDarkModeChange={onDarkModeChange}
-                density="comfortable"
-                onDensityChange={vi.fn()}
-            />,
-        );
+        rerenderTab({ darkMode: true, density: 'comfortable', onDarkModeChange, onDensityChange: vi.fn() });
 
         expect(screen.getByRole('button', { name: /^Dark/ })).toHaveAttribute('aria-pressed', 'true');
         expect(screen.getByRole('button', { name: /^Light/ })).toHaveAttribute('aria-pressed', 'false');
@@ -128,7 +141,7 @@ describe('GeneralTab', () => {
     });
 
     it('interface density cards call onDensityChange and reflect aria-pressed', async () => {
-        const { onDensityChange, rerender } = renderGeneralTab({ density: 'comfortable' });
+        const { onDensityChange, rerenderTab } = renderGeneralTab({ density: 'comfortable' });
         await screen.findByText('Off');
 
         const comfortableCard = screen.getByRole('button', { name: /^Comfortable/ });
@@ -140,14 +153,7 @@ describe('GeneralTab', () => {
         fireEvent.click(compactCard);
         expect(onDensityChange).toHaveBeenCalledWith('compact');
 
-        rerender(
-            <GeneralTab
-                darkMode={false}
-                onDarkModeChange={vi.fn()}
-                density="compact"
-                onDensityChange={onDensityChange}
-            />,
-        );
+        rerenderTab({ darkMode: false, density: 'compact', onDarkModeChange: vi.fn(), onDensityChange });
 
         expect(screen.getByRole('button', { name: /^Compact/ })).toHaveAttribute('aria-pressed', 'true');
         expect(screen.getByRole('button', { name: /^Comfortable/ })).toHaveAttribute('aria-pressed', 'false');
@@ -222,6 +228,23 @@ describe('GeneralTab', () => {
             expect(await screen.findByText('Not supported')).toBeInTheDocument();
             expect(screen.getByText(/Web Push notifications are not supported in this browser/i)).toBeInTheDocument();
             expect(screen.queryByRole('button', { name: 'Enable notifications' })).not.toBeInTheDocument();
+        });
+
+        it('deduplicates rapid focus and visibilitychange events into a single push status check', async () => {
+            renderGeneralTab();
+            await screen.findByText('Off');
+
+            // Initial mount triggers one check; rapid visibilitychange + focus right after should be throttled
+            const callsAfterMount = vi.mocked(getPushStatus).mock.calls.length;
+            expect(callsAfterMount).toBe(1);
+
+            Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+            fireEvent(document, new Event('visibilitychange'));
+            fireEvent(window, new Event('focus'));
+
+            await waitFor(() => {
+                expect(vi.mocked(getPushStatus).mock.calls.length).toBe(callsAfterMount);
+            });
         });
     });
 });

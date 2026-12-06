@@ -119,7 +119,6 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
             }
         },
         enabled: open && needsCourseDate && !!selectedCourseId,
-        staleTime: 30_000,
     });
 
     // Auto-select the next upcoming saved date unless the user already picked a date manually

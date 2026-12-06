@@ -5,23 +5,25 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { getUserRole } from '../lib/roles';
 import { setupSleepAndWakeListener } from '../lib/realtimeSync';
+import {
+    acquireGlobalRealtimeOwner,
+    emitGlobalRealtimeStatus,
+    emitGlobalRealtimeTable,
+    type GlobalRealtimeStatus,
+    type RealtimeTablePayload,
+} from '../lib/realtimeBus';
 import { ENROLLMENTS_KEY, patchCachedEnrollments, syncCachedEnrollments, updateCachedRelations, type RelationRow } from '../lib/enrollmentCache';
 import { STUDENT_VIEW_KEYS } from '../lib/studentCache';
 
 /**
- * Global Supabase realtime subscription hook.
+ * Global Supabase realtime subscription hook — owns the single root WebSocket channel
+ * (`global_sync`) for the entire application.
  *
- * Subscribes to postgres_changes on the enrollments, students, courses, employment_status,
- * outreach and student_flags tables and invalidates the relevant React Query caches
- * so that every page stays in sync without needing a manual refresh. Changed enrollments are
- * re-read one by one into the cached list rather than reloading all of them, and edited students
- * and courses are written into it from the event itself.
- *
- * A dropped channel is rebuilt, and once it is live again everything is reloaded (the enrollment
- * list only catches up on what changed since): changes made while it was down are never sent.
- * Waking from sleep and coming back online rebuild it the same way. A return to the tab only reloads when something was missed (or, as a safety net, when the
- * last reload is old): reloading every enrollment on each switch back from Outlook made the app
- * slow to come back to.
+ * Subscribes to postgres_changes on the 13 actively mutating tables (dropping 8 rarely-changed
+ * template tables that refresh via local mutations / tab visits), broadcasts connection status
+ * and row events to `realtimeBus` so `useNetworkSyncStatus`, `useConfirmationNotifier`, and
+ * `useTodoRealtimeNotifier` reuse this channel with zero extra sockets, and applies smart
+ * delta-patching / selective invalidation on `enrollments` updates.
  *
  * Mount this hook **once** at the App level.
  */
@@ -30,6 +32,9 @@ const VIEWER_ENROLLMENT_KEYS = ['viewer_courses', 'viewer_course_roster', 'viewe
 
 /** The cached list of every enrollment itself (not the per-student lists under the same prefix). */
 const isEnrollmentList = (key: readonly unknown[]) => key.length === 1 && key[0] === ENROLLMENTS_KEY[0];
+
+/** Immutable cached binary blobs (e.g. downloaded DOCX template ArrayBuffers) skipped during resyncAll. */
+const isImmutableCacheKey = (key: readonly unknown[]) => key[0] === 'doc_tpl_bytes';
 
 /** A return to the tab with a live channel reloads everything at most this often (safety net). */
 const SOFT_RESYNC_MIN_INTERVAL_MS = 10 * 60_000;
@@ -47,6 +52,40 @@ function changedRowId(payload: unknown): string | undefined {
     const { new: next, old } = (payload ?? {}) as { new?: { id?: unknown }; old?: { id?: unknown } };
     const id = next?.id ?? old?.id;
     return typeof id === 'string' ? id : undefined;
+}
+
+/**
+ * Decide which expensive secondary caches an `enrollments` realtime event actually affects.
+ * Routine edits (notes, priority, invite dates) skip `outcomes_graduates` and `pending_completions`
+ * RPCs, while completions, deletes, completion-request changes, or partial payloads keep them fresh.
+ */
+function adminEnrollmentInvalidationKeys(payload: unknown): string[] {
+    const p = (payload ?? {}) as RealtimeTablePayload;
+    const keys = ['enrollments', 'dashboard_stats', 'course_enrollment_counts', ...VIEWER_ENROLLMENT_KEYS];
+    const eventType = p.eventType;
+    const nextStatus = typeof p.new?.status === 'string' ? p.new.status : undefined;
+    const oldStatus = typeof p.old?.status === 'string' ? p.old.status : undefined;
+    const completionReqStatus = typeof p.new?.completion_request_status === 'string'
+        ? p.new.completion_request_status
+        : undefined;
+    const hasPendingCompDate = p.new?.pending_completion_date != null;
+    const statusUnknown = !nextStatus;
+
+    if (eventType === 'DELETE' || statusUnknown || nextStatus === 'completed' || oldStatus === 'completed') {
+        keys.push('outcomes_graduates');
+    }
+
+    if (
+        eventType === 'DELETE'
+        || statusUnknown
+        || nextStatus === 'completed'
+        || (completionReqStatus !== undefined && completionReqStatus !== 'none')
+        || hasPendingCompDate
+    ) {
+        keys.push('pending_completions');
+    }
+
+    return keys;
 }
 
 export function useGlobalRealtimeSync() {
@@ -121,10 +160,11 @@ export function useGlobalRealtimeSync() {
         }
         lastResyncRef.current = Date.now();
         console.log(`[useGlobalRealtimeSync] Resyncing active queries (source: ${source})`);
-        // Everything reloads except the enrollment list, which catches up on the rows changed
-        // since it was read: reloading it whole downloaded every enrollment again after each
-        // dropped connection and on returns to the tab
-        queryClient.invalidateQueries({ predicate: q => !isEnrollmentList(q.queryKey) });
+        // Everything reloads except the enrollment list (which catches up incrementally)
+        // and immutable binary template buffers (doc_tpl_bytes).
+        queryClient.invalidateQueries({
+            predicate: q => !isEnrollmentList(q.queryKey) && !isImmutableCacheKey(q.queryKey),
+        });
         if (getUserRole(user) === 'admin') {
             void syncCachedEnrollments(queryClient).then(synced => {
                 if (!synced) queryClient.invalidateQueries({ queryKey: ENROLLMENTS_KEY, exact: true });
@@ -161,12 +201,13 @@ export function useGlobalRealtimeSync() {
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'enrollments' },
                     payload => {
+                        emitGlobalRealtimeTable('enrollments', (payload ?? {}) as RealtimeTablePayload);
                         const id = changedRowId(payload);
                         if (id) pendingEnrollmentIdsRef.current?.add(id);
                         else pendingEnrollmentIdsRef.current = null;
                         queueInvalidation(
                             isAdmin
-                                ? ['enrollments', 'dashboard_stats', 'outcomes_graduates', 'course_enrollment_counts', 'pending_completions', ...VIEWER_ENROLLMENT_KEYS]
+                                ? adminEnrollmentInvalidationKeys(payload)
                                 : [...VIEWER_ENROLLMENT_KEYS]
                         );
                     }
@@ -203,6 +244,18 @@ export function useGlobalRealtimeSync() {
                     () => {
                         queueInvalidation(['student_flags']);
                     }
+                )
+                // ─── Course sessions & sent reminders ───────────
+                .on(
+                    'postgres_changes',
+                    { event: '*', schema: 'public', table: 'invite_dates' },
+                    () => {
+                        queueInvalidation(
+                            isAdmin
+                                ? ['invite_dates', 'course_sessions', 'reminders_sent', 'reminders_tomorrow_sent', 'viewer_upcoming_courses']
+                                : ['viewer_upcoming_courses', 'restricted_student_detail']
+                        );
+                    }
                 );
         }
 
@@ -213,21 +266,14 @@ export function useGlobalRealtimeSync() {
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'outreach_contacts' },
                     () => {
-                        queueInvalidation(['outreach_contacts']);
+                        queueInvalidation(['outreach_contacts', 'analytics_external_lists_summary_v1']);
                     }
                 )
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'outreach_lists' },
                     () => {
-                        queueInvalidation(['outreach_lists']);
-                    }
-                )
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'outcome_call_claims' },
-                    () => {
-                        queueInvalidation(['outcome_call_claims']);
+                        queueInvalidation(['outreach_lists', 'analytics_external_lists_summary_v1']);
                     }
                 );
         }
@@ -243,15 +289,6 @@ export function useGlobalRealtimeSync() {
             );
         }
 
-        // ─── PDF Form templates (available to all signed-in roles) ─
-        channel = channel.on(
-            'postgres_changes',
-            { event: '*', schema: 'public', table: 'pdf_form_templates' },
-            () => {
-                queueInvalidation(['pdf_form_templates']);
-            }
-        );
-
         if (isAdmin) {
             // ─── Employment Status ───────────────────────────
             channel = channel
@@ -262,57 +299,7 @@ export function useGlobalRealtimeSync() {
                         queueInvalidation(['outcomes_graduates', 'analytics_employment_statuses_v1']);
                     }
                 )
-                // ─── Course sessions & sent reminders ────────────
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'invite_dates' },
-                    () => {
-                        queueInvalidation(['course_sessions', 'reminders_sent', 'reminders_tomorrow_sent']);
-                    }
-                )
-                // ─── Documents (templates, variables, Excel columns, run history) ─
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'document_templates' },
-                    () => {
-                        queueInvalidation(['doc_templates']);
-                    }
-                )
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'attendance_templates' },
-                    () => {
-                        queueInvalidation(['doc_att_template']);
-                    }
-                )
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'label_templates' },
-                    () => {
-                        queueInvalidation(['doc_label_template']);
-                    }
-                )
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'sicap_templates' },
-                    () => {
-                        queueInvalidation(['doc_sicap_template']);
-                    }
-                )
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'template_variables' },
-                    () => {
-                        queueInvalidation(['doc_custom_vars']);
-                    }
-                )
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'document_settings' },
-                    () => {
-                        queueInvalidation(['doc_excel_columns']);
-                    }
-                )
+                // ─── Document generation run history ─────────────
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'document_generations' },
@@ -320,33 +307,28 @@ export function useGlobalRealtimeSync() {
                         queueInvalidation(['doc_generations']);
                     }
                 )
-                .on(
-                    'postgres_changes',
-                    { event: '*', schema: 'public', table: 'certificate_templates' },
-                    () => {
-                        queueInvalidation(['certificate_templates']);
-                    }
-                )
                 // ─── Cheque requisitions (admin history, statuses & supplier memory) ─
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'cheque_requisitions' },
                     () => {
-                        queueInvalidation(['cheque_requisitions']);
+                        queueInvalidation(['cheque_requisitions', 'cheque_suppliers_summary']);
                     }
                 )
-                // ─── Admin To-Do & comments (live multi-admin sync) ────
+                // ─── Admin To-Do & comments (live multi-admin sync + sidebar badge) ─
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'admin_todos' },
-                    () => {
-                        queueInvalidation(['admin_todos']);
+                    payload => {
+                        emitGlobalRealtimeTable('admin_todos', (payload ?? {}) as RealtimeTablePayload);
+                        queueInvalidation(['admin_todos', 'admin_todo_badge_counts']);
                     }
                 )
                 .on(
                     'postgres_changes',
                     { event: '*', schema: 'public', table: 'admin_todo_comments' },
-                    () => {
+                    payload => {
+                        emitGlobalRealtimeTable('admin_todo_comments', (payload ?? {}) as RealtimeTablePayload);
                         queueInvalidation(['admin_todos', 'admin_todo_comments']);
                     }
                 );
@@ -356,6 +338,7 @@ export function useGlobalRealtimeSync() {
                 // Ignore late status callbacks from channels we already replaced/removed —
                 // otherwise removing the old channel ("CLOSED") would schedule a pointless resubscribe loop.
                 if (activeChannelRef.current !== channel) return;
+                emitGlobalRealtimeStatus(status as GlobalRealtimeStatus);
                 if (status === 'SUBSCRIBED') {
                     if (retryTimeoutRef.current) {
                         clearTimeout(retryTimeoutRef.current);
@@ -388,6 +371,8 @@ export function useGlobalRealtimeSync() {
 
     useEffect(() => {
         if (!user) return;
+
+        const releaseOwner = acquireGlobalRealtimeOwner();
 
         // Data was just fetched on mount — don't resync again on the very next focus event
         lastResyncRef.current = Date.now();
@@ -427,12 +412,16 @@ export function useGlobalRealtimeSync() {
             }, 300);
         };
 
-        const cleanupWake = setupSleepAndWakeListener((reason) => handleResync(reason));
+        const cleanupWake = setupSleepAndWakeListener(
+            (reason) => handleResync(reason),
+            { sleepThresholdMs: 20_000, checkIntervalMs: 5_000 },
+        );
 
         const handleCustomReconnect = () => handleResync('crm:realtime-reconnect');
         window.addEventListener('crm:realtime-reconnect', handleCustomReconnect);
 
         return () => {
+            releaseOwner();
             cleanupWake();
             window.removeEventListener('crm:realtime-reconnect', handleCustomReconnect);
             if (pendingResyncRef.current) {

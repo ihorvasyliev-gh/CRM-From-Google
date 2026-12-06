@@ -1,9 +1,9 @@
 -- ============================================================
--- schema.sql — Reference baseline database schema (migrations 01–101)
+-- schema.sql — Reference baseline database schema (migrations 01–111)
 --
 -- Reflects all public.* tables, columns, primary keys, foreign keys,
--- CHECK/UNIQUE constraints, and key indexes as of migration 101
--- (supabase/101_student_filters_rpc.sql).
+-- CHECK/UNIQUE constraints, and key indexes as of migration 111
+-- (supabase/111_perf_triggers_and_batch_rpcs.sql).
 --
 -- RPCs, triggers, views, storage policies, and role-based RLS policies
 -- (including is_app_admin() and viewer/outreach/forms restrictions) are
@@ -17,6 +17,7 @@
 -- Enable required extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+CREATE EXTENSION IF NOT EXISTS "pg_trgm"; -- migration 109
 
 -- ============================================================
 -- TABLES
@@ -32,6 +33,19 @@ CREATE TABLE IF NOT EXISTS students (
     address            TEXT,
     eircode            TEXT,
     normalized_eircode TEXT        GENERATED ALWAYS AS (upper(replace(eircode, ' '::text, ''::text))) STORED, -- migration 28
+    phone_digits       TEXT        GENERATED ALWAYS AS (regexp_replace(COALESCE(phone, ''), '\D', '', 'g')) STORED, -- migration 109
+    search_text        TEXT        GENERATED ALWAYS AS (
+        lower(
+            COALESCE(first_name, '') || ' ' ||
+            COALESCE(last_name, '') || ' ' ||
+            COALESCE(email, '') || ' ' ||
+            COALESCE(address, '') || ' ' ||
+            COALESCE(eircode, '') || ' ' ||
+            replace(COALESCE(eircode, ''), ' ', '') || ' ' ||
+            COALESCE(phone, '') || ' ' ||
+            regexp_replace(COALESCE(phone, ''), '\D', '', 'g')
+        )
+    ) STORED, -- migration 109
     dob                DATE,
     last_synced_at     TIMESTAMPTZ DEFAULT now(),
     created_at         TIMESTAMPTZ DEFAULT now(),
@@ -417,23 +431,42 @@ CREATE INDEX IF NOT EXISTS idx_students_email_normalized   ON students (lower(tr
 CREATE INDEX IF NOT EXISTS idx_students_phone              ON students(phone);
 CREATE INDEX IF NOT EXISTS idx_students_normalized_eircode ON students(normalized_eircode); -- migration 28
 CREATE INDEX IF NOT EXISTS idx_students_created_at         ON students (created_at DESC);    -- migration 44
+CREATE INDEX IF NOT EXISTS idx_students_created_at_id      ON students (created_at DESC NULLS LAST, id ASC); -- migration 109
 CREATE INDEX IF NOT EXISTS idx_students_updated_at         ON students (updated_at);         -- migration 99
+CREATE INDEX IF NOT EXISTS idx_students_search_text_trgm   ON students USING gin (search_text gin_trgm_ops); -- migration 109
+CREATE INDEX IF NOT EXISTS idx_students_phone_digits_trgm  ON students USING gin (phone_digits gin_trgm_ops); -- migration 109
 
--- Courses
-CREATE INDEX IF NOT EXISTS idx_courses_name                ON courses(name);
+-- Courses (unique index on name enforces uniqueness; duplicate idx_courses_name dropped in migration 109)
 CREATE INDEX IF NOT EXISTS idx_courses_active              ON courses (name) WHERE archived_at IS NULL; -- migration 100
 CREATE INDEX IF NOT EXISTS idx_courses_updated_at          ON courses (updated_at);          -- migration 99
 
--- Enrollments
+-- Enrollments (duplicate prefix idx_enrollments_course_id dropped in migration 109)
 CREATE INDEX IF NOT EXISTS idx_enrollments_student_id      ON enrollments(student_id);       -- migration 10
-CREATE INDEX IF NOT EXISTS idx_enrollments_course_id       ON enrollments(course_id);        -- migration 10
 CREATE INDEX IF NOT EXISTS idx_enrollments_status          ON enrollments(status);           -- migration 44
 CREATE INDEX IF NOT EXISTS idx_enrollments_created_at      ON enrollments (created_at DESC); -- migration 44
 CREATE INDEX IF NOT EXISTS idx_enrollments_updated_at      ON enrollments (updated_at);      -- migration 84
+CREATE INDEX IF NOT EXISTS idx_enrollments_updated_at_id   ON enrollments (updated_at DESC, id ASC); -- migration 109
 CREATE INDEX IF NOT EXISTS idx_enrollments_course_status   ON enrollments (course_id, status); -- migration 44
+CREATE INDEX IF NOT EXISTS idx_enrollments_course_status_created
+    ON enrollments (course_id, status, created_at DESC, id ASC); -- migration 109
+CREATE INDEX IF NOT EXISTS idx_enrollments_active_created_id
+    ON enrollments (created_at DESC, id ASC)
+    WHERE status IN ('requested', 'invited', 'confirmed'); -- migration 109
+CREATE INDEX IF NOT EXISTS idx_enrollments_completed_outcomes
+    ON enrollments (student_id, course_id)
+    INCLUDE (completed_date, confirmed_date, completed_at, invited_date, created_at)
+    WHERE status = 'completed'; -- migration 109
 CREATE INDEX IF NOT EXISTS idx_enrollments_course_confirmed_date
     ON enrollments (course_id, confirmed_date)
     WHERE status IN ('confirmed', 'completed'); -- migration 57
+CREATE INDEX IF NOT EXISTS idx_enrollments_invited_course_date
+    ON enrollments (course_id, invited_date)
+    WHERE status = 'invited' AND invited_date IS NOT NULL; -- migration 109
+CREATE INDEX IF NOT EXISTS idx_enrollments_invited_dates_gin
+    ON enrollments USING gin (invited_dates)
+    WHERE invited_dates IS NOT NULL; -- migration 109
+CREATE INDEX IF NOT EXISTS idx_enrollments_student_status_course
+    ON enrollments (student_id, status, course_id); -- migration 109
 CREATE INDEX IF NOT EXISTS idx_enrollments_completion_pending
     ON enrollments (completion_request_status)
     WHERE completion_request_status = 'pending'; -- migration 41
@@ -441,20 +474,30 @@ CREATE INDEX IF NOT EXISTS idx_enrollments_queue_requested
     ON enrollments (course_id, is_priority DESC, created_at ASC, id ASC)
     WHERE status = 'requested'; -- migration 99
 
+-- Invite dates
+CREATE INDEX IF NOT EXISTS idx_invite_dates_date ON invite_dates (invite_date); -- migration 109
+CREATE INDEX IF NOT EXISTS idx_invite_dates_scheduled
+    ON invite_dates (course_id, invite_date)
+    WHERE start_time IS NOT NULL OR end_time IS NOT NULL OR location IS NOT NULL OR days IS NOT NULL; -- migration 109
+
 -- Confirmation tokens
 CREATE INDEX IF NOT EXISTS idx_confirmation_tokens_expires     ON confirmation_tokens(expires_at); -- migration 05
 CREATE INDEX IF NOT EXISTS idx_confirmation_tokens_course_date ON confirmation_tokens (course_id, course_date); -- migration 99
 
--- Student flags & non-duplicates
+-- Student flags & non-duplicates (duplicate PK prefix idx_student_non_duplicates_a dropped in migration 109)
 CREATE INDEX IF NOT EXISTS idx_student_flags_student       ON student_flags(student_id); -- migration 17
 CREATE INDEX IF NOT EXISTS idx_student_flags_course_id     ON student_flags(course_id);  -- migration 99
-CREATE INDEX IF NOT EXISTS idx_student_non_duplicates_a    ON student_non_duplicates(student_a_id); -- migration 24
 CREATE INDEX IF NOT EXISTS idx_student_non_duplicates_b    ON student_non_duplicates(student_b_id); -- migration 24
 
--- Employment status & outreach
-CREATE INDEX IF NOT EXISTS idx_employment_status_student   ON employment_status(student_id); -- migration 15
+-- Employment status & outreach (duplicate idx_employment_status_student dropped in migration 109)
 CREATE UNIQUE INDEX IF NOT EXISTS uq_outreach_contacts_list_email
-    ON outreach_contacts (list_id, lower(trim(email))); -- migration 61
+    ON outreach_contacts (list_id, lower(trim(email)))
+    WHERE email IS NOT NULL AND btrim(email) <> ''; -- migrations 61, 104
+CREATE INDEX IF NOT EXISTS idx_outreach_contacts_list_created
+    ON outreach_contacts (list_id, created_at DESC, id ASC); -- migration 109
+CREATE INDEX IF NOT EXISTS idx_outreach_contacts_email_norm
+    ON outreach_contacts (lower(trim(email)))
+    WHERE email IS NOT NULL AND btrim(email) <> ''; -- migration 109
 
 -- Push subscriptions
 CREATE INDEX IF NOT EXISTS idx_user_push_subscriptions_user_id ON user_push_subscriptions(user_id); -- migration 33
@@ -471,18 +514,19 @@ CREATE INDEX IF NOT EXISTS idx_cheque_requisitions_created_at   ON cheque_requis
 CREATE INDEX IF NOT EXISTS idx_cheque_requisitions_status       ON cheque_requisitions (status); -- migration 95
 CREATE INDEX IF NOT EXISTS idx_cheque_requisitions_invoice_date ON cheque_requisitions (invoice_date DESC NULLS LAST); -- migration 95
 
--- Admin todos
-CREATE INDEX IF NOT EXISTS idx_admin_todos_active_order
-    ON admin_todos (status, is_pinned DESC, due_date ASC NULLS LAST, created_at DESC); -- migration 96
-CREATE INDEX IF NOT EXISTS idx_admin_todos_assignee ON admin_todos (assignee_id) WHERE assignee_id IS NOT NULL; -- migration 96
-CREATE INDEX IF NOT EXISTS idx_admin_todos_course   ON admin_todos (course_id)   WHERE course_id IS NOT NULL;   -- migration 96
-CREATE INDEX IF NOT EXISTS idx_admin_todos_student  ON admin_todos (student_id)  WHERE student_id IS NOT NULL;  -- migration 96
+-- Admin todos (unused idx_admin_todos_active_order replaced by created_id in migration 109)
+CREATE INDEX IF NOT EXISTS idx_admin_todos_created_id ON admin_todos (created_at DESC, id DESC); -- migration 109
+CREATE INDEX IF NOT EXISTS idx_admin_todos_assignee   ON admin_todos (assignee_id) WHERE assignee_id IS NOT NULL; -- migration 96
+CREATE INDEX IF NOT EXISTS idx_admin_todos_course     ON admin_todos (course_id)   WHERE course_id IS NOT NULL;   -- migration 96
+CREATE INDEX IF NOT EXISTS idx_admin_todos_student    ON admin_todos (student_id)  WHERE student_id IS NOT NULL;  -- migration 96
 CREATE INDEX IF NOT EXISTS idx_admin_todo_comments_todo_created ON admin_todo_comments (todo_id, created_at ASC); -- migration 96
 
 -- Audit log
 CREATE INDEX IF NOT EXISTS idx_audit_log_created_at        ON audit_log (created_at DESC); -- migration 100
 CREATE INDEX IF NOT EXISTS idx_audit_log_action_created_at ON audit_log (action, created_at DESC); -- migration 100
 CREATE INDEX IF NOT EXISTS idx_audit_log_entity            ON audit_log (entity_type, entity_id); -- migration 100
+CREATE INDEX IF NOT EXISTS idx_audit_log_actor_created     ON audit_log (actor_email, created_at DESC); -- migration 109
+CREATE INDEX IF NOT EXISTS idx_audit_log_summary_trgm      ON audit_log USING gin (summary gin_trgm_ops); -- migration 109
 
 -- ============================================================
 -- ROW LEVEL SECURITY
@@ -582,10 +626,25 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- Auto-update updated_at on enrollments (skip bump when only confirmed_push_sent_at changes; migration 111)
+CREATE OR REPLACE FUNCTION update_enrollments_updated_at_fn()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.confirmed_push_sent_at IS DISTINCT FROM OLD.confirmed_push_sent_at
+       AND (to_jsonb(NEW) - 'confirmed_push_sent_at' - 'updated_at')
+           = (to_jsonb(OLD) - 'confirmed_push_sent_at' - 'updated_at')
+    THEN
+        RETURN NEW;
+    END IF;
+    NEW.updated_at := now();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public;
+
 DROP TRIGGER IF EXISTS update_enrollments_updated_at ON enrollments;
 CREATE TRIGGER update_enrollments_updated_at
     BEFORE UPDATE ON enrollments
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+    FOR EACH ROW EXECUTE FUNCTION update_enrollments_updated_at_fn();
 
 DROP TRIGGER IF EXISTS update_students_updated_at ON students;
 CREATE TRIGGER update_students_updated_at
@@ -904,23 +963,25 @@ GRANT EXECUTE ON FUNCTION bulk_update_registration_dates(JSONB) TO authenticated
 
 -- ──────────────────────────────────────────────────────────────
 
--- mark_students_outcomes_pending
+-- mark_students_outcomes_pending (set-based, SECURITY INVOKER; migrations 15, 22, 26, 111)
 -- Bulk-marks graduates as 'pending' for employment follow-up.
 CREATE OR REPLACE FUNCTION mark_students_outcomes_pending(p_student_ids UUID[])
 RETURNS VOID AS $$
-DECLARE
-    v_id UUID;
 BEGIN
-    FOREACH v_id IN ARRAY p_student_ids
-    LOOP
-        INSERT INTO employment_status (student_id, status, last_invited_at)
-        VALUES (v_id, 'pending', now())
-        ON CONFLICT (student_id)
-        DO UPDATE SET status = 'pending', last_invited_at = now();
-    END LOOP;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+    IF p_student_ids IS NULL OR COALESCE(array_length(p_student_ids, 1), 0) = 0 THEN
+        RETURN;
+    END IF;
 
+    INSERT INTO employment_status (student_id, status, last_invited_at)
+    SELECT DISTINCT s_id, 'pending', now()
+    FROM unnest(p_student_ids) AS s_id
+    WHERE s_id IS NOT NULL
+    ON CONFLICT (student_id)
+    DO UPDATE SET status = 'pending', last_invited_at = now();
+END;
+$$ LANGUAGE plpgsql SECURITY INVOKER SET search_path = public;
+
+REVOKE EXECUTE ON FUNCTION mark_students_outcomes_pending(UUID[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION mark_students_outcomes_pending(UUID[]) TO authenticated;
 
 -- ──────────────────────────────────────────────────────────────
@@ -1213,7 +1274,8 @@ GRANT EXECUTE ON FUNCTION merge_students(UUID, UUID) TO authenticated;
 -- ============================================================
 -- REALTIME
 -- (Applied by numbered migrations 06, 16, 21, 61, 93, 95, 96, 99,
---  or via Supabase Dashboard → Database → Replication)
+--  102, 111 — 14 actively mutating tables; 8 rarely-changed template/
+--  settings tables removed in migration 111 to cut WAL overhead)
 -- ============================================================
 -- ALTER PUBLICATION supabase_realtime ADD TABLE enrollments;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE students;
@@ -1222,17 +1284,10 @@ GRANT EXECUTE ON FUNCTION merge_students(UUID, UUID) TO authenticated;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE employment_status;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE outreach_lists;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE outreach_contacts;
--- ALTER PUBLICATION supabase_realtime ADD TABLE document_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE attendance_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE label_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE sicap_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE template_variables;
--- ALTER PUBLICATION supabase_realtime ADD TABLE document_settings;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE document_generations;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE cheque_requisitions;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE admin_todos;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE admin_todo_comments;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE invite_dates;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE email_opt_outs;
--- ALTER PUBLICATION supabase_realtime ADD TABLE pdf_form_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE certificate_templates;
+-- ALTER PUBLICATION supabase_realtime ADD TABLE outcome_call_claims;

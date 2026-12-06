@@ -105,7 +105,7 @@ textarea:focus-visible {
     input,
     select,
     textarea {
-        transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+        transition-property: color, background-color, border-color, transform, opacity;
         transition-duration: 200ms;
         transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
     }
@@ -329,7 +329,11 @@ textarea:focus-visible {
 /* ===== Performance & Rendering Optimizations ===== */
 .cv-auto-row {
     content-visibility: auto;
-    contain-intrinsic-size: 0 52px;
+    contain-intrinsic-size: auto 56px;
+}
+
+.contain-card {
+    contain: layout style;
 }
 
 @media (min-width: 1024px) {

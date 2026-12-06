@@ -1,9 +1,18 @@
 // ─── Filling many forms: one PDF per row (zipped) and/or one combined file ───
+// Runs pdf-lib in a dedicated ES module Web Worker so the main thread stays smooth and
+// large batches run at full speed even in background tabs; falls back to the main thread
+// when Workers are unavailable (e.g. tests) or fail to start.
 
-import { FormFiller } from './fill';
 import type { RowPlan } from './plan';
 import type { FormField, TemplateSettings } from './types';
-import { loadChunk } from '../deployRecovery';
+import {
+    generateFormsBytes,
+    pdfAbortError,
+    type GenerateBytesResult,
+    type GenerateJobInput,
+    type GenerateWarning,
+} from './generateCore';
+import type { PdfWorkerMessage } from './pdfWorker';
 
 export interface GenerateOptions {
     separate: boolean;
@@ -22,65 +31,93 @@ export interface GeneratedFile {
 export interface GenerateResult {
     files: GeneratedFile[];
     /** Per form: warnings raised while drawing (text shortened, characters replaced) */
-    warnings: { fileName: string; messages: string[] }[];
+    warnings: GenerateWarning[];
 }
 
-const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
-
-function pdfBlob(bytes: Uint8Array): Blob {
-    return new Blob([bytes as BlobPart], { type: 'application/pdf' });
+function toGenerateResult(result: GenerateBytesResult): GenerateResult {
+    return {
+        files: result.files.map(file => ({
+            name: file.name,
+            blob: new Blob([file.buffer], { type: file.type }),
+        })),
+        warnings: result.warnings,
+    };
 }
 
-export async function generateForms(template: Uint8Array, fields: FormField[], settings: TemplateSettings, rows: RowPlan[], opts: GenerateOptions): Promise<GenerateResult> {
-    const filler = await FormFiller.create(template);
-    const files: GeneratedFile[] = [];
-    const warnings: GenerateResult['warnings'] = [];
-    // A single form needs no combined copy of itself
-    const combine = opts.combined && !(opts.separate && rows.length === 1);
-    const steps = (opts.separate ? rows.length : 0) + (combine ? rows.length : 0);
-    let done = 0;
-    const step = async () => {
-        done++;
-        opts.onProgress?.(done, steps);
-        if (opts.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-        // Let the page repaint (progress bar, cancel button) between forms
-        await tick();
+export async function generateForms(
+    template: Uint8Array,
+    fields: FormField[],
+    settings: TemplateSettings,
+    rows: RowPlan[],
+    opts: GenerateOptions,
+): Promise<GenerateResult> {
+    if (opts.signal?.aborted) throw pdfAbortError();
+
+    const input: GenerateJobInput = {
+        template,
+        fields,
+        settings,
+        rows,
+        separate: opts.separate,
+        combined: opts.combined,
+        baseName: opts.baseName,
     };
 
-    if (opts.separate) {
-        const parts: { name: string; bytes: Uint8Array }[] = [];
-        for (const row of rows) {
-            const filled = await filler.fill(fields, row.values, settings);
-            parts.push({ name: row.fileName, bytes: filled.bytes });
-            if (filled.warnings.length) warnings.push({ fileName: row.fileName, messages: filled.warnings });
-            await step();
-        }
-        if (parts.length === 1) {
-            files.push({ name: parts[0].name, blob: pdfBlob(parts[0].bytes) });
-        } else {
-            const PizZipModule = await loadChunk(() => import('pizzip'));
-            const PizZip = PizZipModule.default || PizZipModule;
-            const zip = new PizZip();
-            // PDFs are already compressed: store them as they are
-            parts.forEach(p => zip.file(p.name, p.bytes));
-            files.push({ name: `${opts.baseName}.zip`, blob: zip.generate({ type: 'blob', mimeType: 'application/zip', compression: 'STORE' }) });
-        }
+    const runInMainThread = () =>
+        generateFormsBytes(input, {
+            onProgress: opts.onProgress,
+            signal: opts.signal,
+            yieldBetweenSteps: true,
+        }).then(toGenerateResult);
+
+    if (typeof Worker === 'undefined') {
+        return runInMainThread();
     }
 
-    if (combine) {
-        const combined = await filler.combine(
-            rows.map(r => r.values),
-            fields,
-            settings,
-            () => step(),
-        );
-        if (!opts.separate) {
-            rows.forEach((row, i) => {
-                if (combined.warnings[i]?.length) warnings.push({ fileName: row.fileName, messages: combined.warnings[i] });
-            });
-        }
-        const bytes = combined.bytes;
-        files.push({ name: `${opts.baseName} (all ${rows.length}).pdf`, blob: pdfBlob(bytes) });
+    let worker: Worker;
+    try {
+        worker = new Worker(new URL('./pdfWorker.ts', import.meta.url), { type: 'module' });
+    } catch {
+        return runInMainThread();
     }
-    return { files, warnings };
+
+    return new Promise<GenerateResult>((resolve, reject) => {
+        let started = false;
+        const finish = () => {
+            worker.terminate();
+            opts.signal?.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => {
+            finish();
+            reject(pdfAbortError());
+        };
+        opts.signal?.addEventListener('abort', onAbort);
+
+        worker.onmessage = ({ data }: MessageEvent<PdfWorkerMessage>) => {
+            if (data.type === 'started') {
+                started = true;
+            } else if (data.type === 'progress') {
+                opts.onProgress?.(data.done, data.total);
+            } else if (data.type === 'done') {
+                finish();
+                resolve(toGenerateResult({ files: data.files, warnings: data.warnings }));
+            } else {
+                finish();
+                reject(new Error(data.message));
+            }
+        };
+
+        worker.onerror = event => {
+            event.preventDefault();
+            finish();
+            if (started) {
+                reject(new Error(event.message || 'PDF generation stopped unexpectedly'));
+            } else {
+                runInMainThread().then(resolve, reject);
+            }
+        };
+
+        // Copy template (not transfer) so main-thread fallback remains intact if the worker fails to boot
+        worker.postMessage(input);
+    });
 }

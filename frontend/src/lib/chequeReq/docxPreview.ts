@@ -319,20 +319,42 @@ export interface PageFixes {
     tables: FloatingTable[];
 }
 
-/** The Word file ready for docx-preview, and what to fix on the drawn pages (finishPages) */
-export async function docxForPreview(bytes: ArrayBuffer): Promise<PageFixes & { bytes: ArrayBuffer }> {
+/**
+ * Waits for fonts and two animation frames so docx-preview layout & tab stops settle
+ * without an artificial 500 ms sleep.
+ */
+export async function waitForDocxLayout(doc: Document = document): Promise<void> {
+    if (doc.fonts?.ready) {
+        await doc.fonts.ready.catch(() => null);
+    }
+    if (typeof requestAnimationFrame === 'function') {
+        await new Promise<void>(resolve => {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => resolve());
+            });
+        });
+    }
+}
+
+/** The Word file ready for docx-preview, its patched document.xml, and what to fix on the drawn pages (finishPages) */
+export async function docxForPreview(bytes: ArrayBuffer): Promise<PageFixes & { bytes: ArrayBuffer; documentXml: string }> {
     const { PizZip } = await loadDocxLibs();
     const zip = new PizZip(bytes);
     const documentXml = zip.file('word/document.xml')?.asText();
     const doc = documentXml ? new DOMParser().parseFromString(documentXml, 'application/xml') : null;
     const column = doc ? textColumn(doc) : LETTER_COLUMN;
+    let finalDocumentXml = documentXml ?? '';
     for (const part of zip.file(/^word\/(document|header\d*|footer\d*)\.xml$/)) {
         const xml = part.asText();
         const fixed = previewXml(xml, column);
-        if (fixed !== xml) zip.file(part.name, fixed);
+        if (fixed !== xml) {
+            zip.file(part.name, fixed);
+            if (part.name === 'word/document.xml') finalDocumentXml = fixed;
+        }
     }
     return {
         bytes: zip.generate({ type: 'arraybuffer' }),
+        documentXml: finalDocumentXml,
         border: doc ? pageBorder(doc) : null,
         tables: doc ? floatingTables(doc, column) : [],
     };
@@ -437,8 +459,14 @@ function lineHeights(host: HTMLElement, className: string): void {
         p.style.removeProperty('line-height');
         p.style.setProperty(prop[0], prop[1]);
     }
-    for (const span of Array.from(host.querySelectorAll<HTMLElement>(`section.${className} span`))) {
+    // Two-pass DOM: read computed font families for all spans first, then write --font-line
+    // so the browser does 1 style recalc instead of N interleaved read/write flushes.
+    const spans = Array.from(host.querySelectorAll<HTMLElement>(`section.${className} span`));
+    const values = spans.map(span => {
         const family = getComputedStyle(span).fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase();
-        span.style.setProperty('--font-line', String(FONT_LINE[family] ?? DEFAULT_FONT_LINE));
+        return String(FONT_LINE[family] ?? DEFAULT_FONT_LINE);
+    });
+    for (let i = 0; i < spans.length; i++) {
+        spans[i].style.setProperty('--font-line', values[i]);
     }
 }

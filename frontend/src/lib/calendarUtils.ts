@@ -3,6 +3,8 @@
  * Generates Google Calendar links and downloadable .ics files (Apple Calendar / Outlook)
  */
 
+import { downloadBlob } from './download';
+
 export interface CalendarEventParams {
     courseName: string;
     courseDate: string; // YYYY-MM-DD
@@ -118,11 +120,5 @@ export function downloadIcsFile(params: CalendarEventParams): void {
     const icsContent = buildIcsContent(params);
 
     const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
-    const link = document.createElement('a');
-    link.href = window.URL.createObjectURL(blob);
-    link.setAttribute('download', `${courseName.replace(/[^a-zA-Z0-9_-]/g, '_')}_Invitation.ics`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    window.URL.revokeObjectURL(link.href);
+    downloadBlob(blob, `${courseName.replace(/[^a-zA-Z0-9_-]/g, '_')}_Invitation.ics`);
 }

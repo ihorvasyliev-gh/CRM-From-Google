@@ -1,11 +1,12 @@
 // Shared by the Outcomes graduates table and the External lists (OutreachLists).
-import { useState, useEffect, type MouseEvent } from 'react';
+import { memo, useState, useEffect, type MouseEvent } from 'react';
 import { AlertCircle, Briefcase, CheckCircle, Loader2, Mail, MailX, Phone, PhoneMissed, PhoneOutgoing, Send, X } from 'lucide-react';
 import { formatDisplayDate } from '../lib/dateUtils';
 import { employmentTypeLabel, type OutcomeTrackingStatus } from '../lib/employmentTypes';
 import { formatPhoneDisplay, formatPhoneForCall } from '../lib/contactUtils';
 import { formatClaimAge, formatClaimerShortName, type OutcomeCallClaim } from '../lib/callClaims';
 import { useIsMobile } from '../hooks/useScreenSize';
+import { useNowMinute } from '../hooks/useNow';
 
 const pillCls = 'inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full';
 
@@ -195,7 +196,7 @@ export function PhoneLink({
  * Live presence pill shown on a row while someone is actively calling that person.
  * Own claim includes an inline release (×) button; colleague claim shows who & since when.
  */
-export function CallClaimBadge({
+export const CallClaimBadge = memo(function CallClaimBadge({
     claim,
     isMine,
     nowMs,
@@ -208,8 +209,10 @@ export function CallClaimBadge({
     onRelease?: () => void;
     onTakeOver?: () => void;
 }) {
+    const tickNow = useNowMinute(true);
+    const effectiveNow = nowMs !== undefined ? Math.max(tickNow, nowMs) : tickNow;
     const shortName = formatClaimerShortName(claim.claimer_name);
-    const age = formatClaimAge(claim.claimed_at, nowMs);
+    const age = formatClaimAge(claim.claimed_at, effectiveNow);
 
     if (isMine) {
         return (
@@ -217,7 +220,7 @@ export function CallClaimBadge({
                 className="inline-flex items-center gap-1 text-[11px] font-bold pl-2 pr-1 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 shrink-0"
                 title={`Claimed by you (${age}) — colleagues see this person as in progress`}
             >
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" aria-hidden />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping-few shrink-0" aria-hidden />
                 <span>You&apos;re calling</span>
                 {onRelease && (
                     <button
@@ -248,7 +251,7 @@ export function CallClaimBadge({
                 title={`${claim.claimer_name || shortName} started calling ${age}. Click to take over if needed.`}
                 className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition-colors shrink-0 cursor-pointer"
             >
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" aria-hidden />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping-few shrink-0" aria-hidden />
                 <span>Calling · {shortName}</span>
             </button>
         );
@@ -259,11 +262,11 @@ export function CallClaimBadge({
             title={`${claim.claimer_name || shortName} started calling ${age}`}
             className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/35 shrink-0"
         >
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" aria-hidden />
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping-few shrink-0" aria-hidden />
             <span>Calling · {shortName}</span>
         </span>
     );
-}
+});
 
 /**
  * Compact desktop action button so someone reading a number off-screen to dial on a desk phone
@@ -316,7 +319,7 @@ export function CallingToggleButton({
                 title={`${colleagueClaim.claimer_name || shortName} is calling — click to take over`}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
             >
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" aria-hidden />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping-few shrink-0" aria-hidden />
                 <span className="hidden lg:inline">{shortName}</span>
             </button>
         );

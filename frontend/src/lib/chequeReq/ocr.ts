@@ -7,6 +7,10 @@ import { buildLayout, type RawTextItem } from '../pdfForms/layout';
 import type { Phrase, Rect } from '../pdfForms/types';
 import { loadChunk } from '../deployRecovery';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { evenLighting } from './evenLighting';
+import type { OcrPreprocessRequest, OcrPreprocessResponse } from './ocrPreprocessWorker';
+
+export { evenLighting };
 
 interface Box {
     x0: number;
@@ -67,9 +71,15 @@ export function pageAngle(blocks: OcrBlock[]): number {
  * the slope of its text lines, about the middle of the page), so each line of the invoice
  * stays one line; `unlevelRect` turns a place back onto the picture.
  */
-export function ocrItems(blocks: OcrBlock[], page: number, scale: number, size: { w: number; h: number }): RawTextItem[] {
+export function ocrItems(
+    blocks: OcrBlock[],
+    page: number,
+    scale: number,
+    size: { w: number; h: number },
+    precomputedAngle?: number,
+): RawTextItem[] {
     const lines = blocks.flatMap(b => b.paragraphs.flatMap(p => p.lines));
-    const angle = pageAngle(blocks);
+    const angle = precomputedAngle ?? pageAngle(blocks);
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     // Rotate by -angle about the middle: text lines become level
@@ -129,7 +139,7 @@ export function ocrPhrases(pages: { w: number; h: number }[], items: RawTextItem
     return buildLayout(pages, items, []).phrases;
 }
 
-// ─── Running Tesseract in the browser ──────────────────────────
+// ─── Running Tesseract & preprocessing in warm Web Workers ──────
 
 /** A WebAssembly module using a SIMD instruction: validates only where SIMD is supported */
 const SIMD_PROBE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]);
@@ -146,44 +156,277 @@ function abortError(): DOMException {
     return new DOMException('Reading cancelled', 'AbortError');
 }
 
-/**
- * Read pictures of an invoice; `onProgress` gets 0…1 over all of them. Everything Tesseract
- * needs ships with the app (its worker, the WebAssembly core and the English model), so it
- * works under the site's content security policy, which allows no other hosts (it does allow
- * WebAssembly: 'wasm-unsafe-eval').
- */
-export async function readScan(pages: OcrPage[], onProgress?: (done: number) => void, signal?: AbortSignal): Promise<ScanText> {
-    if (signal?.aborted) throw abortError();
-    // A reader that fails inside its worker may never answer: give up rather than wait forever
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let activeWorker: { terminate: () => Promise<unknown> } | null = null;
-    let onAbort: (() => void) | undefined;
-    const tooLong = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-            void activeWorker?.terminate().catch(() => {});
-            reject(new Error('reading took too long'));
-        }, READ_TIMEOUT + pages.length * PAGE_TIMEOUT);
-    });
-    const aborted = signal
-        ? new Promise<never>((_, reject) => {
-            onAbort = () => {
-                void activeWorker?.terminate().catch(() => {});
-                reject(abortError());
-            };
-            signal.addEventListener('abort', onAbort, { once: true });
-        })
-        : null;
-    const work = read(pages, onProgress, signal, w => {
-        activeWorker = w;
-    });
-    // Suppress unhandled rejection if timeout/abort wins the race before worker settles
-    work.catch(() => {});
-    try {
-        return await Promise.race(aborted ? [work, tooLong, aborted] : [work, tooLong]);
-    } finally {
-        clearTimeout(timer);
-        if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+/** Time allowed to load the reader, and to read each page */
+const READ_TIMEOUT = 60_000;
+const PAGE_TIMEOUT = 60_000;
+/** Keep OCR workers warm across back-to-back files & rotations, then free WASM/RAM when idle */
+const WARM_WORKER_IDLE_MS = 75_000;
+
+type TesseractWorker = import('tesseract.js').Worker;
+
+let warmWorker: TesseractWorker | null = null;
+let warmWorkerPromise: Promise<TesseractWorker> | null = null;
+let warmIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let activeProgressLogger: ((m: { status?: string; progress?: number }) => void) | null = null;
+let activeErrorLogger: ((err: unknown) => void) | null = null;
+let ocrQueue: Promise<unknown> = Promise.resolve();
+
+interface PendingPreprocess {
+    resolve: (even: Uint8ClampedArray) => void;
+    reject: (err: unknown) => void;
+    fallback?: { grey: Uint8ClampedArray; width: number; height: number };
+    cleanupAbort?: () => void;
+}
+
+let preprocessWorker: Worker | null = null;
+let preprocessWorkerReady = false;
+let preprocessWorkerBroken = false;
+let preprocessIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let preprocessNextId = 1;
+const preprocessPending = new Map<number, PendingPreprocess>();
+
+function clearWarmIdleTimer(): void {
+    if (warmIdleTimer !== null) {
+        clearTimeout(warmIdleTimer);
+        warmIdleTimer = null;
     }
+}
+
+function clearPreprocessIdleTimer(): void {
+    if (preprocessIdleTimer !== null) {
+        clearTimeout(preprocessIdleTimer);
+        preprocessIdleTimer = null;
+    }
+}
+
+function schedulePreprocessIdleTeardown(): void {
+    clearPreprocessIdleTimer();
+    if (!preprocessWorker || preprocessPending.size > 0) return;
+    preprocessIdleTimer = setTimeout(() => {
+        preprocessIdleTimer = null;
+        if (preprocessPending.size === 0) {
+            terminatePreprocessWorker();
+        }
+    }, WARM_WORKER_IDLE_MS);
+}
+
+function terminatePreprocessWorker(rejectError?: unknown): void {
+    clearPreprocessIdleTimer();
+    const worker = preprocessWorker;
+    preprocessWorker = null;
+    if (worker) worker.terminate();
+    if (preprocessPending.size > 0) {
+        const entries = [...preprocessPending.values()];
+        preprocessPending.clear();
+        for (const pending of entries) {
+            pending.cleanupAbort?.();
+            if (rejectError) {
+                pending.reject(rejectError);
+            } else if (pending.fallback) {
+                const { grey, width, height } = pending.fallback;
+                pending.resolve(evenLighting(grey, width, height));
+            } else {
+                pending.reject(new Error('OCR preprocessing worker stopped'));
+            }
+        }
+    }
+}
+
+function ensurePreprocessWorker(): Worker | null {
+    if (preprocessWorkerBroken || typeof Worker === 'undefined') return null;
+    if (preprocessWorker) return preprocessWorker;
+    try {
+        const worker = new Worker(new URL('./ocrPreprocessWorker.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }: MessageEvent<OcrPreprocessResponse>) => {
+            const pending = preprocessPending.get(data.id);
+            if (!pending) return;
+            preprocessPending.delete(data.id);
+            pending.cleanupAbort?.();
+            if (data.ok) {
+                preprocessWorkerReady = true;
+                pending.resolve(new Uint8ClampedArray(data.even));
+            } else {
+                pending.reject(new Error(data.message));
+            }
+            schedulePreprocessIdleTeardown();
+        };
+        worker.onerror = event => {
+            event.preventDefault();
+            if (!preprocessWorkerReady) {
+                preprocessWorkerBroken = true;
+                terminatePreprocessWorker();
+            } else {
+                terminatePreprocessWorker(new Error(event.message || 'OCR preprocessing failed'));
+            }
+        };
+        preprocessWorker = worker;
+        return worker;
+    } catch {
+        preprocessWorkerBroken = true;
+        return null;
+    }
+}
+
+async function runEvenLighting(
+    grey: Uint8ClampedArray,
+    width: number,
+    height: number,
+    signal?: AbortSignal,
+): Promise<Uint8ClampedArray> {
+    if (signal?.aborted) throw abortError();
+    const worker = ensurePreprocessWorker();
+    if (!worker) return evenLighting(grey, width, height);
+
+    clearPreprocessIdleTimer();
+    const id = preprocessNextId++;
+
+    return new Promise<Uint8ClampedArray>((resolve, reject) => {
+        const onAbort = () => {
+            const pending = preprocessPending.get(id);
+            if (!pending) return;
+            preprocessPending.delete(id);
+            pending.cleanupAbort?.();
+            // Terminate the worker so heavy pixel work halts immediately on user cancel
+            terminatePreprocessWorker(abortError());
+            reject(abortError());
+        };
+        const cleanupAbort = signal
+            ? () => signal.removeEventListener('abort', onAbort)
+            : undefined;
+        signal?.addEventListener('abort', onAbort, { once: true });
+
+        // Before the worker completes its first job, send a copy so boot failures fall back cleanly.
+        const useCopy = !preprocessWorkerReady;
+        const transferBuf = useCopy
+            ? grey.slice().buffer
+            : grey.byteOffset === 0 && grey.byteLength === grey.buffer.byteLength && grey.buffer instanceof ArrayBuffer
+                ? grey.buffer
+                : grey.slice().buffer;
+
+        preprocessPending.set(id, {
+            resolve,
+            reject,
+            fallback: useCopy ? { grey, width, height } : undefined,
+            cleanupAbort,
+        });
+
+        const msg: OcrPreprocessRequest = { id, grey: transferBuf, width, height };
+        worker.postMessage(msg, [transferBuf]);
+    });
+}
+
+async function terminateTesseractWorker(): Promise<void> {
+    clearWarmIdleTimer();
+    const worker = warmWorker;
+    const pending = warmWorkerPromise;
+    warmWorker = null;
+    warmWorkerPromise = null;
+    if (worker) {
+        await worker.terminate().catch(() => {});
+    } else if (pending) {
+        await pending.then(w => w.terminate()).catch(() => {});
+    }
+}
+
+/** Terminate any cached warm OCR & preprocessing workers immediately (page unload / tests). */
+export async function terminateOcrWorker(): Promise<void> {
+    terminatePreprocessWorker(abortError());
+    await terminateTesseractWorker();
+}
+
+let pagehideBound = false;
+function bindPagehideCleanup(): void {
+    if (pagehideBound || typeof window === 'undefined') return;
+    pagehideBound = true;
+    window.addEventListener('pagehide', () => {
+        void terminateOcrWorker();
+    });
+}
+
+async function acquireTesseractWorker(signal?: AbortSignal): Promise<TesseractWorker> {
+    if (signal?.aborted) throw abortError();
+    bindPagehideCleanup();
+    clearWarmIdleTimer();
+    if (warmWorker) return warmWorker;
+
+    if (!warmWorkerPromise) {
+        warmWorkerPromise = (async () => {
+            const [{ default: tesseract }, workerUrl, simdCoreUrl, coreUrl, englishUrl] = await loadChunk(() =>
+                Promise.all([
+                    import('tesseract.js'),
+                    import('tesseract.js/dist/worker.min.js?url'),
+                    import('tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'),
+                    import('tesseract.js-core/tesseract-core-lstm.wasm.js?url'),
+                    import('@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url'),
+                ]),
+            );
+            // Tesseract fetches its model by name from a folder: the build keeps this one's name (vite.config.ts)
+            const englishDir = englishUrl.default.slice(0, englishUrl.default.lastIndexOf('/'));
+            const worker = await tesseract.createWorker('eng', tesseract.OEM.LSTM_ONLY, {
+                workerPath: workerUrl.default,
+                corePath: hasSimd() ? simdCoreUrl.default : coreUrl.default,
+                langPath: englishDir,
+                workerBlobURL: false,
+                // The browser's HTTP cache keeps the model; Tesseract's own cache would never notice a new one
+                cacheMethod: 'none',
+                logger: m => activeProgressLogger?.(m),
+                errorHandler: err => activeErrorLogger?.(err),
+            });
+            // Find the page's own blocks (columns, address boxes) and keep the gaps between them;
+            // the pictures have even lighting by now, so one threshold suits the whole page
+            await worker.setParameters({
+                tessedit_pageseg_mode: tesseract.PSM.AUTO,
+                preserve_interword_spaces: '1',
+                thresholding_method: '0',
+            } as Record<string, string>);
+            return worker;
+        })().then(
+            worker => {
+                warmWorker = worker;
+                warmWorkerPromise = null;
+                return worker;
+            },
+            err => {
+                warmWorkerPromise = null;
+                throw err;
+            },
+        );
+    }
+
+    const worker = await warmWorkerPromise;
+    if (signal?.aborted) {
+        await terminateTesseractWorker();
+        throw abortError();
+    }
+    return worker;
+}
+
+function releaseTesseractWorker(healthy: boolean): void {
+    activeProgressLogger = null;
+    activeErrorLogger = null;
+    if (!healthy) {
+        void terminateTesseractWorker();
+        return;
+    }
+    clearWarmIdleTimer();
+    warmIdleTimer = setTimeout(() => {
+        warmIdleTimer = null;
+        void terminateTesseractWorker();
+    }, WARM_WORKER_IDLE_MS);
+}
+
+function waitForQueue(prev: Promise<unknown>, signal?: AbortSignal): Promise<void> {
+    if (!signal) return prev.then(() => undefined, () => undefined);
+    if (signal.aborted) return Promise.reject(abortError());
+    return new Promise<void>((resolve, reject) => {
+        const onAbort = () => reject(abortError());
+        signal.addEventListener('abort', onAbort, { once: true });
+        prev.finally(() => {
+            signal.removeEventListener('abort', onAbort);
+            if (signal.aborted) reject(abortError());
+            else resolve();
+        });
+    });
 }
 
 /** What was read off the pictures: text items, each page's size and how far it is off level */
@@ -193,153 +436,144 @@ export interface ScanText {
     angles: number[];
 }
 
-/** Time allowed to load the reader, and to read each page */
-const READ_TIMEOUT = 60_000;
-const PAGE_TIMEOUT = 60_000;
+interface StreamedOcrPage {
+    page: OcrPage;
+    release?: () => void;
+}
 
-async function read(
-    pages: OcrPage[],
+async function runOcrStream(
+    totalPages: number,
+    getPage: (index: number) => Promise<StreamedOcrPage>,
     onProgress?: (done: number) => void,
     signal?: AbortSignal,
-    onWorker?: (worker: { terminate: () => Promise<unknown> } | null) => void,
 ): Promise<ScanText> {
     if (signal?.aborted) throw abortError();
-    const [{ default: tesseract }, workerUrl, simdCoreUrl, coreUrl, englishUrl] = await loadChunk(() =>
-        Promise.all([
-            import('tesseract.js'),
-            import('tesseract.js/dist/worker.min.js?url'),
-            import('tesseract.js-core/tesseract-core-simd-lstm.wasm.js?url'),
-            import('tesseract.js-core/tesseract-core-lstm.wasm.js?url'),
-            import('@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz?url'),
-        ]),
-    );
-    if (signal?.aborted) throw abortError();
-    // Tesseract fetches its model by name from a folder: the build keeps this one's name (vite.config.ts)
-    const englishDir = englishUrl.default.slice(0, englishUrl.default.lastIndexOf('/'));
+    if (totalPages <= 0) return { items: [], pageSizes: [], angles: [] };
 
-    let current = 0;
-    const worker = await tesseract.createWorker('eng', tesseract.OEM.LSTM_ONLY, {
-        workerPath: workerUrl.default,
-        corePath: hasSimd() ? simdCoreUrl.default : coreUrl.default,
-        langPath: englishDir,
-        workerBlobURL: false,
-        // The browser's HTTP cache keeps the model; Tesseract's own cache would never notice a new one
-        cacheMethod: 'none',
-        logger: m => {
-            if (!signal?.aborted && m.status === 'recognizing text') onProgress?.((current + m.progress) / pages.length);
-        },
-        errorHandler: err => {
-            if (!signal?.aborted) console.error('Text reader:', err);
-        },
+    const prev = ocrQueue;
+    let releaseQueue!: () => void;
+    const gate = new Promise<void>(resolve => {
+        releaseQueue = resolve;
     });
-    onWorker?.(worker);
+    ocrQueue = prev.then(() => gate, () => gate);
+
     try {
-        if (signal?.aborted) throw abortError();
-        // Find the page's own blocks (columns, address boxes) and keep the gaps between them;
-        // the pictures have even lighting by now, so one threshold suits the whole page
-        await worker.setParameters({ tessedit_pageseg_mode: tesseract.PSM.AUTO, preserve_interword_spaces: '1', thresholding_method: '0' } as Record<string, string>);
-        const result: ScanText = { items: [], pageSizes: [], angles: [] };
-        for (const [i, { canvas, scale }] of pages.entries()) {
-            if (signal?.aborted) throw abortError();
-            current = i;
-            const { data } = await worker.recognize(canvas, {}, { blocks: true, text: false });
-            if (signal?.aborted) throw abortError();
-            const blocks = (data.blocks ?? []) as unknown as OcrBlock[];
-            const size = { w: canvas.width / scale, h: canvas.height / scale };
-            result.pageSizes.push(size);
-            result.angles.push(pageAngle(blocks));
-            result.items.push(...ocrItems(blocks, i, scale, size));
-            onProgress?.((i + 1) / pages.length);
+        await waitForQueue(prev, signal);
+
+        // A reader that fails inside its worker may never answer: give up rather than wait forever
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let onAbort: (() => void) | undefined;
+        let healthy = true;
+
+        const abortWorkers = () => {
+            healthy = false;
+            terminatePreprocessWorker(abortError());
+            void terminateTesseractWorker();
+        };
+
+        const tooLong = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+                abortWorkers();
+                reject(new Error('reading took too long'));
+            }, READ_TIMEOUT + totalPages * PAGE_TIMEOUT);
+        });
+
+        const aborted = signal
+            ? new Promise<never>((_, reject) => {
+                onAbort = () => {
+                    abortWorkers();
+                    reject(abortError());
+                };
+                signal.addEventListener('abort', onAbort, { once: true });
+            })
+            : null;
+
+        const work = (async (): Promise<ScanText> => {
+            let current = 0;
+            activeProgressLogger = m => {
+                if (!signal?.aborted && m.status === 'recognizing text' && typeof m.progress === 'number') {
+                    onProgress?.((current + m.progress) / totalPages);
+                }
+            };
+            activeErrorLogger = err => {
+                if (!signal?.aborted) console.error('Text reader:', err);
+            };
+            try {
+                const worker = await acquireTesseractWorker(signal);
+                const result: ScanText = { items: [], pageSizes: [], angles: [] };
+                for (let i = 0; i < totalPages; i++) {
+                    if (signal?.aborted) throw abortError();
+                    current = i;
+                    const { page, release } = await getPage(i);
+                    try {
+                        if (signal?.aborted) throw abortError();
+                        const { canvas, scale } = page;
+                        const { data } = await worker.recognize(canvas, {}, { blocks: true, text: false });
+                        if (signal?.aborted) throw abortError();
+                        const blocks = (data.blocks ?? []) as unknown as OcrBlock[];
+                        const size = { w: canvas.width / scale, h: canvas.height / scale };
+                        const angle = pageAngle(blocks);
+                        result.pageSizes.push(size);
+                        result.angles.push(angle);
+                        result.items.push(...ocrItems(blocks, i, scale, size, angle));
+                        onProgress?.((i + 1) / totalPages);
+                    } finally {
+                        release?.();
+                    }
+                }
+                return result;
+            } catch (err) {
+                healthy = false;
+                throw err;
+            }
+        })();
+
+        // Suppress unhandled rejection if timeout/abort wins the race before worker settles
+        work.catch(() => {});
+
+        try {
+            return await Promise.race(aborted ? [work, tooLong, aborted] : [work, tooLong]);
+        } finally {
+            clearTimeout(timer);
+            if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+            releaseTesseractWorker(healthy);
         }
-        return result;
     } finally {
-        onWorker?.(null);
-        void worker.terminate().catch(() => {});
+        releaseQueue();
     }
+}
+
+/**
+ * Read pictures of an invoice; `onProgress` gets 0…1 over all of them. Everything Tesseract
+ * needs ships with the app (its worker, the WebAssembly core and the English model), so it
+ * works under the site's content security policy, which allows no other hosts (it does allow
+ * WebAssembly: 'wasm-unsafe-eval').
+ */
+export async function readScan(pages: OcrPage[], onProgress?: (done: number) => void, signal?: AbortSignal): Promise<ScanText> {
+    return runOcrStream(
+        pages.length,
+        async index => ({ page: pages[index] }),
+        onProgress,
+        signal,
+    );
 }
 
 /** Longest side, in pixels, a page is read at: about 260 dpi for an A4 page */
 const READ_SIDE = 3000;
 /** Small pictures are enlarged up to this much, so their letters are tall enough to read */
 const MAX_ENLARGE = 2;
-/** Side, in pixels, of the squares the paper's brightness is measured over */
-const LIGHT_CELL = 24;
 
-/**
- * Grey levels with the lighting evened out: each pixel is divided by the brightness of the
- * paper around it (a shadow across a photo, a yellowed scan), then the contrast is stretched
- * so the ink is black. Returns the new grey levels.
- */
-export function evenLighting(grey: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
-    // Paper brightness on a coarse grid: the mean of each cell, then the brightest of each 3×3
-    // (so text doesn't darken it) and a light blur
-    const cw = Math.max(1, Math.ceil(width / LIGHT_CELL));
-    const ch = Math.max(1, Math.ceil(height / LIGHT_CELL));
-    const mean = new Float32Array(cw * ch);
-    const count = new Float32Array(cw * ch);
-    for (let y = 0; y < height; y++) {
-        const row = Math.floor(y / LIGHT_CELL) * cw;
-        for (let x = 0; x < width; x++) {
-            const c = row + Math.floor(x / LIGHT_CELL);
-            mean[c] += grey[y * width + x];
-            count[c]++;
-        }
-    }
-    for (let c = 0; c < mean.length; c++) mean[c] /= count[c] || 1;
-    const around = (src: Float32Array, pick: (values: number[]) => number) => {
-        const out = new Float32Array(src.length);
-        for (let y = 0; y < ch; y++) {
-            for (let x = 0; x < cw; x++) {
-                const values: number[] = [];
-                for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-                    const yy = y + dy;
-                    const xx = x + dx;
-                    if (yy >= 0 && yy < ch && xx >= 0 && xx < cw) values.push(src[yy * cw + xx]);
-                }
-                out[y * cw + x] = pick(values);
-            }
-        }
-        return out;
-    };
-    const paper = around(around(mean, v => Math.max(...v)), v => v.reduce((a, b) => a + b, 0) / v.length);
-
-    // Divide by the paper (interpolated between cell centres), and count the result's levels
-    const flat = new Uint8ClampedArray(grey.length);
-    const histogram = new Uint32Array(256);
-    for (let y = 0; y < height; y++) {
-        const gy = Math.min(Math.max((y + 0.5) / LIGHT_CELL - 0.5, 0), ch - 1);
-        const y0 = Math.floor(gy);
-        const y1 = Math.min(y0 + 1, ch - 1);
-        const fy = gy - y0;
-        for (let x = 0; x < width; x++) {
-            const gx = Math.min(Math.max((x + 0.5) / LIGHT_CELL - 0.5, 0), cw - 1);
-            const x0 = Math.floor(gx);
-            const x1 = Math.min(x0 + 1, cw - 1);
-            const fx = gx - x0;
-            const top = paper[y0 * cw + x0] * (1 - fx) + paper[y0 * cw + x1] * fx;
-            const bottom = paper[y1 * cw + x0] * (1 - fx) + paper[y1 * cw + x1] * fx;
-            const v = (grey[y * width + x] / Math.max(1, top * (1 - fy) + bottom * fy)) * 255;
-            flat[y * width + x] = v;
-            histogram[flat[y * width + x]]++;
-        }
-    }
-    // Stretch: the darkest 1% becomes black, near-white paper becomes white
-    let dark = 0;
-    for (let seen = 0; dark < 255 && seen + histogram[dark] < grey.length * 0.01; dark++) seen += histogram[dark];
-    const span = Math.max(1, 235 - dark);
-    for (let i = 0; i < flat.length; i++) flat[i] = ((flat[i] - dark) / span) * 255;
-    return flat;
-}
-
-/** Turn a drawn page grey, with even lighting, ready for reading */
-function prepare(canvas: HTMLCanvasElement): void {
+/** Turn a drawn page grey, with even lighting (off main thread when Workers exist), ready for reading */
+async function prepare(canvas: HTMLCanvasElement, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) throw abortError();
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('This browser cannot draw the picture');
     const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const px = image.data;
     const grey = new Uint8ClampedArray(canvas.width * canvas.height);
     for (let i = 0; i < grey.length; i++) grey[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
-    const even = evenLighting(grey, canvas.width, canvas.height);
+    const even = await runEvenLighting(grey, canvas.width, canvas.height, signal);
+    if (signal?.aborted) throw abortError();
     for (let i = 0; i < even.length; i++) {
         px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = even[i];
         px[i * 4 + 3] = 255;
@@ -380,24 +614,35 @@ export function rotateCanvas(source: HTMLCanvasElement, rotation: Rotation): HTM
 }
 
 /** A photo of an invoice, drawn for reading; its page units are the photo's own pixels */
-export async function photoPage(file: Blob, rotation: Rotation = 0): Promise<OcrPage & { width: number; height: number }> {
+export async function photoPage(file: Blob, rotation: Rotation = 0, signal?: AbortSignal): Promise<OcrPage & { width: number; height: number }> {
+    if (signal?.aborted) throw abortError();
     // Phone photos come the right way up (browsers apply their EXIF orientation, as <img> does)
     const bitmap = await createImageBitmap(file);
+    let canvas: HTMLCanvasElement | null = null;
     try {
+        if (signal?.aborted) throw abortError();
         const scale = Math.min(READ_SIDE / Math.max(bitmap.width, bitmap.height), MAX_ENLARGE);
         const { canvas: drawn, ctx } = blankCanvas(Math.round(bitmap.width * scale), Math.round(bitmap.height * scale));
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(bitmap, 0, 0, drawn.width, drawn.height);
-        const canvas = rotateCanvas(drawn, rotation);
+        canvas = rotateCanvas(drawn, rotation);
         if (canvas !== drawn) drawn.width = drawn.height = 0;
-        prepare(canvas);
+        await prepare(canvas, signal);
         const swapped = rotation === 90 || rotation === 270;
+        const ready = canvas;
+        canvas = null;
         return {
-            canvas,
+            canvas: ready,
             scale,
             width: swapped ? bitmap.height : bitmap.width,
             height: swapped ? bitmap.width : bitmap.height,
         };
+    } catch (err) {
+        if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+        throw err;
     } finally {
         bitmap.close();
     }
@@ -407,6 +652,75 @@ export interface ScannedPdfPagesOptions {
     maxPages?: number;
     rotation?: Rotation;
     startPage?: number;
+}
+
+export interface ReadScannedPdfOptions extends ScannedPdfPagesOptions {
+    onProgress?: (done: number) => void;
+    signal?: AbortSignal;
+}
+
+async function renderScannedPdfPage(
+    doc: PDFDocumentProxy,
+    pageNumber: number,
+    rotation: Rotation,
+    signal?: AbortSignal,
+): Promise<OcrPage> {
+    if (signal?.aborted) throw abortError();
+    const page = await doc.getPage(pageNumber);
+    let canvas: HTMLCanvasElement | null = null;
+    try {
+        if (signal?.aborted) throw abortError();
+        const base = page.getViewport({ scale: 1 });
+        const scale = READ_SIDE / Math.max(base.width, base.height);
+        const viewport = page.getViewport({ scale });
+        const { canvas: drawn, ctx } = blankCanvas(Math.floor(viewport.width), Math.floor(viewport.height));
+        canvas = drawn;
+        await page.render({ canvasContext: ctx, viewport, canvas: drawn }).promise;
+        page.cleanup();
+        if (signal?.aborted) throw abortError();
+        const rotated = rotateCanvas(drawn, rotation);
+        if (rotated !== drawn) drawn.width = drawn.height = 0;
+        canvas = rotated;
+        await prepare(rotated, signal);
+        canvas = null;
+        return { canvas: rotated, scale };
+    } catch (err) {
+        page.cleanup();
+        if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+        throw err;
+    }
+}
+
+/**
+ * Stream a scanned PDF through OCR one page at a time: render → evenLighting (worker) →
+ * Tesseract → release canvas. Peak RAM stays at ~1 rendered page instead of holding every
+ * page in memory concurrently.
+ */
+export async function readScannedPdf(doc: PDFDocumentProxy, options: ReadScannedPdfOptions = {}): Promise<ScanText> {
+    const maxPages = options.maxPages ?? DEFAULT_OCR_MAX_PAGES;
+    const rotation: Rotation = options.rotation ?? 0;
+    const startPage = Math.max(1, options.startPage ?? 1);
+    const endPage = Math.min(doc.numPages, startPage + maxPages - 1);
+    const total = Math.max(0, endPage - startPage + 1);
+
+    return runOcrStream(
+        total,
+        async index => {
+            const page = await renderScannedPdfPage(doc, startPage + index, rotation, options.signal);
+            return {
+                page,
+                release: () => {
+                    page.canvas.width = 0;
+                    page.canvas.height = 0;
+                },
+            };
+        },
+        options.onProgress,
+        options.signal,
+    );
 }
 
 /** Pages of a scanned PDF drawn for reading; page units stay PDF points */
@@ -425,17 +739,7 @@ export async function scannedPdfPages(
     const endPage = Math.min(doc.numPages, startPage + maxPages - 1);
     const pages: OcrPage[] = [];
     for (let i = startPage; i <= endPage; i++) {
-        const page = await doc.getPage(i);
-        const base = page.getViewport({ scale: 1 });
-        const scale = READ_SIDE / Math.max(base.width, base.height);
-        const viewport = page.getViewport({ scale });
-        const { canvas: drawn, ctx } = blankCanvas(Math.floor(viewport.width), Math.floor(viewport.height));
-        await page.render({ canvasContext: ctx, viewport, canvas: drawn }).promise;
-        page.cleanup();
-        const canvas = rotateCanvas(drawn, rotation);
-        if (canvas !== drawn) drawn.width = drawn.height = 0;
-        prepare(canvas);
-        pages.push({ canvas, scale });
+        pages.push(await renderScannedPdfPage(doc, i, rotation));
     }
     return pages;
 }

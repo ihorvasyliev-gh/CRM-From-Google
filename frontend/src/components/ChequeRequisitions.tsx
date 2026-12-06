@@ -58,7 +58,7 @@ import {
     type ChequeReqHistory,
 } from '../hooks/useChequeRequisitions';
 import { formatDisplayDate, todayISO } from '../lib/dateUtils';
-import { staffNameOf } from '../lib/documentUtils';
+import { staffNameOf } from '../lib/authIdentity';
 import { downloadBlob } from '../lib/download';
 import { toast } from '../lib/toast';
 import { chequeReqFileName, renderChequeReq } from '../lib/chequeReq/docx';
@@ -268,12 +268,16 @@ export default function ChequeRequisitions({ navState, navKey }: ChequeRequisiti
     const [confirmDelete, setConfirmDelete] = useState<SavedChequeReq | null>(null);
     const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-    // Safe cleanup of any loaded PDF/image invoice resources on unmount
+    // Keep loaded PDF/image invoice handles alive across React <Activity> hide/show transitions
+    // (effect cleanups run whenever a kept tab is hidden, which would destroy the open editor's PDF/ObjectURL).
+    // Resources are released explicitly via replaceQueue() and when the page unloads.
     useEffect(() => {
-        return () => {
+        const handlePageHide = () => {
             queueRef.current?.forEach(s => closeInvoice(s.invoice));
             queueRef.current = null;
         };
+        window.addEventListener('pagehide', handlePageHide);
+        return () => window.removeEventListener('pagehide', handlePageHide);
     }, []);
 
     const registerNavigate = useCallback((fn: (tab: ChequeTabKey) => void) => {
@@ -352,9 +356,9 @@ export default function ChequeRequisitions({ navState, navKey }: ChequeRequisiti
     const handleInvoicesRead = useCallback(
         async (items: OpenedInvoice[]) => {
             if (items.length === 0) return;
-            // Fetch latest history first so supplier details & learned zones are fresh
+            // Reuse Realtime-kept history cache when fresh so supplier details & learned zones load without extra round-trips
             const hist = await queryClient
-                .fetchQuery({ queryKey: CHEQUE_REQ_KEY, queryFn: fetchChequeReqHistory, staleTime: 30_000 })
+                .fetchQuery({ queryKey: CHEQUE_REQ_KEY, queryFn: fetchChequeReqHistory })
                 .catch(() => history);
             const defaults = defaultsFor(hist);
             const sessions: EditorSession[] = items.map(({ invoice, facts, fileName }) => ({

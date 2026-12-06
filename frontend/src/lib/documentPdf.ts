@@ -6,6 +6,7 @@ import { abortError, loadDocxLibs } from './documentRender';
 import { loadChunk } from './deployRecovery';
 import { drawDocxPages } from './certificates/pages';
 import { PDF_DPI } from './certificates/output';
+import { yieldToMain } from './yieldToMain';
 
 export type DocumentOutputFormat = 'docx' | 'pdf';
 
@@ -93,11 +94,13 @@ export async function convertZipDocxToPdf(
             outZip.file(pdfName, pdfBytes);
             done += 1;
             onProgress?.(done, total);
+            if (done < total) await yieldToMain();
         } else {
             outZip.file(entry.name, entry.asArrayBuffer());
         }
     }
 
     if (signal?.aborted) throw abortError();
-    return outZip.generate({ type: 'arraybuffer', compression: 'DEFLATE' });
+    // PDF pages embed already-compressed JPEG images: STORE avoids a synchronous DEFLATE stall
+    return outZip.generate({ type: 'arraybuffer', compression: 'STORE' });
 }

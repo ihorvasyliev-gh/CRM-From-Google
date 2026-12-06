@@ -1,6 +1,7 @@
 import type { EnrollmentWithRelations } from '../../lib/documentUtils';
 import { cleanVariant } from '../../lib/types';
 import { formatDateDMY } from '../../lib/dateUtils';
+import { downloadBlob } from '../../lib/download';
 import { levenshteinDistance } from '../../lib/similarity';
 
 // ─── Location & Geographic Intelligence Types ─────────────────
@@ -288,6 +289,175 @@ function sanitizeAddressTokens(addr: string): string[] {
         });
 }
 
+// ─── Precompiled Lookup Indexes & Bounded Cache ───────────────
+
+const UNKNOWN_NOT_PROVIDED: NormalizedLocation = {
+    microDistrict: 'Unknown / Not Provided',
+    macroRegion: 'Other / Unknown',
+    isRecognized: false,
+};
+
+const OTHER_CORK_LOCATION: NormalizedLocation = {
+    microDistrict: 'Other Cork Location',
+    macroRegion: 'Other Cork Area',
+    isRecognized: false,
+};
+
+const UNSPECIFIED_ADDRESS: NormalizedLocation = {
+    microDistrict: 'Unspecified Address',
+    macroRegion: 'Other / Unknown',
+    isRecognized: false,
+};
+
+const COMPILED_DISTRICTS: Array<{ regex: RegExp; result: NormalizedLocation }> = DISTRICT_DEFINITIONS.map(def => ({
+    regex: new RegExp(
+        def.aliases.map(alias => `\\b${alias.replace(/\s+/g, '\\s+')}\\b`).join('|'),
+        'i',
+    ),
+    result: {
+        microDistrict: def.canonicalName,
+        macroRegion: def.macroRegion,
+        isRecognized: true,
+    },
+}));
+
+const OUTSIDE_COUNTIES_ANY_RE = new RegExp(`\\b(?:${OUTSIDE_COUNTIES.join('|')})\\b`, 'i');
+const COMPILED_OUTSIDE_COUNTIES: Array<{ regex: RegExp; result: NormalizedLocation }> = OUTSIDE_COUNTIES.map(county => ({
+    regex: new RegExp(`\\b${county}\\b`, 'i'),
+    result: {
+        microDistrict: `Outside Cork (${county.charAt(0).toUpperCase() + county.slice(1)})`,
+        macroRegion: 'Outside Cork',
+        isRecognized: true,
+    },
+}));
+
+const EIRCODE_PREFIX_MAP = new Map<string, NormalizedLocation>();
+for (const def of DISTRICT_DEFINITIONS) {
+    if (!def.eircodePrefixes) continue;
+    const loc: NormalizedLocation = {
+        microDistrict: def.canonicalName,
+        macroRegion: def.macroRegion,
+        isRecognized: true,
+    };
+    for (const prefix of def.eircodePrefixes) {
+        if (!EIRCODE_PREFIX_MAP.has(prefix)) {
+            EIRCODE_PREFIX_MAP.set(prefix, loc);
+        }
+    }
+}
+const BROAD_EIRCODE_RULES: Array<[string, string, string]> = [
+    ['T12', 'Cork City (T12 Area)', 'Cork City (South)'],
+    ['T23', 'Cork City (T23 Area)', 'Cork City (North)'],
+    ['P25', 'Midleton & East Cork', 'Satellite Towns'],
+    ['P85', 'Cobh & Great Island', 'Satellite Towns'],
+    ['P31', 'Ballincollig Area', 'Satellite Towns'],
+    ['P43', 'Carrigaline Area', 'Satellite Towns'],
+    ['P51', 'Mallow Area', 'North Cork'],
+    ['P61', 'Fermoy Area', 'North Cork'],
+    ['P72', 'West Cork Area', 'West Cork'],
+    ['P75', 'West Cork Area', 'West Cork'],
+    ['P81', 'West Cork Area', 'West Cork'],
+];
+for (const [prefix, microDistrict, macroRegion] of BROAD_EIRCODE_RULES) {
+    if (!EIRCODE_PREFIX_MAP.has(prefix)) {
+        EIRCODE_PREFIX_MAP.set(prefix, { microDistrict, macroRegion, isRecognized: true });
+    }
+}
+
+interface FuzzyAliasToken {
+    token: string;
+    result: NormalizedLocation;
+}
+const FUZZY_TOKENS_BY_LEN = new Map<number, FuzzyAliasToken[]>();
+{
+    const seenPerToken = new Set<string>();
+    for (let dIdx = 0; dIdx < DISTRICT_DEFINITIONS.length; dIdx++) {
+        const def = DISTRICT_DEFINITIONS[dIdx];
+        const result = COMPILED_DISTRICTS[dIdx].result;
+        for (const alias of def.aliases) {
+            for (const aToken of alias.split(/\s+/)) {
+                if (aToken.length < 5) continue;
+                const dedupeKey = `${aToken}\0${def.canonicalName}`;
+                if (seenPerToken.has(dedupeKey)) continue;
+                seenPerToken.add(dedupeKey);
+                let bucket = FUZZY_TOKENS_BY_LEN.get(aToken.length);
+                if (!bucket) {
+                    bucket = [];
+                    FUZZY_TOKENS_BY_LEN.set(aToken.length, bucket);
+                }
+                bucket.push({ token: aToken, result });
+            }
+        }
+    }
+}
+
+const ADDRESS_CACHE_MAX = 4000;
+const addressCache = new Map<string, NormalizedLocation>();
+
+function computeNormalizedCorkAddress(rawAddr: string, rawEir: string): NormalizedLocation {
+    // 1. Check direct exact match against precompiled Cork district patterns
+    if (rawAddr) {
+        for (let i = 0; i < COMPILED_DISTRICTS.length; i++) {
+            if (COMPILED_DISTRICTS[i].regex.test(rawAddr)) {
+                return COMPILED_DISTRICTS[i].result;
+            }
+        }
+
+        // 2. Fast-path reject + ordered check for explicitly outside Cork counties
+        if (OUTSIDE_COUNTIES_ANY_RE.test(rawAddr)) {
+            for (let i = 0; i < COMPILED_OUTSIDE_COUNTIES.length; i++) {
+                if (COMPILED_OUTSIDE_COUNTIES[i].regex.test(rawAddr)) {
+                    return COMPILED_OUTSIDE_COUNTIES[i].result;
+                }
+            }
+        }
+    }
+
+    // 3. Check Eircode prefix mapping in O(1)
+    if (rawEir.length >= 3) {
+        const byPrefix = EIRCODE_PREFIX_MAP.get(rawEir.substring(0, 3));
+        if (byPrefix) return byPrefix;
+    }
+
+    // 4. Token-level Fuzzy Matching for Cork typos (e.g. "duglas" -> "douglas", "midelton" -> "midleton")
+    if (rawAddr) {
+        const tokens = sanitizeAddressTokens(rawAddr);
+        let bestResult: NormalizedLocation | null = null;
+        let minDistance = Infinity;
+
+        outer: for (let t = 0; t < tokens.length; t++) {
+            const token = tokens[t];
+            const len = token.length;
+            if (len < 5) continue; // Skip short tokens for fuzzy safety
+
+            for (let delta = -1; delta <= 1; delta++) {
+                const bucket = FUZZY_TOKENS_BY_LEN.get(len + delta);
+                if (!bucket) continue;
+                for (let b = 0; b < bucket.length; b++) {
+                    const entry = bucket[b];
+                    const dist = levenshteinDistance(token, entry.token, 1);
+                    if (dist <= 1 && dist < minDistance) {
+                        minDistance = dist;
+                        bestResult = entry.result;
+                        if (dist === 0) break outer;
+                    }
+                }
+            }
+        }
+
+        if (bestResult && minDistance <= 1) {
+            return bestResult;
+        }
+
+        // 5. Fallback: Contains "cork"
+        if (rawAddr.includes('cork')) {
+            return OTHER_CORK_LOCATION;
+        }
+    }
+
+    return UNSPECIFIED_ADDRESS;
+}
+
 // ─── Core Address Normalization Engine ────────────────────────
 
 export function normalizeCorkAddress(address: string | null, eircode: string | null): NormalizedLocation {
@@ -295,162 +465,20 @@ export function normalizeCorkAddress(address: string | null, eircode: string | n
     const rawEir = (eircode || '').toUpperCase().replace(/\s+/g, '').trim();
 
     if (!rawAddr && !rawEir) {
-        return {
-            microDistrict: 'Unknown / Not Provided',
-            macroRegion: 'Other / Unknown',
-            isRecognized: false
-        };
+        return UNKNOWN_NOT_PROVIDED;
     }
 
-    // 1. Check direct exact substring match against known Cork aliases
-    for (const def of DISTRICT_DEFINITIONS) {
-        for (const alias of def.aliases) {
-            const regex = new RegExp(`\\b${alias.replace(/\s+/g, '\\s+')}\\b`, 'i');
-            if (regex.test(rawAddr)) {
-                return {
-                    microDistrict: def.canonicalName,
-                    macroRegion: def.macroRegion,
-                    isRecognized: true
-                };
-            }
-        }
+    const cacheKey = `${rawAddr}\0${rawEir}`;
+    const cached = addressCache.get(cacheKey);
+    if (cached) return cached;
+
+    const result = computeNormalizedCorkAddress(rawAddr, rawEir);
+    if (addressCache.size >= ADDRESS_CACHE_MAX) {
+        const oldestKey = addressCache.keys().next().value;
+        if (oldestKey !== undefined) addressCache.delete(oldestKey);
     }
-
-    // 2. Check explicitly outside Cork counties before fallback fuzzy matching
-    for (const county of OUTSIDE_COUNTIES) {
-        const regex = new RegExp(`\\b${county}\\b`, 'i');
-        if (regex.test(rawAddr)) {
-            return {
-                microDistrict: `Outside Cork (${county.charAt(0).toUpperCase() + county.slice(1)})`,
-                macroRegion: 'Outside Cork',
-                isRecognized: true
-            };
-        }
-    }
-
-    // 3. Check Eircode prefix mapping
-    if (rawEir.length >= 3) {
-        const eirPrefix = rawEir.substring(0, 3);
-        
-        // Exact prefix match in district definitions
-        for (const def of DISTRICT_DEFINITIONS) {
-            if (def.eircodePrefixes && def.eircodePrefixes.includes(eirPrefix)) {
-                return {
-                    microDistrict: def.canonicalName,
-                    macroRegion: def.macroRegion,
-                    isRecognized: true
-                };
-            }
-        }
-
-        // Broad Eircode routing rules
-        if (eirPrefix === 'T12') {
-            return {
-                microDistrict: 'Cork City (T12 Area)',
-                macroRegion: 'Cork City (South)',
-                isRecognized: true
-            };
-        }
-        if (eirPrefix === 'T23') {
-            return {
-                microDistrict: 'Cork City (T23 Area)',
-                macroRegion: 'Cork City (North)',
-                isRecognized: true
-            };
-        }
-        if (eirPrefix === 'P25') {
-            return {
-                microDistrict: 'Midleton & East Cork',
-                macroRegion: 'Satellite Towns',
-                isRecognized: true
-            };
-        }
-        if (eirPrefix === 'P85') {
-            return {
-                microDistrict: 'Cobh & Great Island',
-                macroRegion: 'Satellite Towns',
-                isRecognized: true
-            };
-        }
-        if (eirPrefix === 'P31') {
-            return {
-                microDistrict: 'Ballincollig Area',
-                macroRegion: 'Satellite Towns',
-                isRecognized: true
-            };
-        }
-        if (eirPrefix === 'P43') {
-            return {
-                microDistrict: 'Carrigaline Area',
-                macroRegion: 'Satellite Towns',
-                isRecognized: true
-            };
-        }
-        if (eirPrefix === 'P51' || eirPrefix === 'P61') {
-            return {
-                microDistrict: eirPrefix === 'P51' ? 'Mallow Area' : 'Fermoy Area',
-                macroRegion: 'North Cork',
-                isRecognized: true
-            };
-        }
-        if (eirPrefix === 'P72' || eirPrefix === 'P75' || eirPrefix === 'P81') {
-            return {
-                microDistrict: 'West Cork Area',
-                macroRegion: 'West Cork',
-                isRecognized: true
-            };
-        }
-    }
-
-    // 4. Token-level Fuzzy Matching for Cork typos (e.g. "duglas" -> "douglas", "midelton" -> "midleton")
-    const tokens = sanitizeAddressTokens(rawAddr);
-    let bestMatch: DistrictDefinition | null = null;
-    let minDistance = Infinity;
-
-    for (const token of tokens) {
-        if (token.length < 5) continue; // Skip short tokens for fuzzy safety
-
-        for (const def of DISTRICT_DEFINITIONS) {
-            for (const alias of def.aliases) {
-                const aliasTokens = alias.split(/\s+/);
-                for (const aToken of aliasTokens) {
-                    if (aToken.length < 5) continue;
-                    
-                    // Tight matching: length difference <= 1 and Levenshtein <= 1
-                    if (Math.abs(token.length - aToken.length) <= 1) {
-                        const dist = levenshteinDistance(token, aToken);
-                        if (dist <= 1 && dist < minDistance) {
-                            minDistance = dist;
-                            bestMatch = def;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (bestMatch && minDistance <= 1) {
-        return {
-            microDistrict: bestMatch.canonicalName,
-            macroRegion: bestMatch.macroRegion,
-            isRecognized: true
-        };
-    }
-
-    // 5. Fallback: Contains "cork"
-    if (rawAddr.includes('cork')) {
-        return {
-            microDistrict: 'Other Cork Location',
-            macroRegion: 'Other Cork Area',
-            isRecognized: false
-        };
-    }
-
-    return {
-        microDistrict: 'Unspecified Address',
-        macroRegion: 'Other / Unknown',
-        isRecognized: false
-    };
+    addressCache.set(cacheKey, result);
+    return result;
 }
 
 // ─── District Classification Helper ──────────────────────────
@@ -552,12 +580,5 @@ export function exportCustomCSV(enrollments: EnrollmentWithRelations[], filename
 
     const csvContent = [headers.join(','), ...rows].join('\r\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, filename);
 }

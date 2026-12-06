@@ -2,6 +2,18 @@
  * Consolidated date formatting utilities
  */
 
+/** Shared locale-aware natural string collator (avoids rebuilding Intl.Collator per sort comparison). */
+export const COLLATOR = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
+
+const FMT_DMY = new Intl.DateTimeFormat('en-IE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const FMT_LONG = new Intl.DateTimeFormat('en-IE', { day: '2-digit', month: 'short', year: 'numeric' });
+const FMT_DISPLAY = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'short', year: 'numeric' });
+const FMT_SHORT = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'short' });
+const FMT_DAY_SHORT = new Intl.DateTimeFormat('en-IE', { weekday: 'short', day: 'numeric', month: 'short' });
+const FMT_WEEKDAY_SHORT = new Intl.DateTimeFormat('en-IE', { weekday: 'short' });
+const FMT_MONTH_SHORT = new Intl.DateTimeFormat('en-IE', { month: 'short' });
+const FMT_LONG_WEEKDAY = new Intl.DateTimeFormat('en-IE', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 /**
@@ -41,14 +53,14 @@ export function formatDateDMY(dateStr: string | null | undefined): string {
     if (!dateStr) return '';
     const d = parseDate(dateStr);
     if (isNaN(d.getTime())) return '';
-    return formatLocalDate(d, { day: '2-digit', month: '2-digit', year: 'numeric' });
+    return FMT_DMY.format(d);
 }
 
 export function formatDateLong(dateStr: string | null | undefined): string {
     if (!dateStr) return '';
     const d = parseDate(dateStr);
     if (isNaN(d.getTime())) return '';
-    return formatLocalDate(d, { day: '2-digit', month: 'short', year: 'numeric' });
+    return FMT_LONG.format(d);
 }
 
 /**
@@ -59,21 +71,21 @@ export function formatDisplayDate(dateStr: string | null | undefined): string {
     if (!dateStr) return '';
     const d = parseDate(dateStr);
     if (isNaN(d.getTime())) return '';
-    return formatLocalDate(d, { day: 'numeric', month: 'short', year: 'numeric' });
+    return FMT_DISPLAY.format(d);
 }
 
 export function formatShortDate(dateStr: string | null | undefined): string {
     if (!dateStr) return '';
     const d = parseDate(dateStr);
     if (isNaN(d.getTime())) return '';
-    return formatLocalDate(d, { day: 'numeric', month: 'short' });
+    return FMT_SHORT.format(d);
 }
 
 export function formatDayDateShort(dateStr: string | null | undefined): string {
     if (!dateStr) return '';
     const d = parseDate(dateStr);
     if (isNaN(d.getTime())) return '';
-    return formatLocalDate(d, { weekday: 'short', day: 'numeric', month: 'short' });
+    return FMT_DAY_SHORT.format(d);
 }
 
 export function formatDateSpaces(dateStr: string | null | undefined): string {
@@ -101,11 +113,11 @@ export function formatDateChoiceList(dates: string[]): string {
     const parsed = list.map(parseDate);
     const parts = parsed.map((d, i) => {
         const next = parsed[i + 1];
-        const weekday = formatLocalDate(d, { weekday: 'short' });
+        const weekday = FMT_WEEKDAY_SHORT.format(d);
         let text = `${weekday} ${d.getDate()}`;
         const monthChanges = !next || next.getMonth() !== d.getMonth() || next.getFullYear() !== d.getFullYear();
         const yearChanges = !next || next.getFullYear() !== d.getFullYear();
-        if (monthChanges) text += ` ${formatLocalDate(d, { month: 'short' })}`;
+        if (monthChanges) text += ` ${FMT_MONTH_SHORT.format(d)}`;
         if (yearChanges) text += ` ${d.getFullYear()}`;
         return text;
     });
@@ -119,7 +131,7 @@ export function formatShortDateList(dates: string[]): string {
     const parsed = list.map(parseDate);
     const sameMonth = parsed.every(d => d.getMonth() === parsed[0].getMonth() && d.getFullYear() === parsed[0].getFullYear());
     if (sameMonth) {
-        return `${parsed.map(d => d.getDate()).join('/')} ${formatLocalDate(parsed[0], { month: 'short' })}`;
+        return `${parsed.map(d => d.getDate()).join('/')} ${FMT_MONTH_SHORT.format(parsed[0])}`;
     }
     return list.map(formatShortDate).join(' / ');
 }
@@ -129,5 +141,5 @@ export function formatDateLongWithWeekday(dateStr: string | null | undefined): s
     if (!dateStr) return '';
     const d = parseDate(dateStr);
     if (isNaN(d.getTime())) return '';
-    return formatLocalDate(d, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+    return FMT_LONG_WEEKDAY.format(d);
 }

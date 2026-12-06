@@ -1,14 +1,18 @@
-import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { memo, Suspense, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, keepPreviousData, type InfiniteData } from '@tanstack/react-query';
 import { Plus, Edit2, Trash2, ChevronRight, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Users, Phone, MessageSquare, X, Copy } from 'lucide-react';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import StudentModal from './StudentModal';
-import StudentDetail from './StudentDetail';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { isAnyModalOpen } from '../hooks/useModalBehavior';
 import { useStudentFlags } from '../hooks/useStudentFlags';
-import EnrollmentModal from './EnrollmentModal';
+import { useIsSmallScreen } from '../hooks/useScreenSize';
+import { usePageVirtualizer } from '../hooks/usePageVirtualizer';
 import ConfirmDialog from './ConfirmDialog';
+
+const StudentDetail = lazyWithRetry(() => import('./StudentDetail'));
+const EnrollmentModal = lazyWithRetry(() => import('./EnrollmentModal'));
 import { notify, showToast } from '../lib/toast';
 import { Student, StudentFormData, StudentPayload, fullName, getAvatarGradient } from '../lib/types';
 import { useDebounce } from '../hooks/useDebounce';
@@ -30,7 +34,6 @@ import { removeCachedEnrollments } from '../lib/enrollmentCache';
 import { applyStudentChange } from '../lib/studentCache';
 import type { NavigateFn, NavState } from '../lib/navigation';
 import { errorMessage } from '../lib/errors';
-import { useProgressiveList } from '../hooks/useProgressiveList';
 import MergeModal from './MergeModal';
 import StudentFilterBar from './Students/StudentFilterBar';
 import StudentBulkBar from './Students/StudentBulkBar';
@@ -64,21 +67,27 @@ function SkeletonRow() {
 }
 
 // A student's courses, the ones still going first
-const STATUS_ORDER = ['confirmed', 'invited', 'requested', 'completed', 'withdrawn', 'rejected'];
+const STATUS_RANK: Record<string, number> = {
+    confirmed: 0,
+    invited: 1,
+    requested: 2,
+    completed: 3,
+    withdrawn: 4,
+    rejected: 5,
+};
 const SHOWN_COURSES = 2;
 
-/** The courses a student is in, each in its status colour with the status icon (so not by colour alone) */
-function StudentCourses({ enrollments, loading }: { enrollments: EnrollmentRow[] | undefined; loading: boolean }) {
+/** The courses a student is in (already pre-sorted by status rank in enrollmentsByStudent). */
+const StudentCourses = memo(function StudentCourses({ enrollments, loading }: { enrollments: EnrollmentRow[] | undefined; loading: boolean }) {
     if (!enrollments?.length) {
         return loading
             ? <div className="h-3.5 w-24 rounded-sm bg-muted/10 animate-pulse" />
             : <span className="text-xs text-muted">No courses</span>;
     }
-    const sorted = [...enrollments].sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
-    const more = sorted.length - SHOWN_COURSES;
+    const more = enrollments.length - SHOWN_COURSES;
     return (
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-            {sorted.slice(0, SHOWN_COURSES).map(e => {
+            {enrollments.slice(0, SHOWN_COURSES).map(e => {
                 const cfg = STATUS_CONFIG[e.status];
                 return (
                     <CustomTooltip key={e.id} content={`${e.courses?.name ?? 'Course'}: ${cfg?.label ?? e.status}`}>
@@ -91,13 +100,13 @@ function StudentCourses({ enrollments, loading }: { enrollments: EnrollmentRow[]
                 );
             })}
             {more > 0 && (
-                <CustomTooltip content={sorted.slice(SHOWN_COURSES).map(e => `${e.courses?.name ?? 'Course'}: ${STATUS_CONFIG[e.status]?.label ?? e.status}`).join('\n')}>
+                <CustomTooltip content={enrollments.slice(SHOWN_COURSES).map(e => `${e.courses?.name ?? 'Course'}: ${STATUS_CONFIG[e.status]?.label ?? e.status}`).join('\n')}>
                     <span className="text-xs font-semibold text-muted">+{more}</span>
                 </CustomTooltip>
             )}
         </div>
     );
-}
+});
 
 /** A column header that sorts the list; aria-sort tells screen readers which one is in use */
 function SortHeader({ label, column, sort, onSort, className = '' }: {
@@ -168,7 +177,417 @@ function SelectBox({ checked, onToggle, label, indeterminate = false }: { checke
     );
 }
 
+const initialsOf = (s: Student) => `${(s.first_name?.[0] || '').toUpperCase()}${(s.last_name?.[0] || '').toUpperCase()}`;
+
+interface StudentRowHandlers {
+    onOpen: (student: Student) => void;
+    onToggleSelect: (student: Student, shiftKey?: boolean) => void;
+    onEnroll: (studentId: string) => void;
+    onEdit: (student: Student) => void;
+    onDelete: (student: Student) => void;
+    onCopyCell: (value: string, label: string) => void;
+}
+
+const StudentMobileCard = memo(function StudentMobileCard({
+    student,
+    isSelected,
+    enrollments,
+    enrollmentsLoading,
+    handlers,
+    measureRef,
+    dataIndex,
+}: {
+    student: Student;
+    isSelected: boolean;
+    enrollments: EnrollmentRow[] | undefined;
+    enrollmentsLoading: boolean;
+    handlers: StudentRowHandlers;
+    measureRef?: (node: Element | null) => void;
+    dataIndex?: number;
+}) {
+    const telUrl = student.phone ? formatPhoneForCall(student.phone) : null;
+    const waUrl = student.phone ? formatPhoneForWhatsApp(student.phone) : null;
+    const displayPhone = student.phone ? formatPhoneDisplay(student.phone) : '';
+    const name = fullName(student);
+
+    return (
+        <li ref={measureRef} data-index={dataIndex}>
+            <div
+                role="button"
+                tabIndex={0}
+                onClick={() => handlers.onOpen(student)}
+                onKeyDown={e => {
+                    if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                        e.preventDefault();
+                        handlers.onOpen(student);
+                    }
+                }}
+                className={`px-4 py-3.5 cursor-pointer transition-colors flex gap-3 outline-hidden focus-visible:bg-surface-elevated/60 ${isSelected ? 'bg-brand-500/5' : 'hover:bg-surface-elevated/50 active:bg-surface-elevated'}`}
+            >
+                <div className="pt-3">
+                    <SelectBox checked={isSelected} onToggle={shift => handlers.onToggleSelect(student, shift)} label={`Select ${name}`} />
+                </div>
+                <div className="flex-1 min-w-0 flex flex-col gap-2.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                            <div className={`w-10 h-10 bg-linear-to-br ${getAvatarGradient(student.id)} rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0`}>
+                                {initialsOf(student)}
+                            </div>
+                            <div className="min-w-0">
+                                <p className="font-semibold text-primary text-sm leading-tight truncate">
+                                    {student.first_name} {student.last_name}
+                                </p>
+                                <p className="text-xs text-muted truncate mt-0.5">{student.email}</p>
+                                {student.created_at && (
+                                    <span className="text-xs text-muted block mt-0.5">
+                                        Joined {formatDisplayDate(student.created_at)}
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+                        {/* eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested action clicks from opening the student card */}
+                        <div className="flex items-center gap-0.5 shrink-0" onClick={e => e.stopPropagation()}>
+                            <button
+                                type="button"
+                                onClick={() => handlers.onEnroll(student.id)}
+                                className="h-8 px-2 text-brand-600 dark:text-brand-400 bg-brand-500/10 hover:bg-brand-500/15 rounded-lg transition-colors text-xs font-semibold flex items-center gap-1"
+                                title="Enroll student in course"
+                                aria-label={`Enroll ${name} in a course`}
+                            >
+                                <Plus size={14} />
+                                <span className="hidden xs:inline">Enroll</span>
+                            </button>
+                            <IconButton size="sm" tone="brand" label="Edit student" onClick={() => handlers.onEdit(student)}>
+                                <Edit2 size={14} />
+                            </IconButton>
+                            <IconButton size="sm" tone="danger" label="Delete student" onClick={() => handlers.onDelete(student)}>
+                                <Trash2 size={14} />
+                            </IconButton>
+                        </div>
+                    </div>
+
+                    <div className="pl-[52px]">
+                        <StudentCourses enrollments={enrollments} loading={enrollmentsLoading} />
+                    </div>
+
+                    {(student.phone || student.dob || student.eircode) && (
+                        // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested contact link clicks from opening the student card
+                        <div className="flex flex-wrap items-center gap-1.5 pl-[52px] text-xs" onClick={e => e.stopPropagation()}>
+                            {student.phone && (
+                                <>
+                                    <a
+                                        href={telUrl || undefined}
+                                        className="inline-flex items-center gap-1 h-6 px-2 text-primary font-medium bg-surface-elevated hover:bg-border-subtle rounded-md border border-border-subtle transition-colors"
+                                    >
+                                        <Phone size={11} className="text-muted" />
+                                        <span className="tabular-nums">{displayPhone}</span>
+                                    </a>
+                                    {waUrl && (
+                                        <CustomTooltip content="Chat on WhatsApp">
+                                            <a
+                                                href={waUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="hit-area inline-flex items-center justify-center w-6 h-6 text-status-confirmed bg-success/10 hover:bg-success/20 border border-success/25 rounded-md transition-colors"
+                                                title="Chat on WhatsApp"
+                                            >
+                                                <MessageSquare size={12} />
+                                            </a>
+                                        </CustomTooltip>
+                                    )}
+                                </>
+                            )}
+                            {student.eircode && <Badge className="font-mono">{student.eircode}</Badge>}
+                            {student.dob && <Badge>DOB: {formatDisplayDate(student.dob)}</Badge>}
+                        </div>
+                    )}
+                </div>
+            </div>
+        </li>
+    );
+});
+
+const StudentDesktopRow = memo(function StudentDesktopRow({
+    student,
+    isSelected,
+    enrollments,
+    enrollmentsLoading,
+    handlers,
+    measureRef,
+    dataIndex,
+    virtualized,
+}: {
+    student: Student;
+    isSelected: boolean;
+    enrollments: EnrollmentRow[] | undefined;
+    enrollmentsLoading: boolean;
+    handlers: StudentRowHandlers;
+    measureRef?: (node: Element | null) => void;
+    dataIndex?: number;
+    virtualized: boolean;
+}) {
+    const telUrl = student.phone ? formatPhoneForCall(student.phone) : null;
+    const waUrl = student.phone ? formatPhoneForWhatsApp(student.phone) : null;
+    const displayPhone = student.phone ? formatPhoneDisplay(student.phone) : '';
+    const name = fullName(student);
+
+    return (
+        <tr
+            ref={measureRef}
+            data-index={dataIndex}
+            className={`${virtualized ? '' : 'cv-auto-row'} focus-visible:bg-surface-elevated/60 cursor-pointer transition-colors group outline-hidden ${isSelected ? 'bg-brand-500/5' : 'hover:bg-surface-elevated/50'}`}
+            onClick={() => handlers.onOpen(student)}
+            tabIndex={0}
+            onKeyDown={e => {
+                if (e.key === 'Enter' && e.target === e.currentTarget) {
+                    handlers.onOpen(student);
+                }
+            }}
+        >
+            <td className={`${tdCls} w-10 pr-0`} onClick={e => e.stopPropagation()}>
+                <SelectBox checked={isSelected} onToggle={shift => handlers.onToggleSelect(student, shift)} label={`Select ${name}`} />
+            </td>
+            <td className={tdCls}>
+                <div className="flex items-center gap-3 min-w-0">
+                    <div className={`table-avatar w-9 h-9 bg-linear-to-br ${getAvatarGradient(student.id)} rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0`}>
+                        {initialsOf(student)}
+                    </div>
+                    <div className="min-w-0">
+                        <p className="font-semibold text-primary truncate group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
+                            {student.first_name} {student.last_name}
+                        </p>
+                        {student.email && (
+                            <div className="flex items-center gap-1 max-w-[320px] group/email">
+                                <p className="text-xs text-muted truncate">{student.email}</p>
+                                <button
+                                    type="button"
+                                    onClick={e => { e.stopPropagation(); handlers.onCopyCell(student.email, 'Email'); }}
+                                    aria-label={`Copy email for ${name}`}
+                                    title="Copy email"
+                                    className="opacity-0 group-hover/email:opacity-100 group-hover:opacity-70 hover:opacity-100! focus-visible:opacity-100 p-0.5 text-muted hover:text-brand-500 rounded-sm transition-opacity shrink-0"
+                                >
+                                    <Copy size={11} />
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </td>
+            <td className={tdCls}>
+                {student.phone ? (
+                    // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested contact link clicks from opening the student row
+                    <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                        <a href={telUrl || undefined} className="text-[13px] text-primary tabular-nums whitespace-nowrap hover:text-brand-600 dark:hover:text-brand-400">
+                            {displayPhone}
+                        </a>
+                        <button
+                            type="button"
+                            onClick={() => handlers.onCopyCell(displayPhone, 'Phone')}
+                            aria-label={`Copy phone for ${name}`}
+                            title="Copy phone"
+                            className="opacity-0 group-hover:opacity-70 hover:opacity-100! focus-visible:opacity-100 p-1 text-muted hover:text-brand-500 rounded-md transition-opacity"
+                        >
+                            <Copy size={11} />
+                        </button>
+                        {waUrl && (
+                            <CustomTooltip content="Chat on WhatsApp">
+                                <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="hit-area inline-flex items-center justify-center w-6 h-6 text-muted hover:text-status-confirmed hover:bg-success/10 rounded-md transition-colors"
+                                    title="Chat on WhatsApp"
+                                >
+                                    <MessageSquare size={12} />
+                                </a>
+                            </CustomTooltip>
+                        )}
+                    </div>
+                ) : (
+                    <span className="text-muted">—</span>
+                )}
+            </td>
+            <td className={`${tdCls} max-w-72`}>
+                <StudentCourses enrollments={enrollments} loading={enrollmentsLoading} />
+            </td>
+            <td className={`${tdCls} hidden lg:table-cell`}>
+                {student.eircode ? (
+                    <button
+                        type="button"
+                        onClick={e => { e.stopPropagation(); handlers.onCopyCell(student.eircode!, 'Eircode'); }}
+                        title="Copy eircode"
+                        className="inline-flex items-center gap-1 group/ec hover:opacity-80 transition-opacity"
+                    >
+                        <Badge className="font-mono">{student.eircode}</Badge>
+                        <Copy size={11} className="text-muted opacity-0 group-hover/ec:opacity-100 transition-opacity" />
+                    </button>
+                ) : (
+                    <span className="text-muted">—</span>
+                )}
+            </td>
+            <td className={`${tdCls} hidden xl:table-cell text-xs text-muted tabular-nums whitespace-nowrap`}>
+                {student.created_at ? formatDisplayDate(student.created_at) : '—'}
+            </td>
+            <td className={tdCls}>
+                {/* eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested row action clicks from opening the student row */}
+                <div className="flex items-center justify-end gap-0.5 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 transition-opacity" onClick={e => e.stopPropagation()}>
+                    <IconButton size="sm" tone="brand" label="Enroll in a course" onClick={() => handlers.onEnroll(student.id)}>
+                        <Plus size={15} />
+                    </IconButton>
+                    <IconButton size="sm" tone="brand" label="Edit" onClick={() => handlers.onEdit(student)}>
+                        <Edit2 size={14} />
+                    </IconButton>
+                    <IconButton size="sm" tone="danger" label="Delete" onClick={() => handlers.onDelete(student)}>
+                        <Trash2 size={14} />
+                    </IconButton>
+                    <ChevronRight size={15} className="text-muted/60 ml-0.5" />
+                </div>
+            </td>
+        </tr>
+    );
+});
+
+const StudentListContent = memo(function StudentListContent({
+    isSmallScreen,
+    students,
+    selected,
+    enrollmentsByStudent,
+    enrollmentsLoading,
+    handlers,
+    allShownSelected,
+    someShownSelected,
+    toggleAllShown,
+    selectAllLabel,
+    shownCount,
+    sort,
+    onSort,
+}: {
+    isSmallScreen: boolean;
+    students: Student[];
+    selected: Map<string, Student>;
+    enrollmentsByStudent: Map<string, EnrollmentRow[]>;
+    enrollmentsLoading: boolean;
+    handlers: StudentRowHandlers;
+    allShownSelected: boolean;
+    someShownSelected: boolean;
+    toggleAllShown: () => void;
+    selectAllLabel: string;
+    shownCount: number;
+    sort: ListSort;
+    onSort: (s: ListSort) => void;
+}) {
+    const estimateSize = useCallback(() => (isSmallScreen ? 136 : 64), [isSmallScreen]);
+    const getItemKey = useCallback((i: number) => students[i]?.id ?? i, [students]);
+    const { listRef, virtualized, virtualItems, paddingTop, paddingBottom, measureElement } = usePageVirtualizer({
+        count: students.length,
+        estimateSize,
+        getItemKey,
+    });
+
+    if (isSmallScreen) {
+        return (
+            <div>
+                <div className="flex items-center gap-3 px-4 py-2.5 border-b border-border-subtle bg-surface-elevated/40">
+                    <SelectBox checked={allShownSelected} indeterminate={someShownSelected} onToggle={toggleAllShown} label={selectAllLabel} />
+                    <span className="text-xs font-medium text-muted">
+                        {allShownSelected ? 'All shown selected' : `Select all ${shownCount} shown`}
+                    </span>
+                </div>
+                <ul ref={listRef} className="divide-y divide-border-subtle">
+                    {virtualized && paddingTop > 0 && <li aria-hidden="true" style={{ height: paddingTop, border: 0 }} />}
+                    {virtualized
+                        ? virtualItems.map(vItem => {
+                            const student = students[vItem.index];
+                            if (!student) return null;
+                            return (
+                                <StudentMobileCard
+                                    key={student.id}
+                                    student={student}
+                                    isSelected={selected.has(student.id)}
+                                    enrollments={enrollmentsByStudent.get(student.id)}
+                                    enrollmentsLoading={enrollmentsLoading}
+                                    handlers={handlers}
+                                    measureRef={measureElement}
+                                    dataIndex={vItem.index}
+                                />
+                            );
+                        })
+                        : students.map(student => (
+                            <StudentMobileCard
+                                key={student.id}
+                                student={student}
+                                isSelected={selected.has(student.id)}
+                                enrollments={enrollmentsByStudent.get(student.id)}
+                                enrollmentsLoading={enrollmentsLoading}
+                                handlers={handlers}
+                            />
+                        ))}
+                    {virtualized && paddingBottom > 0 && <li aria-hidden="true" style={{ height: paddingBottom, border: 0 }} />}
+                </ul>
+            </div>
+        );
+    }
+
+    return (
+        <div ref={listRef} className="overflow-x-auto">
+            <table className={tableCls}>
+                <thead className={theadCls}>
+                    <tr>
+                        <th className={`${thCls} w-10 pr-0`}>
+                            <SelectBox checked={allShownSelected} indeterminate={someShownSelected} onToggle={toggleAllShown} label={selectAllLabel} />
+                        </th>
+                        <SortHeader label="Student" column="name" sort={sort} onSort={onSort} />
+                        <SortHeader label="Phone" column="phone" sort={sort} onSort={onSort} />
+                        <SortHeader label="Courses" column="courses" sort={sort} onSort={onSort} />
+                        <SortHeader label="Eircode" column="eircode" sort={sort} onSort={onSort} className="hidden lg:table-cell" />
+                        <SortHeader label="Added" column="created_at" sort={sort} onSort={onSort} className="hidden xl:table-cell" />
+                        <th className={`${thCls} w-36`}><span className="sr-only">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody className={tbodyCls}>
+                    {virtualized && paddingTop > 0 && (
+                        <tr aria-hidden="true"><td colSpan={7} style={{ height: paddingTop, padding: 0, border: 0 }} /></tr>
+                    )}
+                    {virtualized
+                        ? virtualItems.map(vItem => {
+                            const student = students[vItem.index];
+                            if (!student) return null;
+                            return (
+                                <StudentDesktopRow
+                                    key={student.id}
+                                    student={student}
+                                    isSelected={selected.has(student.id)}
+                                    enrollments={enrollmentsByStudent.get(student.id)}
+                                    enrollmentsLoading={enrollmentsLoading}
+                                    handlers={handlers}
+                                    measureRef={measureElement}
+                                    dataIndex={vItem.index}
+                                    virtualized
+                                />
+                            );
+                        })
+                        : students.map(student => (
+                            <StudentDesktopRow
+                                key={student.id}
+                                student={student}
+                                isSelected={selected.has(student.id)}
+                                enrollments={enrollmentsByStudent.get(student.id)}
+                                enrollmentsLoading={enrollmentsLoading}
+                                handlers={handlers}
+                                virtualized={false}
+                            />
+                        ))}
+                    {virtualized && paddingBottom > 0 && (
+                        <tr aria-hidden="true"><td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} /></tr>
+                    )}
+                </tbody>
+            </table>
+        </div>
+    );
+});
+
 export default function StudentList({ onNavigate, onOpenStudentDetail, navState, navKey }: StudentListProps) {
+    const isSmallScreen = useIsSmallScreen();
     const queryClient = useQueryClient();
     const [search, setSearch] = useState('');
     const handledNavKeyRef = useRef<string | undefined>(undefined);
@@ -199,6 +618,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
         });
         return set;
     }, [studentFlagsHook.flagsByStudentId]);
+    // Group and pre-sort each student's courses once so row renders never clone/sort
     const enrollmentsByStudent = useMemo(() => {
         const map = new Map<string, EnrollmentRow[]>();
         for (const e of allEnrollments ?? []) {
@@ -206,6 +626,11 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
             if (list) list.push(e);
             else map.set(e.student_id, [e]);
         }
+        map.forEach(list => {
+            if (list.length > 1) {
+                list.sort((a, b) => (STATUS_RANK[a.status] ?? 99) - (STATUS_RANK[b.status] ?? 99));
+            }
+        });
         return map;
     }, [allEnrollments]);
     const enrollmentsOf = useCallback((id: string) => enrollmentsByStudent.get(id), [enrollmentsByStudent]);
@@ -255,7 +680,6 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
         const matching = allQuery.data.filter(s => matchesFilters(enrollmentsByStudent.get(s.id), filters, s, flaggedStudentIds));
         return sortStudents(matching, sort, id => enrollmentsByStudent.get(id)?.length ?? 0);
     }, [useClientFallback, allQuery.data, enrollmentsByStudent, filters, sort, flaggedStudentIds]);
-    const { visible: progressiveRows, hasMore: progressiveHasMore, sentinelRef: progressiveSentinelRef } = useProgressiveList(filteredStudents, `${debouncedSearch}|${JSON.stringify(filters)}|${sort.key}|${sort.dir}`);
 
     const rpcStudents = useMemo(
         () => (rpcFilteredQuery.data ? rpcFilteredQuery.data.pages.flatMap(page => page?.data ?? []) : []),
@@ -268,9 +692,9 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
     const hasNextPage = allMode ? rpcFilteredQuery.hasNextPage : hasDefaultNextPage;
     const isFetchingNextPage = allMode ? rpcFilteredQuery.isFetchingNextPage : isFetchingDefaultNextPage;
 
-    // Every student the list holds (the filtered list in full when falling back client-side), and the rows rendered so far
+    // Every student the list holds (virtualized when > 30 rows)
     const shownStudents = useClientFallback ? filteredStudents : activePages;
-    const displayedStudents = useClientFallback ? progressiveRows : activePages;
+    const displayedStudents = shownStudents;
 
     const loading = useClientFallback
         ? (allQuery.isLoading || (filtering && !enrollmentsComplete))
@@ -348,14 +772,14 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
 
     const allShownSelected = shownStudents.length > 0 && shownStudents.every(s => selected.has(s.id));
     const someShownSelected = shownStudents.some(s => selected.has(s.id));
-    const toggleAllShown = () => {
+    const toggleAllShown = useCallback(() => {
         setSelected(prev => {
             const next = new Map(prev);
             if (allShownSelected) shownStudents.forEach(s => next.delete(s.id));
             else shownStudents.forEach(s => next.set(s.id, s));
             return next;
         });
-    };
+    }, [allShownSelected, shownStudents]);
     const selectAllLabel = allShownSelected ? 'Unselect all shown students' : `Select all ${shownStudents.length} shown students`;
 
     const handleCopyCell = useCallback((value: string, label: string) => {
@@ -408,8 +832,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                 const res = await fetchAdminStudentsRpcPage({ pageParam: 0, search: debouncedSearch, filters, sort, pageSize: 500 });
                 matching = res?.data ?? shownStudents;
             } else {
-                const all = await fetchAllStudents(debouncedSearch);
-                matching = all.slice(0, 500);
+                matching = await fetchAllStudents(debouncedSearch, 500);
             }
             setSelected(new Map(matching.map(s => [s.id, s])));
             notify({ message: `Selected ${matching.length} matching student${matching.length === 1 ? '' : 's'}`, type: 'success' });
@@ -546,7 +969,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
         }
     }
 
-    function openEdit(student: Student) {
+    const openEdit = useCallback((student: Student) => {
         setEditingStudent({
             id: student.id,
             first_name: student.first_name || '',
@@ -558,7 +981,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
             dob: student.dob || '',
         });
         setStudentModalOpen(true);
-    }
+    }, []);
 
     function openEnrollFromDetail() {
         if (detailStudent) {
@@ -567,13 +990,27 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
         }
     }
 
-    const openStudent = (student: Student) => {
+    const openStudent = useCallback((student: Student) => {
         if (onOpenStudentDetail) {
             onOpenStudentDetail(student, { onEdit: openEdit, onDelete: setDeleteTarget, studentList: displayedStudents });
         } else {
             setDetailStudent(student);
         }
-    };
+    }, [onOpenStudentDetail, openEdit, displayedStudents]);
+
+    const handleEnrollStudent = useCallback((studentId: string) => {
+        setEnrollStudentId(studentId);
+        setEnrollModalOpen(true);
+    }, []);
+
+    const rowHandlers = useMemo<StudentRowHandlers>(() => ({
+        onOpen: openStudent,
+        onToggleSelect: toggleSelected,
+        onEnroll: handleEnrollStudent,
+        onEdit: openEdit,
+        onDelete: setDeleteTarget,
+        onCopyCell: handleCopyCell,
+    }), [openStudent, toggleSelected, handleEnrollStudent, openEdit, handleCopyCell]);
 
     const standaloneDetailIndex = !onOpenStudentDetail && detailStudent
         ? displayedStudents.findIndex(s => s.id === detailStudent.id)
@@ -583,23 +1020,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
         ? displayedStudents[standaloneDetailIndex + 1]
         : undefined;
 
-    const initialsOf = (s: Student) => `${(s.first_name?.[0] || '').toUpperCase()}${(s.last_name?.[0] || '').toUpperCase()}`;
     const openCreate = () => { setEditingStudent(null); setStudentModalOpen(true); };
-    const tableHead = (
-        <thead className={theadCls}>
-            <tr>
-                <th className={`${thCls} w-10 pr-0`}>
-                    <SelectBox checked={allShownSelected} indeterminate={someShownSelected} onToggle={toggleAllShown} label={selectAllLabel} />
-                </th>
-                <SortHeader label="Student" column="name" sort={sort} onSort={setSort} />
-                <SortHeader label="Phone" column="phone" sort={sort} onSort={setSort} />
-                <SortHeader label="Courses" column="courses" sort={sort} onSort={setSort} />
-                <SortHeader label="Eircode" column="eircode" sort={sort} onSort={setSort} className="hidden lg:table-cell" />
-                <SortHeader label="Added" column="created_at" sort={sort} onSort={setSort} className="hidden xl:table-cell" />
-                <th className={`${thCls} w-36`}><span className="sr-only">Actions</span></th>
-            </tr>
-        </thead>
-    );
 
     return (
         <div className={`space-y-4 ${selected.size > 0 ? 'pb-20' : ''}`}>
@@ -630,25 +1051,31 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                 </div>
             </Toolbar>
 
-            {/* Table & Mobile Cards */}
+            {/* Table or Mobile Cards (single branch via useIsSmallScreen + virtualized > 30 rows) */}
             <div className="bg-surface rounded-2xl shadow-card border border-border-subtle overflow-hidden">
                 {loading ? (
-                    <div>
-                        {/* Mobile Skeleton (< md) */}
-                        <div className="md:hidden">
-                            <SkeletonRows rows={5} bare />
-                        </div>
-
-                        {/* Desktop Skeleton (>= md) */}
-                        <div className="hidden md:block overflow-x-auto">
+                    isSmallScreen ? (
+                        <SkeletonRows rows={5} bare />
+                    ) : (
+                        <div className="overflow-x-auto">
                             <table className={tableCls}>
-                                {tableHead}
+                                <thead className={theadCls}>
+                                    <tr>
+                                        <th className={`${thCls} w-10 pr-0`} />
+                                        <th className={thCls}>Student</th>
+                                        <th className={thCls}>Phone</th>
+                                        <th className={thCls}>Courses</th>
+                                        <th className={`${thCls} hidden lg:table-cell`}>Eircode</th>
+                                        <th className={`${thCls} hidden xl:table-cell`}>Added</th>
+                                        <th className={`${thCls} w-36`}><span className="sr-only">Actions</span></th>
+                                    </tr>
+                                </thead>
                                 <tbody className={tbodyCls}>
                                     {Array.from({ length: 8 }).map((_, i) => <SkeletonRow key={i} />)}
                                 </tbody>
                             </table>
                         </div>
-                    </div>
+                    )
                 ) : displayedStudents.length === 0 ? (
                     <EmptyState
                         bare
@@ -673,245 +1100,25 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                         }
                     />
                 ) : (
-                    <div>
-                        {/* Mobile Cards (< md) */}
-                        <div className="md:hidden flex items-center gap-3 px-4 py-2.5 border-b border-border-subtle bg-surface-elevated/40">
-                            <SelectBox checked={allShownSelected} indeterminate={someShownSelected} onToggle={toggleAllShown} label={selectAllLabel} />
-                            <span className="text-xs font-medium text-muted">
-                                {allShownSelected ? 'All shown selected' : `Select all ${shownStudents.length} shown`}
-                            </span>
-                        </div>
-                        <ul className="md:hidden divide-y divide-border-subtle">
-                            {displayedStudents.map(student => {
-                                const isSelected = selected.has(student.id);
-                                return (
-                                    <li key={student.id}>
-                                        <div
-                                            role="button"
-                                            tabIndex={0}
-                                            onClick={() => openStudent(student)}
-                                            onKeyDown={e => {
-                                                if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-                                                    e.preventDefault();
-                                                    openStudent(student);
-                                                }
-                                            }}
-                                            className={`px-4 py-3.5 cursor-pointer transition-colors flex gap-3 outline-hidden focus-visible:bg-surface-elevated/60 ${isSelected ? 'bg-brand-500/5' : 'hover:bg-surface-elevated/50 active:bg-surface-elevated'}`}
-                                        >
-                                            <div className="pt-3">
-                                                <SelectBox checked={isSelected} onToggle={shift => toggleSelected(student, shift)} label={`Select ${fullName(student)}`} />
-                                            </div>
-                                            <div className="flex-1 min-w-0 flex flex-col gap-2.5">
-                                                <div className="flex items-start justify-between gap-2.5">
-                                                    <div className="flex items-center gap-3 min-w-0">
-                                                        <div className={`w-10 h-10 bg-linear-to-br ${getAvatarGradient(student.id)} rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0`}>
-                                                            {initialsOf(student)}
-                                                        </div>
-                                                        <div className="min-w-0">
-                                                            <p className="font-semibold text-primary text-sm leading-tight truncate">
-                                                                {student.first_name} {student.last_name}
-                                                            </p>
-                                                            <p className="text-xs text-muted truncate mt-0.5">{student.email}</p>
-                                                            {student.created_at && (
-                                                                <span className="text-xs text-muted block mt-0.5">
-                                                                    Joined {formatDisplayDate(student.created_at)}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                    {/* eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested action clicks from opening the student card */}
-                                                    <div className="flex items-center gap-0.5 shrink-0" onClick={e => e.stopPropagation()}>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => { setEnrollStudentId(student.id); setEnrollModalOpen(true); }}
-                                                            className="h-8 px-2 text-brand-600 dark:text-brand-400 bg-brand-500/10 hover:bg-brand-500/15 rounded-lg transition-colors text-xs font-semibold flex items-center gap-1"
-                                                            title="Enroll student in course"
-                                                            aria-label={`Enroll ${fullName(student)} in a course`}
-                                                        >
-                                                            <Plus size={14} />
-                                                            <span className="hidden xs:inline">Enroll</span>
-                                                        </button>
-                                                        <IconButton size="sm" tone="brand" label="Edit student" onClick={() => openEdit(student)}>
-                                                            <Edit2 size={14} />
-                                                        </IconButton>
-                                                        <IconButton size="sm" tone="danger" label="Delete student" onClick={() => setDeleteTarget(student)}>
-                                                            <Trash2 size={14} />
-                                                        </IconButton>
-                                                    </div>
-                                                </div>
-
-                                                <div className="pl-[52px]">
-                                                    <StudentCourses enrollments={enrollmentsByStudent.get(student.id)} loading={enrollmentsLoading} />
-                                                </div>
-
-                                                {(student.phone || student.dob || student.eircode) && (
-                                                    // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested contact link clicks from opening the student card
-                                                    <div className="flex flex-wrap items-center gap-1.5 pl-[52px] text-xs" onClick={e => e.stopPropagation()}>
-                                                        {student.phone && (
-                                                            <>
-                                                                <a
-                                                                    href={formatPhoneForCall(student.phone) || undefined}
-                                                                    className="inline-flex items-center gap-1 h-6 px-2 text-primary font-medium bg-surface-elevated hover:bg-border-subtle rounded-md border border-border-subtle transition-colors"
-                                                                >
-                                                                    <Phone size={11} className="text-muted" />
-                                                                    <span className="tabular-nums">{formatPhoneDisplay(student.phone)}</span>
-                                                                </a>
-                                                                {formatPhoneForWhatsApp(student.phone) && (
-                                                                    <CustomTooltip content="Chat on WhatsApp">
-                                                                        <a
-                                                                            href={formatPhoneForWhatsApp(student.phone)!}
-                                                                            target="_blank"
-                                                                            rel="noopener noreferrer"
-                                                                            className="hit-area inline-flex items-center justify-center w-6 h-6 text-status-confirmed bg-success/10 hover:bg-success/20 border border-success/25 rounded-md transition-colors"
-                                                                            title="Chat on WhatsApp"
-                                                                        >
-                                                                            <MessageSquare size={12} />
-                                                                        </a>
-                                                                    </CustomTooltip>
-                                                                )}
-                                                            </>
-                                                        )}
-                                                        {student.eircode && <Badge className="font-mono">{student.eircode}</Badge>}
-                                                        {student.dob && <Badge>DOB: {formatDisplayDate(student.dob)}</Badge>}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </li>
-                                );
-                            })}
-                        </ul>
-
-                        {/* Desktop Table (>= md) */}
-                        <div className="hidden md:block overflow-x-auto">
-                            <table className={tableCls}>
-                                {tableHead}
-                                <tbody className={tbodyCls}>
-                                    {displayedStudents.map(student => {
-                                        const isSelected = selected.has(student.id);
-                                        return (
-                                            <tr
-                                                key={student.id}
-                                                className={`cv-auto-row focus-visible:bg-surface-elevated/60 cursor-pointer transition-colors group outline-hidden ${isSelected ? 'bg-brand-500/5' : 'hover:bg-surface-elevated/50'}`}
-                                                onClick={() => openStudent(student)}
-                                                tabIndex={0}
-                                                onKeyDown={e => {
-                                                    if (e.key === 'Enter' && e.target === e.currentTarget) {
-                                                        openStudent(student);
-                                                    }
-                                                }}
-                                            >
-                                                <td className={`${tdCls} w-10 pr-0`} onClick={e => e.stopPropagation()}>
-                                                    <SelectBox checked={isSelected} onToggle={shift => toggleSelected(student, shift)} label={`Select ${fullName(student)}`} />
-                                                </td>
-                                                <td className={tdCls}>
-                                                    <div className="flex items-center gap-3 min-w-0">
-                                                        <div className={`table-avatar w-9 h-9 bg-linear-to-br ${getAvatarGradient(student.id)} rounded-full flex items-center justify-center text-white font-bold text-xs shrink-0`}>
-                                                            {initialsOf(student)}
-                                                        </div>
-                                                        <div className="min-w-0">
-                                                            <p className="font-semibold text-primary truncate group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
-                                                                {student.first_name} {student.last_name}
-                                                            </p>
-                                                            {student.email && (
-                                                                <div className="flex items-center gap-1 max-w-[320px] group/email">
-                                                                    <p className="text-xs text-muted truncate">{student.email}</p>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={e => { e.stopPropagation(); handleCopyCell(student.email, 'Email'); }}
-                                                                        aria-label={`Copy email for ${fullName(student)}`}
-                                                                        title="Copy email"
-                                                                        className="opacity-0 group-hover/email:opacity-100 group-hover:opacity-70 hover:opacity-100! focus-visible:opacity-100 p-0.5 text-muted hover:text-brand-500 rounded-sm transition-opacity shrink-0"
-                                                                    >
-                                                                        <Copy size={11} />
-                                                                    </button>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </td>
-                                                <td className={tdCls}>
-                                                    {student.phone ? (
-                                                        // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested contact link clicks from opening the student row
-                                                        <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
-                                                            <a href={formatPhoneForCall(student.phone) || undefined} className="text-[13px] text-primary tabular-nums whitespace-nowrap hover:text-brand-600 dark:hover:text-brand-400">
-                                                                {formatPhoneDisplay(student.phone)}
-                                                            </a>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleCopyCell(formatPhoneDisplay(student.phone), 'Phone')}
-                                                                aria-label={`Copy phone for ${fullName(student)}`}
-                                                                title="Copy phone"
-                                                                className="opacity-0 group-hover:opacity-70 hover:opacity-100! focus-visible:opacity-100 p-1 text-muted hover:text-brand-500 rounded-md transition-opacity"
-                                                            >
-                                                                <Copy size={11} />
-                                                            </button>
-                                                            {formatPhoneForWhatsApp(student.phone) && (
-                                                                <CustomTooltip content="Chat on WhatsApp">
-                                                                    <a
-                                                                        href={formatPhoneForWhatsApp(student.phone)!}
-                                                                        target="_blank"
-                                                                        rel="noopener noreferrer"
-                                                                        className="hit-area inline-flex items-center justify-center w-6 h-6 text-muted hover:text-status-confirmed hover:bg-success/10 rounded-md transition-colors"
-                                                                        title="Chat on WhatsApp"
-                                                                    >
-                                                                        <MessageSquare size={12} />
-                                                                    </a>
-                                                                </CustomTooltip>
-                                                            )}
-                                                        </div>
-                                                    ) : (
-                                                        <span className="text-muted">—</span>
-                                                    )}
-                                                </td>
-                                                <td className={`${tdCls} max-w-72`}>
-                                                    <StudentCourses enrollments={enrollmentsByStudent.get(student.id)} loading={enrollmentsLoading} />
-                                                </td>
-                                                <td className={`${tdCls} hidden lg:table-cell`}>
-                                                    {student.eircode ? (
-                                                        <button
-                                                            type="button"
-                                                            onClick={e => { e.stopPropagation(); handleCopyCell(student.eircode!, 'Eircode'); }}
-                                                            title="Copy eircode"
-                                                            className="inline-flex items-center gap-1 group/ec hover:opacity-80 transition-opacity"
-                                                        >
-                                                            <Badge className="font-mono">{student.eircode}</Badge>
-                                                            <Copy size={11} className="text-muted opacity-0 group-hover/ec:opacity-100 transition-opacity" />
-                                                        </button>
-                                                    ) : (
-                                                        <span className="text-muted">—</span>
-                                                    )}
-                                                </td>
-                                                <td className={`${tdCls} hidden xl:table-cell text-xs text-muted tabular-nums whitespace-nowrap`}>
-                                                    {student.created_at ? formatDisplayDate(student.created_at) : '—'}
-                                                </td>
-                                                <td className={tdCls}>
-                                                    {/* eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested row action clicks from opening the student row */}
-                                                    <div className="flex items-center justify-end gap-0.5 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 transition-opacity" onClick={e => e.stopPropagation()}>
-                                                        <IconButton size="sm" tone="brand" label="Enroll in a course" onClick={() => { setEnrollStudentId(student.id); setEnrollModalOpen(true); }}>
-                                                            <Plus size={15} />
-                                                        </IconButton>
-                                                        <IconButton size="sm" tone="brand" label="Edit" onClick={() => openEdit(student)}>
-                                                            <Edit2 size={14} />
-                                                        </IconButton>
-                                                        <IconButton size="sm" tone="danger" label="Delete" onClick={() => setDeleteTarget(student)}>
-                                                            <Trash2 size={14} />
-                                                        </IconButton>
-                                                        <ChevronRight size={15} className="text-muted/60 ml-0.5" />
-                                                    </div>
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
+                    <StudentListContent
+                        isSmallScreen={isSmallScreen}
+                        students={displayedStudents}
+                        selected={selected}
+                        enrollmentsByStudent={enrollmentsByStudent}
+                        enrollmentsLoading={enrollmentsLoading}
+                        handlers={rowHandlers}
+                        allShownSelected={allShownSelected}
+                        someShownSelected={someShownSelected}
+                        toggleAllShown={toggleAllShown}
+                        selectAllLabel={selectAllLabel}
+                        shownCount={shownStudents.length}
+                        sort={sort}
+                        onSort={setSort}
+                    />
                 )}
             </div>
 
             {/* Infinite scroll sentinel + loading indicator */}
-            {useClientFallback && progressiveHasMore && <div key={displayedStudents.length} ref={progressiveSentinelRef} aria-hidden className="h-px" />}
             <div ref={sentinelRef} className="flex flex-col items-center gap-2 py-2">
                 {isFetchingNextPage && (
                     <div className="flex items-center gap-2 text-muted">
@@ -948,19 +1155,21 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
             />
 
             {!onOpenStudentDetail && shownDetail && (
-                <StudentDetail
-                    open={!!detailStudent}
-                    student={shownDetail}
-                    onClose={() => setDetailStudent(null)}
-                    onEdit={openEdit}
-                    onDelete={() => setDeleteTarget(shownDetail)}
-                    onEnroll={openEnrollFromDetail}
-                    onStudentUpdated={patchStudentRow}
-                    onNavigate={onNavigate}
-                    onPrev={standalonePrevStudent ? () => setDetailStudent(standalonePrevStudent) : undefined}
-                    onNext={standaloneNextStudent ? () => setDetailStudent(standaloneNextStudent) : undefined}
-                    navLabel={standaloneDetailIndex >= 0 ? `${standaloneDetailIndex + 1} / ${displayedStudents.length}` : undefined}
-                />
+                <Suspense fallback={null}>
+                    <StudentDetail
+                        open={!!detailStudent}
+                        student={shownDetail}
+                        onClose={() => setDetailStudent(null)}
+                        onEdit={openEdit}
+                        onDelete={() => setDeleteTarget(shownDetail)}
+                        onEnroll={openEnrollFromDetail}
+                        onStudentUpdated={patchStudentRow}
+                        onNavigate={onNavigate}
+                        onPrev={standalonePrevStudent ? () => setDetailStudent(standalonePrevStudent) : undefined}
+                        onNext={standaloneNextStudent ? () => setDetailStudent(standaloneNextStudent) : undefined}
+                        navLabel={standaloneDetailIndex >= 0 ? `${standaloneDetailIndex + 1} / ${displayedStudents.length}` : undefined}
+                    />
+                </Suspense>
             )}
 
             {studentModalMount.mounted && (
@@ -976,16 +1185,18 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                 />
             )}
             {enrollModalMount.mounted && (
-                <EnrollmentModal
-                    key={enrollModalMount.key}
-                    open={enrollModalOpen}
-                    preselectedStudentId={enrollStudentId}
-                    onSave={() => {
-                        notify({ message: 'Enrollment created', type: 'success' });
-                        if (detailStudent) setDetailStudent({ ...detailStudent });
-                    }}
-                    onClose={() => setEnrollModalOpen(false)}
-                />
+                <Suspense fallback={null}>
+                    <EnrollmentModal
+                        key={enrollModalMount.key}
+                        open={enrollModalOpen}
+                        preselectedStudentId={enrollStudentId}
+                        onSave={() => {
+                            notify({ message: 'Enrollment created', type: 'success' });
+                            if (detailStudent) setDetailStudent({ ...detailStudent });
+                        }}
+                        onClose={() => setEnrollModalOpen(false)}
+                    />
+                </Suspense>
             )}
             {bulkEnrollMount.mounted && (
                 <BulkEnrollModal

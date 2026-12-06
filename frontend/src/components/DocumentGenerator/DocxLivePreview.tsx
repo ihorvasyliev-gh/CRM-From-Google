@@ -16,7 +16,7 @@ import { Button, IconButton } from '../ui/Button';
 import { EmptyState, ErrorState } from '../ui/States';
 import { panelCls } from '../ui/styles';
 import { useElementWidth } from '../PdfForms/pdfHooks';
-import { docxForPreview, finishPages } from '../../lib/chequeReq/docxPreview';
+import { docxForPreview, finishPages, waitForDocxLayout } from '../../lib/chequeReq/docxPreview';
 import { loadChunk } from '../../lib/deployRecovery';
 import { downloadBlob } from '../../lib/download';
 import {
@@ -97,6 +97,9 @@ export default function DocxLivePreview({
     const rawIndex = participantIndex ?? localIndex;
     const clampedIndex = enrollments.length > 0 ? Math.min(Math.max(0, rawIndex), enrollments.length - 1) : 0;
     const activeEnrollment = enrollments[clampedIndex] ?? null;
+    // Isolate per-person vs sheet dependencies so checking/unchecking another student doesn't restart a per-person preview
+    const targetEnrollment = isPerPerson ? activeEnrollment : null;
+    const sheetEnrollments = isPerPerson ? null : enrollments;
 
     const setParticipant = (next: number) => {
         if (enrollments.length === 0) return;
@@ -140,13 +143,13 @@ export default function DocxLivePreview({
 
     // Step 1: Fill placeholders into a rendered .docx ArrayBuffer (pure in-memory)
     useEffect(() => {
-        if (!target || !loadedBuffers || loadedBuffers.length !== neededTemplates.length || enrollments.length === 0) {
+        if (!target || !loadedBuffers || loadedBuffers.length !== neededTemplates.length) {
             setRendered(null);
             setRenderError(null);
             setRendering(false);
             return;
         }
-        if (isPerPerson && !activeEnrollment) {
+        if (isPerPerson ? !targetEnrollment : !sheetEnrollments || sheetEnrollments.length === 0) {
             setRendered(null);
             setRendering(false);
             return;
@@ -162,7 +165,7 @@ export default function DocxLivePreview({
                     kind: 'word',
                     templateName: templateLabel(target.template),
                     buffer: loadedBuffers[0],
-                    enrollment: activeEnrollment!,
+                    enrollment: targetEnrollment!,
                     context,
                     customVariables,
                     dateVariables,
@@ -175,7 +178,7 @@ export default function DocxLivePreview({
                         name: templateLabel(t),
                         buffer: loadedBuffers[i],
                     })),
-                    enrollment: activeEnrollment!,
+                    enrollment: targetEnrollment!,
                     context,
                     customVariables,
                     dateVariables,
@@ -184,7 +187,7 @@ export default function DocxLivePreview({
             return renderSinglePreview({
                 kind: target.kind,
                 buffer: loadedBuffers[0],
-                enrollments,
+                enrollments: sheetEnrollments!,
                 context,
                 customVariables,
                 dateVariables,
@@ -212,8 +215,8 @@ export default function DocxLivePreview({
         loadedBuffers,
         neededTemplates.length,
         isPerPerson,
-        activeEnrollment,
-        enrollments,
+        targetEnrollment,
+        sheetEnrollments,
         context,
         customVariables,
         dateVariables,
@@ -225,6 +228,7 @@ export default function DocxLivePreview({
         const host = hostRef.current;
         const buffer = rendered?.buffer;
         if (!host || !buffer) {
+            host?.replaceChildren();
             setLayoutState('idle');
             setPageWidth(null);
             setPageCount(0);
@@ -233,7 +237,6 @@ export default function DocxLivePreview({
         }
 
         let live = true;
-        let timer: ReturnType<typeof setTimeout> | null = null;
         setLayoutState('laying-out');
         setLayoutError(null);
 
@@ -251,10 +254,7 @@ export default function DocxLivePreview({
             host.replaceChildren(...Array.from(drawn.childNodes));
             const pages = finishPages(host, DOCX_OPTIONS.className, prepared);
 
-            // Tab stops settle 500 ms after layout while measuring the unscaled page
-            await new Promise<void>(resolve => {
-                timer = setTimeout(resolve, 500);
-            });
+            await waitForDocxLayout(host.ownerDocument);
             if (!live) return;
 
             const widest = Math.max(
@@ -274,7 +274,7 @@ export default function DocxLivePreview({
 
         return () => {
             live = false;
-            if (timer !== null) clearTimeout(timer);
+            host.replaceChildren();
         };
     }, [rendered?.buffer]);
 

@@ -40,7 +40,7 @@ export default function DialogLayer({
     onClose,
     dismissible = true,
     className = 'z-50 flex items-center justify-center p-4',
-    backdropClassName = 'bg-black/40 backdrop-blur-xs',
+    backdropClassName = 'bg-black/45',
     panelClassName = '',
     enter = 'animate-scaleIn',
     exit = 'animate-scaleOut',

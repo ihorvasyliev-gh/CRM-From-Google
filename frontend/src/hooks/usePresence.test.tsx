@@ -1,11 +1,17 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
-import { usePresence } from './usePresence';
+import { usePresence, useDialogMount } from './usePresence';
 
 function Layer({ open }: { open: boolean }) {
     const { mounted, closing, ref } = usePresence(open);
     if (!mounted) return null;
     return <div ref={ref} data-testid="layer" data-closing={closing} className={closing ? 'animate-fadeOut' : 'animate-fadeIn'} />;
+}
+
+function DialogHost({ open }: { open: boolean }) {
+    const mount = useDialogMount(open);
+    if (!mount.mounted) return null;
+    return <div data-testid="dialog-host" data-key={mount.key} data-open={open} />;
 }
 
 /** jsdom applies no stylesheets: report an exit animation on elements that have the exit class. */
@@ -78,5 +84,32 @@ describe('usePresence', () => {
 
         act(() => { vi.advanceTimersByTime(1000); });
         expect(screen.queryByTestId('layer')).toBeNull();
+    });
+});
+
+describe('useDialogMount', () => {
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('keeps dialog mounted during exit window, then unmounts cleanly and bumps key on reopen', () => {
+        vi.useFakeTimers();
+        const { rerender } = render(<DialogHost open={false} />);
+        expect(screen.queryByTestId('dialog-host')).toBeNull();
+
+        rerender(<DialogHost open />);
+        expect(screen.getByTestId('dialog-host')).toHaveAttribute('data-key', '1');
+
+        // Stays mounted briefly so exit animation can complete
+        rerender(<DialogHost open={false} />);
+        expect(screen.getByTestId('dialog-host')).toHaveAttribute('data-open', 'false');
+
+        // Unmounts after exit window
+        act(() => { vi.advanceTimersByTime(400); });
+        expect(screen.queryByTestId('dialog-host')).toBeNull();
+
+        // Reopening mounts fresh with incremented key
+        rerender(<DialogHost open />);
+        expect(screen.getByTestId('dialog-host')).toHaveAttribute('data-key', '2');
     });
 });

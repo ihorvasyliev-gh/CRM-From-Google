@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, CheckCircle2, Database, Loader2, Users } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { fieldCls } from '../ui/styles';
 import { supabase } from '../../lib/supabase';
 import { fetchAllPages, fetchCourses } from '../../lib/queries';
+import { ENROLLMENTS_KEY, isPartialList } from '../../lib/enrollmentCache';
+import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import { useViewerCourses } from '../Viewer/useViewerData';
 import { buildCrmRosterSheet, type CrmRosterRecord } from '../../lib/pdfForms/crmSource';
 import type { SheetData } from '../../lib/pdfForms/types';
@@ -67,6 +69,7 @@ function pickSessionDate(row: { status: EnrollmentStatus; completed_date: string
  * without exporting and re-uploading an intermediate Excel file.
  */
 export default function CrmRosterSource({ role, onLoadSheet, activeSheetName }: CrmRosterSourceProps) {
+    const queryClient = useQueryClient();
     const [courseId, setCourseId] = useState('');
     const [status, setStatus] = useState<RosterStatusFilter>('confirmed');
     const [dateFilter, setDateFilter] = useState<string>('all');
@@ -76,7 +79,6 @@ export default function CrmRosterSource({ role, onLoadSheet, activeSheetName }: 
         queryKey: ['courses'],
         queryFn: fetchCourses,
         enabled: role === 'admin',
-        staleTime: 60_000,
     });
     const viewerCoursesQuery = useViewerCourses(role === 'viewer');
 
@@ -100,18 +102,29 @@ export default function CrmRosterSource({ role, onLoadSheet, activeSheetName }: 
     const rosterQuery = useQuery<NormalizedRow[]>({
         queryKey: ['pdf_forms_crm_roster', role, courseId],
         enabled: Boolean(courseId),
-        staleTime: 30_000,
         queryFn: async () => {
             if (!courseId) return [];
             if (role === 'admin') {
-                const rows = await fetchAllPages<AdminRosterRow>((from, to) =>
-                    supabase
-                        .from('enrollments')
-                        .select('id, status, course_variant, created_at, invited_date, confirmed_date, completed_date, students(first_name, last_name, email, phone, address, eircode, dob)')
-                        .eq('course_id', courseId)
-                        .order('created_at', { ascending: true })
-                        .range(from, to) as unknown as PromiseLike<{ data: AdminRosterRow[] | null; error: unknown }>,
-                );
+                const cachedAll = !isPartialList()
+                    ? queryClient.getQueryData<EnrollmentRow[]>(ENROLLMENTS_KEY)
+                    : undefined;
+                const rows: AdminRosterRow[] = cachedAll && cachedAll.length > 0
+                    ? cachedAll
+                        .filter(e => e.course_id === courseId)
+                        .sort((a, b) =>
+                            a.created_at !== b.created_at
+                                ? (a.created_at < b.created_at ? -1 : 1)
+                                : a.id.localeCompare(b.id),
+                        )
+                    : await fetchAllPages<AdminRosterRow>((from, to) =>
+                        supabase
+                            .from('enrollments')
+                            .select('id, status, course_variant, created_at, invited_date, confirmed_date, completed_date, students(first_name, last_name, email, phone, address, eircode, dob)')
+                            .eq('course_id', courseId)
+                            .order('created_at', { ascending: true })
+                            .order('id', { ascending: true })
+                            .range(from, to) as unknown as PromiseLike<{ data: AdminRosterRow[] | null; error: unknown }>,
+                    );
                 return rows
                     .filter(r => Boolean(Array.isArray(r.students) ? r.students[0] : r.students))
                     .map(r => {

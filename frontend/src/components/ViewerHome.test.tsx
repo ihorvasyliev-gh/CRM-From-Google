@@ -150,7 +150,7 @@ describe('ViewerHome', () => {
 
     it('spells out confirmed and pending on every session row', async () => {
         render();
-        expect(await screen.findByText('6')).toBeInTheDocument();
+        expect(await screen.findByText('6', { selector: '[title="Confirmed"]' })).toBeInTheDocument();
         const pending = screen.getAllByTitle('Invited, waiting for a reply');
         expect(pending[0]).toHaveTextContent('1 pending');
     });

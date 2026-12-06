@@ -211,16 +211,15 @@ export function getDueState(dueDate: string | null | undefined, status: TodoStat
     return 'upcoming';
 }
 
-export function formatShortDueDate(iso: string): string {
+const SHORT_DUE_FMT = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'short' });
+const SHORT_DUE_YEAR_FMT = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'short', year: 'numeric' });
+
+export function formatShortDueDate(iso: string, today = todayISO()): string {
     const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
     if (!y || !m || !d) return iso;
     const dt = new Date(y, m - 1, d);
-    const currentYear = new Date().getFullYear();
-    return dt.toLocaleDateString('en-IE', {
-        day: 'numeric',
-        month: 'short',
-        ...(y !== currentYear ? { year: 'numeric' } : {}),
-    });
+    const currentYear = Number(today.slice(0, 4));
+    return (y !== currentYear ? SHORT_DUE_YEAR_FMT : SHORT_DUE_FMT).format(dt);
 }
 
 export function formatDueLabel(dueDate: string | null | undefined, status: TodoStatus, today = todayISO()): string {
@@ -228,7 +227,7 @@ export function formatDueLabel(dueDate: string | null | undefined, status: TodoS
     const state = getDueState(dueDate, status, today);
     if (state === 'today') return 'Today';
     if (state === 'tomorrow') return 'Tomorrow';
-    const short = formatShortDueDate(dueDate);
+    const short = formatShortDueDate(dueDate, today);
     if (state === 'overdue') return `Overdue · ${short}`;
     return short;
 }
@@ -245,38 +244,58 @@ const STATUS_ACTIVE_RANK: Record<TodoStatus, number> = {
     done: 2,
 };
 
+const cmpText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 export function sortTodos(todos: readonly AdminTodo[], tab: 'active' | 'done', today = todayISO()): AdminTodo[] {
-    const copy = [...todos];
+    const len = todos.length;
+    if (len <= 1) return [...todos];
+
     if (tab === 'done') {
-        copy.sort((a, b) => {
-            const aTime = a.completed_at ?? a.updated_at;
-            const bTime = b.completed_at ?? b.updated_at;
-            return bTime.localeCompare(aTime);
-        });
-        return copy;
+        const keyed = new Array<{ todo: AdminTodo; ts: string }>(len);
+        for (let i = 0; i < len; i++) {
+            const todo = todos[i];
+            keyed[i] = { todo, ts: todo.completed_at ?? todo.updated_at };
+        }
+        keyed.sort((a, b) => cmpText(b.ts, a.ts));
+        return keyed.map(k => k.todo);
     }
 
-    copy.sort((a, b) => {
-        if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+    const keyed = new Array<{
+        todo: AdminTodo;
+        pinned: boolean;
+        overdue: number;
+        priority: number;
+        dueKey: string | null;
+        statusRank: number;
+        createdAt: string;
+    }>(len);
 
-        const aOverdue = getDueState(a.due_date, a.status, today) === 'overdue' ? 0 : 1;
-        const bOverdue = getDueState(b.due_date, b.status, today) === 'overdue' ? 0 : 1;
-        if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+    for (let i = 0; i < len; i++) {
+        const todo = todos[i];
+        const dueKey = todo.due_date ? todo.due_date.slice(0, 10) : null;
+        keyed[i] = {
+            todo,
+            pinned: todo.is_pinned,
+            overdue: dueKey !== null && todo.status !== 'done' && dueKey < today ? 0 : 1,
+            priority: PRIORITY_RANK[todo.priority],
+            dueKey,
+            statusRank: STATUS_ACTIVE_RANK[todo.status],
+            createdAt: todo.created_at,
+        };
+    }
 
-        const pDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
-        if (pDiff !== 0) return pDiff;
-
-        if (a.due_date && b.due_date && a.due_date !== b.due_date) {
-            return a.due_date.localeCompare(b.due_date);
+    keyed.sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (a.overdue !== b.overdue) return a.overdue - b.overdue;
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        if (a.dueKey && b.dueKey && a.dueKey !== b.dueKey) {
+            return cmpText(a.dueKey, b.dueKey);
         }
-        if (a.due_date !== b.due_date) return a.due_date ? -1 : 1;
-
-        const sDiff = STATUS_ACTIVE_RANK[a.status] - STATUS_ACTIVE_RANK[b.status];
-        if (sDiff !== 0) return sDiff;
-
-        return b.created_at.localeCompare(a.created_at);
+        if (a.dueKey !== b.dueKey) return a.dueKey ? -1 : 1;
+        if (a.statusRank !== b.statusRank) return a.statusRank - b.statusRank;
+        return cmpText(b.createdAt, a.createdAt);
     });
-    return copy;
+    return keyed.map(k => k.todo);
 }
 
 export function filterTodos(
@@ -287,47 +306,56 @@ export function filterTodos(
     today = todayISO(),
 ): AdminTodo[] {
     const q = filters.search.trim().toLowerCase();
-    const weekCutoff = addDaysISO(today, 7);
+    const terms = q ? q.split(/\s+/).filter(Boolean) : null;
+    const weekCutoff = filters.tab === 'active' && filters.focus === 'due_soon' ? addDaysISO(today, 7) : '';
 
-    const matched = todos.filter(todo => {
+    const matched: AdminTodo[] = [];
+    for (let i = 0; i < todos.length; i++) {
+        const todo = todos[i];
         const isDone = todo.status === 'done';
-        if (filters.tab === 'active' && isDone) return false;
-        if (filters.tab === 'done' && !isDone) return false;
+        if (filters.tab === 'active' && isDone) continue;
+        if (filters.tab === 'done' && !isDone) continue;
 
-        if (filters.category !== 'all' && todo.category !== filters.category) return false;
+        if (filters.category !== 'all' && todo.category !== filters.category) continue;
 
         if (filters.assignee === 'mine') {
-            if (!currentUserId || todo.assignee_id !== currentUserId) return false;
+            if (!currentUserId || todo.assignee_id !== currentUserId) continue;
         } else if (filters.assignee === 'unassigned') {
-            if (todo.assignee_id !== null) return false;
+            if (todo.assignee_id !== null) continue;
         } else if (filters.assignee !== 'all') {
-            if (todo.assignee_id !== filters.assignee) return false;
+            if (todo.assignee_id !== filters.assignee) continue;
         }
 
         if (filters.tab === 'active') {
-            if (filters.focus === 'in_progress' && todo.status !== 'in_progress') return false;
-            if (filters.focus === 'pinned' && !todo.is_pinned) return false;
+            if (filters.focus === 'in_progress' && todo.status !== 'in_progress') continue;
+            if (filters.focus === 'pinned' && !todo.is_pinned) continue;
             if (filters.focus === 'overdue') {
-                if (!todo.due_date || todo.due_date.slice(0, 10) >= today) return false;
+                if (!todo.due_date || todo.due_date.slice(0, 10) >= today) continue;
             }
             if (filters.focus === 'due_soon') {
-                if (!todo.due_date || todo.due_date.slice(0, 10) > weekCutoff) return false;
+                if (!todo.due_date || todo.due_date.slice(0, 10) > weekCutoff) continue;
             }
         }
 
-        if (q) {
+        if (terms) {
             const studentText = todo.students ? `${todo.students.first_name} ${todo.students.last_name}` : '';
             const courseText = todo.courses?.name ?? '';
             const assigneeText = todo.assignee_id ? adminDisplayName(profilesById.get(todo.assignee_id)) : '';
             const authorText = todo.created_by ? adminDisplayName(profilesById.get(todo.created_by)) : '';
-            const checklistText = todo.checklist.map(c => c.text).join(' ');
+            const checklistText = todo.checklist.length > 0 ? todo.checklist.map(c => c.text).join(' ') : '';
             const haystack = `${todo.title} ${todo.description} ${courseText} ${studentText} ${assigneeText} ${authorText} ${checklistText}`.toLowerCase();
-            const terms = q.split(/\s+/).filter(Boolean);
-            if (!terms.every(term => haystack.includes(term))) return false;
+            let allMatch = true;
+            for (let j = 0; j < terms.length; j++) {
+                if (!haystack.includes(terms[j])) {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (!allMatch) continue;
         }
 
-        return true;
-    });
+        matched.push(todo);
+    }
 
     return sortTodos(matched, filters.tab, today);
 }

@@ -11,7 +11,8 @@ import {
     buildRescheduleNoticeHtml,
     buildRescheduleNoticeSubject,
 } from '../lib/emailTemplates';
-import { fullName, getCoursePill, type CourseEmailInfo } from '../lib/types';
+import type { QueryClient } from '@tanstack/react-query';
+import { fullName, getCoursePill, type Course, type CourseEmailInfo } from '../lib/types';
 import { takeEnrollmentSnapshot } from '../lib/enrollmentStatus';
 import { registerBoardUndo, undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
 import type { ShowToast, ToastData } from '../lib/toast';
@@ -26,6 +27,7 @@ import {
 import { COURSE_SESSIONS_QUERY_KEY } from './useCourseSessions';
 import { cancelListReload, refreshCachedEnrollments, restoreCachedRows } from '../lib/enrollmentCache';
 import { openMailtoOrHelper } from '../lib/mailtoHelper';
+import { courseEmailTemplatesKey, fetchCourseEmailTemplates } from '../lib/queries';
 
 export interface DateStats {
     pending: number;
@@ -39,13 +41,22 @@ interface UseInviteFlowProps {
     showToast: ShowToast;
 }
 
-/** The course's own text for the email course card (none if it can't be loaded). */
-async function fetchCourseInfo(courseId: string | undefined): Promise<CourseEmailInfo | null> {
+/** The course's own text for the email course card (reads cached ['courses'] / ['course_email_templates', id] first). */
+async function fetchCourseInfo(courseId: string | undefined, queryClient?: QueryClient): Promise<CourseEmailInfo | null> {
     if (!courseId) return null;
+    const cached = queryClient?.getQueryData<Course[]>(['courses'])?.find(c => c.id === courseId);
+    if (cached && cached.email_templates !== undefined) {
+        return cached.email_templates ?? null;
+    }
+    const cachedTemplates = queryClient?.getQueryData<CourseEmailInfo | null>(courseEmailTemplatesKey(courseId));
+    if (cachedTemplates !== undefined) return cachedTemplates;
     try {
-        const { data, error } = await supabase.from('courses').select('email_templates').eq('id', courseId).maybeSingle();
-        if (error) throw error;
-        return data?.email_templates ?? null;
+        const info = await fetchCourseEmailTemplates(courseId);
+        queryClient?.setQueryData(courseEmailTemplatesKey(courseId), info);
+        queryClient?.setQueryData<Course[]>(['courses'], prev =>
+            prev ? prev.map(c => (c.id === courseId ? { ...c, email_templates: info } : c)) : prev,
+        );
+        return info;
     } catch (err) {
         console.warn('Course email text unavailable (is migration 68 applied?):', err);
         return null;
@@ -783,12 +794,14 @@ export function useInviteFlow({
             const sessions = selectedSessions.length > 0 ? selectedSessions : dates.map(emptySession);
             const dateFormatted = subjectDateLabel(sessions);
 
-            const confirmLink = await createConfirmLink(first?.course_id, dates);
+            const [confirmLink, courseInfo] = await Promise.all([
+                createConfirmLink(first?.course_id, dates),
+                fetchCourseInfo(first?.course_id, queryClient),
+            ]);
             if (!confirmLink) {
                 showToast('Could not create the multi-date confirmation link. Is migration 59 applied?', 'error');
                 return;
             }
-            const courseInfo = await fetchCourseInfo(first?.course_id);
 
             // Await the database update so mailto navigation doesn't abort the HTTP request
             let invited: string[];
@@ -844,9 +857,9 @@ export function useInviteFlow({
     const loadPreviewCourseInfo = useCallback(async () => {
         const courseId = targetCourseId ?? inviteDateTarget?.people[0]?.course_id;
         if (!courseId) return;
-        const info = await fetchCourseInfo(courseId);
+        const info = await fetchCourseInfo(courseId, queryClient);
         setTargetCourseInfo(info);
-    }, [targetCourseId, inviteDateTarget]);
+    }, [targetCourseId, inviteDateTarget, queryClient]);
 
     /** Creates a short confirmation link for the chosen date(s) and copies it (handy for WhatsApp/SMS). */
     async function handleCopyConfirmLink(): Promise<boolean> {

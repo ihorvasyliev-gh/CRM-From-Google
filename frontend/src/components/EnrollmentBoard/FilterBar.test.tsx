@@ -387,3 +387,70 @@ describe('FilterBar search', () => {
         expect(screen.getByTestId('board-search')).toHaveTextContent('eve');
     });
 });
+
+describe('FilterBar — ChipScroller ResizeObserver stability', () => {
+    it('does not tear down and recreate ResizeObserver when FilterBar re-renders with unchanged chips', () => {
+        let constructed = 0;
+        let disconnected = 0;
+        const OriginalRO = globalThis.ResizeObserver;
+        class CountingResizeObserver {
+            constructor() { constructed += 1; }
+            observe() {}
+            unobserve() {}
+            disconnect() { disconnected += 1; }
+        }
+        globalThis.ResizeObserver = CountingResizeObserver as unknown as typeof ResizeObserver;
+
+        try {
+            const props: ComponentProps<typeof FilterBar> = {
+                enrollments: [],
+                enrollmentCount: 20,
+                filteredCount: 20,
+                searchQuery: '',
+                setSearchQuery: vi.fn(),
+                setEnrollModalOpen: vi.fn(),
+                selectedCourse: 'c-1',
+                setSelectedCourse: vi.fn(),
+                uniqueCourses: [{ id: 'c-1', name: 'SafePass' }],
+                selectedVariant: 'all',
+                setSelectedVariant: vi.fn(),
+                uniqueVariants: ['English', 'Ukrainian'],
+                selectedCourseDate: 'all',
+                setSelectedCourseDate: vi.fn(),
+                availableCourseDates: [
+                    { date: '2026-08-26', count: 5 },
+                    { date: '2026-08-27', count: 8 },
+                ],
+                dateFrom: '',
+                setDateFrom: vi.fn(),
+                dateTo: '',
+                setDateTo: vi.fn(),
+                courseDateFrom: '',
+                setCourseDateFrom: vi.fn(),
+                courseDateTo: '',
+                setCourseDateTo: vi.fn(),
+                sortOrder: 'date-asc',
+                setSortOrder: vi.fn(),
+                inviteFilter: 'all',
+                setInviteFilter: vi.fn(),
+                inviteCounts: { expired: 0, soon: 0 },
+            };
+
+            const { rerender, unmount } = render(<FilterBar {...props} />);
+            const initialConstructed = constructed;
+            expect(initialConstructed).toBeGreaterThan(0);
+            expect(disconnected).toBe(0);
+
+            rerender(<FilterBar {...props} filteredCount={15} />);
+            rerender(<FilterBar {...props} filteredCount={10} />);
+
+            expect(constructed).toBe(initialConstructed);
+            expect(disconnected).toBe(0);
+
+            unmount();
+            expect(disconnected).toBe(initialConstructed);
+        } finally {
+            globalThis.ResizeObserver = OriginalRO;
+        }
+    });
+});

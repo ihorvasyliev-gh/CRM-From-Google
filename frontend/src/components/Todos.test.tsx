@@ -63,6 +63,10 @@ vi.mock('../hooks/useTodos', () => ({
         mutateAsync: mockUpdate,
         isPending: false,
     }),
+    useBulkUpdateTodos: () => ({
+        mutateAsync: mockUpdate,
+        isPending: false,
+    }),
     useDeleteTodo: () => ({
         mutateAsync: mockDelete,
         isPending: false,
@@ -305,5 +309,20 @@ describe('Todos page', () => {
         renderTodos();
         expect(screen.getByText('Database migration required')).toBeInTheDocument();
         expect(screen.getByText(/96_admin_todos\.sql/)).toBeInTheDocument();
+    });
+
+    it('filters by search without writing to sessionStorage on keystrokes', () => {
+        renderTodos();
+        const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+        const searchInput = screen.getByPlaceholderText(/Search tasks, bookings/i);
+
+        fireEvent.change(searchInput, { target: { value: 'c' } });
+        fireEvent.change(searchInput, { target: { value: 'cat' } });
+        fireEvent.change(searchInput, { target: { value: 'catering' } });
+
+        expect(setItemSpy).not.toHaveBeenCalled();
+        expect(screen.getByText('Order catering for Barista')).toBeInTheDocument();
+        expect(screen.queryByText('Booked room at Community Hall')).not.toBeInTheDocument();
+        setItemSpy.mockRestore();
     });
 });

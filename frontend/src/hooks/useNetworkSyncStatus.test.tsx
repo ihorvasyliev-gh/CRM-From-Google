@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useNetworkSyncStatus } from './useNetworkSyncStatus';
+import { emitGlobalRealtimeStatus } from '../lib/realtimeBus';
 import { supabase } from '../lib/supabase';
 import * as AuthContextModule from '../contexts/AuthContext';
 
@@ -154,6 +155,29 @@ describe('useNetworkSyncStatus', () => {
         await act(async () => { release(); });
         expect(add.mock.calls.length).toBe(attached);
         add.mockRestore();
+    });
+
+    it('mirrors global_sync status via realtimeBus without opening a system_health channel when useGlobalChannel is true', () => {
+        emitGlobalRealtimeStatus('IDLE');
+        const { result } = renderHook(() => useNetworkSyncStatus({ useGlobalChannel: true }));
+
+        expect(supabase.channel).not.toHaveBeenCalled();
+
+        act(() => {
+            emitGlobalRealtimeStatus('SUBSCRIBED');
+        });
+        expect(result.current.status).toBe('online');
+        expect(result.current.realtimeConnected).toBe(true);
+
+        act(() => {
+            emitGlobalRealtimeStatus('CHANNEL_ERROR');
+        });
+        expect(result.current.status).toBe('reconnecting');
+        expect(result.current.realtimeConnected).toBe(false);
+
+        act(() => {
+            emitGlobalRealtimeStatus('IDLE');
+        });
     });
 });
 
