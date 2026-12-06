@@ -21,26 +21,38 @@ function getConfig_() {
   return CONFIG_;
 }
 
-var BATCH_SIZE = 50;
+var BATCH_SIZE = 150;
 var SOURCE_SHEET_NAME = 'Form responses 1'; // Google Form answers → Supabase
 var MIRROR_SHEET_NAME = 'CRM Mirror';       // Supabase → read-only sheet
+var MIRROR_SCHEMA_VERSION = '2.7';          // Bump whenever MIRROR_COLUMNS or formatting rules change
 
 // Limits for execution
 var MAX_EXECUTION_TIME = 4.5 * 60 * 1000; // 4.5 minutes in milliseconds
 var START_TIME = Date.now();
-var SCRIPT_LOCK_TIMEOUT_MS = 30000;       // 30 seconds lock wait
+var SCRIPT_LOCK_TIMEOUT_MS = 30000;       // 30 seconds lock wait for Form → Supabase writes
+var MIRROR_DOC_LOCK_TIMEOUT_MS = 10000;   // 10 seconds brief lock only for CRM Mirror sheet writes
+var MIRROR_LOCK_CACHE_KEY_ = 'CRM_MIRROR_SYNC_IN_PROGRESS';
+var MIRROR_LOCK_TTL_SEC_ = 180;           // Self-healing logical lock for mirror refresh
 
-// Retry settings for API calls
+// Retry & concurrency settings for API calls
 var MAX_RETRIES = 3;
 var RETRY_BASE_DELAY_MS = 1000; // 1 second base, doubles on each retry
+var FETCH_ALL_CONCURRENCY_ = 4; // Parallel pages in _fetchAll via UrlFetchApp.fetchAll
 
-// Global cache for Course Name -> ID mapping (and metadata for active/archived matching)
+// Course cache settings (CacheService avoids downloading courses on every onFormSubmit)
+var COURSE_CACHE_KEY_ = 'CRM_COURSES_CACHE_V1';
+var COURSE_CACHE_TTL_SEC_ = 600; // 10 minutes
+
+// In-memory per-execution caches
 var COURSE_CACHE = {};
 var COURSE_META_CACHE = {};
+var WARNED_ARCHIVED_COURSES_ = {};
 
 /**
- * Runs fn() while holding the script-wide lock so overlapping triggers or manual
- * runs cannot race on Supabase writes or the CRM Mirror sheet.
+ * Runs fn() while holding the script-wide lock for Form → Supabase write jobs so
+ * overlapping form submits or batch uploads never race on Supabase writes.
+ * CRM Mirror refresh (syncFromSupabase) uses a separate logical guard so hourly
+ * mirror runs NEVER block incoming Google Form submissions.
  */
 function withScriptLock_(name, fn, options) {
   var opts = options || {};
@@ -52,7 +64,7 @@ function withScriptLock_(name, fn, options) {
     }
     if (opts.toastOnSkip) {
       try {
-        SpreadsheetApp.getActiveSpreadsheet().toast('Another CRM Sync job is already running. Please try again shortly.', 'CRM Sync');
+        SpreadsheetApp.getActiveSpreadsheet().toast('Another CRM Sync upload job is already running. Please try again shortly.', 'CRM Sync');
       } catch (ignore) {}
     }
     return false;
@@ -66,8 +78,33 @@ function withScriptLock_(name, fn, options) {
 }
 
 /**
+ * Prevents overlapping CRM Mirror refreshes without holding LockService.getScriptLock(),
+ * so incoming onFormSubmit triggers run immediately with zero lock contention.
+ */
+function withMirrorGuard_(fn, options) {
+  var opts = options || {};
+  var cache = CacheService.getScriptCache();
+  if (cache.get(MIRROR_LOCK_CACHE_KEY_)) {
+    log_('syncFromSupabase: another CRM Mirror refresh is already in progress; skipping overlapping run.', 'WARN');
+    if (opts.toastOnSkip) {
+      try {
+        SpreadsheetApp.getActiveSpreadsheet().toast('A CRM Mirror refresh is already running. Please wait a moment.', 'CRM Mirror');
+      } catch (ignore) {}
+    }
+    return false;
+  }
+  cache.put(MIRROR_LOCK_CACHE_KEY_, String(Date.now()), MIRROR_LOCK_TTL_SEC_);
+  try {
+    fn();
+    return true;
+  } finally {
+    try { cache.remove(MIRROR_LOCK_CACHE_KEY_); } catch (ignore) {}
+  }
+}
+
+/**
  * Schedules a single deduplicated 2-minute catch-up trigger when onFormSubmit
- * hits a lock timeout (e.g. during an hourly CRM Mirror refresh).
+ * hits a lock timeout (e.g. during a manual full export).
  */
 function scheduleRecentRetry_() {
   try {
@@ -103,8 +140,9 @@ function syncAllRecentRetry_(e) {
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('🔄 CRM Sync (v2.6)')
+    .createMenu('🔄 CRM Sync (v2.7)')
     .addItem('⬇️ Refresh CRM Mirror now', 'syncFromSupabase')
+    .addItem('♻️ Force Rebuild CRM Mirror', 'forceRebuildMirror')
     .addItem('🩺 Sync Health Check', 'runSyncHealthCheck')
     .addSeparator()
     .addItem('📞 Sync Missing Phone Numbers', 'syncMissingPhoneNumbers')
@@ -359,10 +397,12 @@ function resumeSyncAllRowsBatched(e) {
 }
 
 /**
- * Manual/Resumable Trigger. Syncs ALL rows in batches safely.
+ * Manual/Resumable Trigger. Syncs ALL rows in batches safely (150 rows/batch).
+ * Reads headers and email_opt_outs once per execution instead of per batch.
  */
 function syncAllRowsBatched() {
   var startedAt = new Date().toISOString();
+  var runStartMs = Date.now();
   withScriptLock_('syncAllRowsBatched', function () {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName(SOURCE_SHEET_NAME);
@@ -374,7 +414,8 @@ function syncAllRowsBatched() {
     }
 
     var lastRow = sheet.getLastRow();
-    if (lastRow < 2) {
+    var numCols = sheet.getLastColumn();
+    if (lastRow < 2 || numCols < 3) {
       ss.toast('No data to download.', 'CRM Sync');
       recordSyncRun_('syncAllRowsBatched', 'ok', startedAt, { processedCount: 0 });
       return;
@@ -390,16 +431,36 @@ function syncAllRowsBatched() {
       ss.toast('Resume sync from line ' + startRow + '...', 'CRM Sync');
     }
 
-    warmUpCourseCache();
+    warmUpCourseCache({ forceRefresh: true });
+
+    // Read headers & opt-out table ONCE per execution instead of on every batch
+    var headers = sheet.getRange(1, 1, 1, numCols).getValues()[0].map(String);
+    var headerMap = getSourceHeaderMap_(headers);
+    var allOptOuts = _fetchAll('email_opt_outs', 'select=email,opted_out_at', 'email');
+    var optOutsByEmail = null;
+    if (Array.isArray(allOptOuts)) {
+      optOutsByEmail = {};
+      for (var oi = 0; oi < allOptOuts.length; oi++) {
+        var o = allOptOuts[oi];
+        if (o && o.email) optOutsByEmail[String(o.email).trim().toLowerCase()] = o.opted_out_at;
+      }
+    }
+    var sharedContext = {
+      headers: headers,
+      headerMap: headerMap,
+      numCols: numCols,
+      optOutsByEmail: optOutsByEmail
+    };
 
     var failedBatches = 0;
     var MAX_CONSECUTIVE_FAILURES = 3;
     var totalProcessed = 0;
     var totalSkipped = 0;
     var createdMap = {};
+    var batchNum = 0;
 
     for (var r = startRow; r <= lastRow; r += BATCH_SIZE) {
-      if (Date.now() - START_TIME > MAX_EXECUTION_TIME) {
+      if (Date.now() - runStartMs > MAX_EXECUTION_TIME) {
         scriptProps.setProperty('SYNC_START_ROW', r.toString());
 
         ScriptApp.newTrigger('resumeSyncAllRowsBatched')
@@ -419,15 +480,17 @@ function syncAllRowsBatched() {
 
       var endRow = Math.min(r + BATCH_SIZE - 1, lastRow);
       try {
-        var batchStats = syncRowsRange(sheet, r, endRow);
+        var batchStats = syncRowsRange(sheet, r, endRow, sharedContext);
         totalProcessed += batchStats.processedCount;
         totalSkipped += batchStats.skippedCount;
         for (var ci = 0; ci < batchStats.createdCourses.length; ci++) {
           createdMap[batchStats.createdCourses[ci]] = true;
         }
-        ss.toast('Lines ' + r + ' – ' + endRow + ' of ' + lastRow, 'CRM Sync');
+        batchNum++;
+        if (batchNum === 1 || batchNum % 3 === 0 || endRow === lastRow) {
+          ss.toast('Lines ' + r + ' – ' + endRow + ' of ' + lastRow, 'CRM Sync');
+        }
         failedBatches = 0;
-        Utilities.sleep(500);
       } catch (err) {
         failedBatches++;
         log_('Error syncing batch ' + r + '-' + endRow + ': ' + err, 'ERROR');
@@ -464,24 +527,28 @@ function syncAllRowsBatched() {
 }
 
 /**
- * Core Logic: Syncs a range of rows using Batch Upserts with dynamic headers.
+ * Core Logic: Syncs a range of rows using Batch Upserts and 1-call bulk student patching.
+ * Accepts optional sharedContext { headers, headerMap, numCols, optOutsByEmail } from
+ * syncAllRowsBatched() to avoid re-reading headers and opt-outs on every batch.
  * Returns { processedCount, skippedCount, enrollmentsCount, createdCourses }.
  */
-function syncRowsRange(sheet, startRow, endRow) {
+function syncRowsRange(sheet, startRow, endRow, sharedContext) {
   var emptyStats = { processedCount: 0, skippedCount: 0, enrollmentsCount: 0, createdCourses: [] };
   if (startRow > endRow) return emptyStats;
-  
+
+  var ctx = sharedContext || null;
   var numRows = endRow - startRow + 1;
-  var numCols = sheet.getLastColumn();
+  var numCols = ctx ? ctx.numCols : sheet.getLastColumn();
   if (numCols < 3) return emptyStats;
 
   var rangeValues = sheet.getRange(startRow, 1, numRows, numCols).getValues();
-  var headers = sheet.getRange(1, 1, 1, numCols).getValues()[0].map(String);
-  var headerMap = getSourceHeaderMap_(headers);
+  var headers = ctx ? ctx.headers : sheet.getRange(1, 1, 1, numCols).getValues()[0].map(String);
+  var headerMap = ctx ? ctx.headerMap : getSourceHeaderMap_(headers);
 
   var studentsToUpsert = [];
   var rowMap = [];
   var skippedCount = 0;
+  var nowIso = new Date().toISOString();
 
   for (var i = 0; i < rangeValues.length; i++) {
     var rowData = rangeValues[i];
@@ -503,16 +570,16 @@ function syncRowsRange(sheet, startRow, endRow) {
       first_name: fName,
       last_name: lName,
       phone: normalizePhone(rawPhone),
-      email: eMail, 
+      email: eMail,
       address: rawAddress || "",
       eircode: rawEircode || "",
       dob: formatDate(rawDob),
-      last_synced_at: new Date().toISOString(),
+      last_synced_at: nowIso,
       created_at: formatIsoDateTime(rawTimestamp)
     });
-    
-    rowMap.push({ 
-      key: fName.toLowerCase() + "|" + lName.toLowerCase() + "|" + eMail, 
+
+    rowMap.push({
+      key: fName.toLowerCase() + "|" + lName.toLowerCase() + "|" + eMail,
       rowData: rowData,
       rawTimestamp: rawTimestamp
     });
@@ -522,7 +589,7 @@ function syncRowsRange(sheet, startRow, endRow) {
     return { processedCount: 0, skippedCount: skippedCount, enrollmentsCount: 0, createdCourses: [] };
   }
 
-  resubscribeReRegisteredEmails_(rowMap);
+  resubscribeReRegisteredEmails_(rowMap, ctx ? ctx.optOutsByEmail : null);
 
   // Deduplicate within the batch before sending to Supabase
   var uniqueStudents = [];
@@ -536,16 +603,17 @@ function syncRowsRange(sheet, startRow, endRow) {
     }
   }
 
-  // Get list of emails in this batch to fetch existing records
+  // Get list of emails in this batch to fetch existing records (chunked so URL stays compact)
   var batchEmails = uniqueStudents.map(function(s) { return s.email; });
   var existingStudents = [];
-  if (batchEmails.length > 0) {
-    var queryParams = 'select=id,first_name,last_name,email,phone,address,eircode,dob&email=in.' + pgrstInList_(batchEmails);
+  for (var eOff = 0; eOff < batchEmails.length; eOff += 75) {
+    var emailSlice = batchEmails.slice(eOff, eOff + 75);
+    var queryParams = 'select=id,first_name,last_name,email,phone,address,eircode,dob&email=in.' + pgrstInList_(emailSlice);
     var fetchedStudents = _fetch('students?' + queryParams, 'get');
     if (fetchedStudents === null) {
       throw new Error('Failed to fetch existing students for rows ' + startRow + '-' + endRow + '.');
     }
-    existingStudents = fetchedStudents;
+    existingStudents = existingStudents.concat(fetchedStudents);
   }
 
   var existingByEmail = {};
@@ -558,12 +626,13 @@ function syncRowsRange(sheet, startRow, endRow) {
 
   var keyToIdMap = {};
   var studentsToInsert = [];
+  var studentPatches = [];
 
   for (var k = 0; k < uniqueStudents.length; k++) {
     var s = uniqueStudents[k];
     var matches = existingByEmail[s.email] || [];
     var matchedStudent = null;
-    
+
     for (var m = 0; m < matches.length; m++) {
       var ext = matches[m];
       if (areNamesSimilar_(s.first_name, s.last_name, ext.first_name, ext.last_name)) {
@@ -571,9 +640,9 @@ function syncRowsRange(sheet, startRow, endRow) {
         break;
       }
     }
-    
+
     var compositeKey = s.first_name.toLowerCase() + "|" + s.last_name.toLowerCase() + "|" + s.email;
-    
+
     if (matchedStudent) {
       var patchPayload = {};
       if (!matchedStudent.first_name && s.first_name) patchPayload.first_name = s.first_name;
@@ -582,29 +651,37 @@ function syncRowsRange(sheet, startRow, endRow) {
       if (!matchedStudent.address && s.address) patchPayload.address = s.address;
       if (!matchedStudent.eircode && s.eircode) patchPayload.eircode = s.eircode;
       if (!matchedStudent.dob && s.dob) patchPayload.dob = s.dob;
-      
+
       if (Object.keys(patchPayload).length > 0) {
-        patchPayload.last_synced_at = new Date().toISOString();
-        var patchRes = _fetch('students?id=eq.' + matchedStudent.id, 'patch', patchPayload);
-        if (patchRes === null) {
-          log_('Failed to patch existing student ' + matchedStudent.id + ' (' + matchedStudent.email + ')', 'ERROR');
-          throw new Error('Failed to patch student record for ' + matchedStudent.email + '.');
+        patchPayload.id = matchedStudent.id;
+        patchPayload.last_synced_at = nowIso;
+        studentPatches.push(patchPayload);
+        for (var f in patchPayload) {
+          if (f !== 'id') matchedStudent[f] = patchPayload[f];
         }
-        for (var f in patchPayload) matchedStudent[f] = patchPayload[f];
       }
-      
+
       keyToIdMap[compositeKey] = matchedStudent.id;
     } else {
       studentsToInsert.push(s);
     }
   }
 
+  // Apply all missing-field patches in 1 single RPC call (with parallel fallback pre-migration 111)
+  if (studentPatches.length > 0) {
+    var patchResult = bulkPatchStudents_(studentPatches);
+    if (!patchResult.ok) {
+      log_('Failed to bulk-patch ' + studentPatches.length + ' existing student(s) for rows ' + startRow + '-' + endRow, 'ERROR');
+      throw new Error('Failed to patch existing student records for rows ' + startRow + '-' + endRow + '.');
+    }
+  }
+
   if (studentsToInsert.length > 0) {
-    var upsertedStudents = _fetch('students?on_conflict=first_name,last_name,email', 'post', studentsToInsert, { 
-      'Prefer': 'resolution=merge-duplicates,return=representation' 
+    var upsertedStudents = _fetch('students?on_conflict=first_name,last_name,email', 'post', studentsToInsert, {
+      'Prefer': 'resolution=merge-duplicates,return=representation'
     });
     if (!upsertedStudents) throw new Error("Failed to insert/upsert new students.");
-    
+
     for (var k = 0; k < upsertedStudents.length; k++) {
       var s = upsertedStudents[k];
       var compositeKey = String(s.first_name || "").toLowerCase() + "|" + String(s.last_name || "").toLowerCase() + "|" + String(s.email || "").toLowerCase();
@@ -623,8 +700,9 @@ function syncRowsRange(sheet, startRow, endRow) {
   batchStudentIds = Object.keys(batchStudentIds);
 
   var activeEnrollment = {}; // "studentId_courseId" → { movedOn: invited or further, variants: [...] }
-  if (batchStudentIds.length > 0) {
-    var enrData = _fetch('enrollments?select=student_id,course_id,status,course_variant&student_id=in.' + pgrstInList_(batchStudentIds), 'get');
+  for (var idOff = 0; idOff < batchStudentIds.length; idOff += 75) {
+    var idSlice = batchStudentIds.slice(idOff, idOff + 75);
+    var enrData = _fetch('enrollments?select=student_id,course_id,status,course_variant&student_id=in.' + pgrstInList_(idSlice), 'get');
     if (enrData === null) {
       throw new Error('Failed to fetch existing enrollments for rows ' + startRow + '-' + endRow + '.');
     }
@@ -659,7 +737,6 @@ function syncRowsRange(sheet, startRow, endRow) {
       if (!cId) continue;
       var activeInCourse = activeEnrollment[sId + "_" + cId];
       if (activeInCourse && activeInCourse.movedOn) {
-        Logger.log('Student ' + sId + ' is already invited or further along in course ' + cId + ', skipping.');
         continue;
       }
       var queuedLanguages = {};
@@ -692,8 +769,8 @@ function syncRowsRange(sheet, startRow, endRow) {
 
   // Upsert Enrollments (ignores duplicates to keep existing statuses intact)
   if (enrollmentsToUpsert.length > 0) {
-    var enrUpsertRes = _fetch('enrollments?on_conflict=student_id,course_id,course_variant', 'post', enrollmentsToUpsert, { 
-      'Prefer': 'resolution=ignore-duplicates' 
+    var enrUpsertRes = _fetch('enrollments?on_conflict=student_id,course_id,course_variant', 'post', enrollmentsToUpsert, {
+      'Prefer': 'resolution=ignore-duplicates'
     });
     if (enrUpsertRes === null) {
       log_('Failed to upsert ' + enrollmentsToUpsert.length + ' enrollment(s) for rows ' + startRow + '-' + endRow, 'ERROR');
@@ -713,8 +790,9 @@ function syncRowsRange(sheet, startRow, endRow) {
  * Unsubscribe list (migration 62): an email that registers again through
  * the Google Form gets emails turned back on. Only a form submission made
  * AFTER the opt-out counts, so re-syncing old rows never undoes an unsubscribe.
+ * Deletes all eligible re-registered emails in 1 batch DELETE request.
  */
-function resubscribeReRegisteredEmails_(rowMap) {
+function resubscribeReRegisteredEmails_(rowMap, sharedOptOutsByEmail) {
   var latestByEmail = {};
   for (var i = 0; i < rowMap.length; i++) {
     var raw = rowMap[i].rawTimestamp;
@@ -727,19 +805,42 @@ function resubscribeReRegisteredEmails_(rowMap) {
   var emails = Object.keys(latestByEmail);
   if (emails.length === 0) return;
 
-  var optOuts = _fetch('email_opt_outs?select=email,opted_out_at&email=in.' + pgrstInList_(emails), 'get');
-  if (!optOuts || !optOuts.length) return; // nobody unsubscribed (or migration 62 not applied yet)
+  var optOuts = [];
+  if (sharedOptOutsByEmail) {
+    for (var ei = 0; ei < emails.length; ei++) {
+      var em = emails[ei];
+      if (sharedOptOutsByEmail[em]) {
+        optOuts.push({ email: em, opted_out_at: sharedOptOutsByEmail[em] });
+      }
+    }
+  } else {
+    for (var off = 0; off < emails.length; off += 75) {
+      var slice = emails.slice(off, off + 75);
+      var fetched = _fetch('email_opt_outs?select=email,opted_out_at&email=in.' + pgrstInList_(slice), 'get');
+      if (Array.isArray(fetched)) optOuts = optOuts.concat(fetched);
+    }
+  }
+  if (!optOuts.length) return;
 
+  var emailsToDelete = [];
   for (var j = 0; j < optOuts.length; j++) {
     var optOut = optOuts[j];
     var submittedAt = latestByEmail[optOut.email];
     if (!submittedAt || new Date(submittedAt).getTime() <= new Date(optOut.opted_out_at).getTime()) continue;
-    var delRes = _fetch('email_opt_outs?email=eq.' + encodeURIComponent(optOut.email) + '&opted_out_at=lt.' + encodeURIComponent(submittedAt), 'delete');
-    if (delRes === null) {
-      log_('Failed to remove email_opt_outs entry for ' + optOut.email, 'ERROR');
-    } else {
-      log_('Re-registered via Google Form, emails turned back on for ' + optOut.email, 'INFO');
+    emailsToDelete.push(optOut.email);
+  }
+  if (!emailsToDelete.length) return;
+
+  var delRes = _fetch('email_opt_outs?email=in.' + pgrstInList_(emailsToDelete), 'delete');
+  if (delRes === null) {
+    log_('Failed to remove email_opt_outs entries for: ' + emailsToDelete.join(', '), 'ERROR');
+  } else {
+    if (sharedOptOutsByEmail) {
+      for (var d = 0; d < emailsToDelete.length; d++) {
+        delete sharedOptOutsByEmail[emailsToDelete[d]];
+      }
     }
+    log_('Re-registered via Google Form, emails turned back on for ' + emailsToDelete.length + ' address(es): ' + emailsToDelete.join(', '), 'INFO');
   }
 }
 
@@ -805,15 +906,159 @@ function pgrstInList_(values) {
 }
 
 /**
- * Fetches every row of a table, 1000 at a time. Ordered by orderBy (defaults to id)
- * so pages never overlap or skip rows. Returns null if any page fails, never a partial list.
+ * Builds a UrlFetchApp request descriptor for PostgREST / RPC endpoints.
+ */
+function buildRequest_(endpoint, method, payload, extraHeaders) {
+  var config = getConfig_();
+  var headers = {
+    'apikey': config.key,
+    'Content-Type': 'application/json'
+  };
+  // New sb_secret_ keys authenticate via apikey only; legacy JWT service_role keys also send Bearer
+  if (config.key.indexOf('sb_secret_') !== 0) {
+    headers['Authorization'] = 'Bearer ' + config.key;
+  }
+  if (extraHeaders) {
+    for (var k in extraHeaders) headers[k] = extraHeaders[k];
+  }
+  var req = {
+    url: config.url + '/rest/v1/' + endpoint,
+    method: method,
+    headers: headers,
+    muteHttpExceptions: true
+  };
+  if (payload !== undefined && payload !== null) {
+    req.payload = JSON.stringify(payload);
+  }
+  return req;
+}
+
+/**
+ * Extracts total row count from PostgREST Content-Range header (e.g. "0-999/4250" -> 4250).
+ * Returns -1 when unknown.
+ */
+function parseContentRangeTotal_(headers) {
+  if (!headers) return -1;
+  var range = headers['Content-Range'] || headers['content-range'] || '';
+  var slash = String(range).indexOf('/');
+  if (slash === -1) return -1;
+  var totalStr = String(range).slice(slash + 1).trim();
+  if (!totalStr || totalStr === '*') return -1;
+  var total = parseInt(totalStr, 10);
+  return isNaN(total) ? -1 : total;
+}
+
+/**
+ * Fetches page 0 with Prefer: count=exact so _fetchAll knows the exact total row count
+ * and can download all remaining pages in parallel via UrlFetchApp.fetchAll().
+ */
+function fetchPageWithCount_(endpoint, offset, limit) {
+  var req = buildRequest_(endpoint, 'get', null, {
+    'Prefer': 'count=exact',
+    'Range-Unit': 'items',
+    'Range': offset + '-' + (offset + limit - 1)
+  });
+
+  for (var attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    var retryDelayMs = RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+    try {
+      var response = UrlFetchApp.fetch(req.url, req);
+      var code = response.getResponseCode();
+      var content = response.getContentText();
+      if (code >= 200 && code < 300) {
+        var data = (!content || String(content).trim() === '') ? [] : JSON.parse(content);
+        var respHeaders = response.getHeaders ? response.getHeaders() : {};
+        return { data: data, total: parseContentRangeTotal_(respHeaders) };
+      }
+      if (code >= 400 && code < 500 && code !== 429) {
+        Logger.log('Supabase Client Error [GET ' + endpoint + '] (' + code + '): ' + content);
+        return null;
+      }
+      if (code === 429) {
+        var rh = response.getHeaders ? response.getHeaders() : {};
+        var retryAfter = rh['Retry-After'] || rh['retry-after'];
+        var retryAfterSec = retryAfter ? parseInt(retryAfter, 10) : NaN;
+        if (!isNaN(retryAfterSec) && retryAfterSec > 0) {
+          retryDelayMs = Math.min(retryAfterSec * 1000, 10000);
+        }
+      }
+    } catch (networkErr) {
+      Logger.log('Network Error (attempt ' + (attempt + 1) + '/' + MAX_RETRIES + ') [GET ' + endpoint + ']: ' + String(networkErr).substring(0, 200));
+    }
+    if (attempt < MAX_RETRIES - 1) Utilities.sleep(retryDelayMs);
+  }
+  return null;
+}
+
+/**
+ * Fetches every row of a table, 1000 at a time, ordered deterministically by orderBy.
+ * Uses Prefer: count=exact on page 0 and UrlFetchApp.fetchAll() in parallel waves of 4
+ * for remaining pages (no empty tail requests). Returns null if any page fails.
  */
 function _fetchAll(endpoint, selectQuery, orderBy) {
   var orderCol = orderBy || 'id';
-  var allData = [];
   var limit = 1000;
-  for (var offset = 0; ; offset += limit) {
-    var res = _fetch(endpoint + '?' + selectQuery + '&order=' + encodeURIComponent(orderCol), 'get', null, {
+  var baseEndpoint = endpoint + '?' + selectQuery + '&order=' + encodeURIComponent(orderCol);
+
+  var page0 = fetchPageWithCount_(baseEndpoint, 0, limit);
+  if (!page0 || !Array.isArray(page0.data)) return null;
+
+  var allData = page0.data;
+  if (allData.length < limit) return allData;
+  if (page0.total >= 0 && allData.length >= page0.total) return allData;
+
+  if (page0.total > allData.length) {
+    var offsets = [];
+    for (var off = limit; off < page0.total; off += limit) {
+      offsets.push(off);
+    }
+
+    for (var w = 0; w < offsets.length; w += FETCH_ALL_CONCURRENCY_) {
+      var wave = offsets.slice(w, w + FETCH_ALL_CONCURRENCY_);
+      var requests = wave.map(function (o) {
+        return buildRequest_(baseEndpoint, 'get', null, {
+          'Range-Unit': 'items',
+          'Range': o + '-' + (o + limit - 1)
+        });
+      });
+
+      var responses;
+      try {
+        responses = UrlFetchApp.fetchAll(requests);
+      } catch (batchErr) {
+        responses = null;
+      }
+
+      for (var ri = 0; ri < wave.length; ri++) {
+        var pageRows = null;
+        if (responses && responses[ri]) {
+          var code = responses[ri].getResponseCode();
+          if (code >= 200 && code < 300) {
+            try {
+              var body = responses[ri].getContentText();
+              pageRows = (!body || String(body).trim() === '') ? [] : JSON.parse(body);
+            } catch (ignore) {
+              pageRows = null;
+            }
+          }
+        }
+        // Individual fallback retry with full backoff if any parallel page failed
+        if (!Array.isArray(pageRows)) {
+          pageRows = _fetch(baseEndpoint, 'get', null, {
+            'Range-Unit': 'items',
+            'Range': wave[ri] + '-' + (wave[ri] + limit - 1)
+          });
+        }
+        if (!Array.isArray(pageRows)) return null;
+        allData = allData.concat(pageRows);
+      }
+    }
+    return allData;
+  }
+
+  // Fallback when Content-Range total is unavailable: sequential paging
+  for (var offset = limit; ; offset += limit) {
+    var res = _fetch(baseEndpoint, 'get', null, {
       'Range-Unit': 'items',
       'Range': offset + '-' + (offset + limit - 1)
     });
@@ -821,6 +1066,57 @@ function _fetchAll(endpoint, selectQuery, orderBy) {
     allData = allData.concat(res);
     if (res.length < limit) return allData;
   }
+}
+
+/**
+ * Patches multiple student records in 1 HTTP call via rpc/bulk_patch_students (migration 111),
+ * falling back to parallel UrlFetchApp.fetchAll PATCH waves if migration 111 is not yet applied.
+ * Returns { ok: boolean, updatedCount: number, failedCount: number }.
+ */
+function bulkPatchStudents_(patches) {
+  if (!patches || !patches.length) return { ok: true, updatedCount: 0, failedCount: 0 };
+
+  var rpcRes = _fetch('rpc/bulk_patch_students', 'post', { p_patches: patches });
+  if (rpcRes !== null) {
+    var updated = typeof rpcRes === 'number' ? rpcRes : patches.length;
+    return { ok: true, updatedCount: updated, failedCount: 0 };
+  }
+
+  // Graceful fallback pre-migration 111: parallel PATCH waves of 20
+  var updatedCount = 0;
+  var failedCount = 0;
+  var waveSize = 20;
+  for (var i = 0; i < patches.length; i += waveSize) {
+    var wave = patches.slice(i, i + waveSize);
+    var reqs = wave.map(function (p) {
+      var body = {};
+      for (var key in p) {
+        if (key !== 'id') body[key] = p[key];
+      }
+      return buildRequest_('students?id=eq.' + encodeURIComponent(p.id), 'patch', body);
+    });
+
+    var resps;
+    try {
+      resps = UrlFetchApp.fetchAll(reqs);
+    } catch (ignore) {
+      resps = null;
+    }
+
+    for (var r = 0; r < wave.length; r++) {
+      var ok = resps && resps[r] && resps[r].getResponseCode() >= 200 && resps[r].getResponseCode() < 300;
+      if (!ok) {
+        var retryBody = {};
+        for (var rk in wave[r]) {
+          if (rk !== 'id') retryBody[rk] = wave[r][rk];
+        }
+        ok = _fetch('students?id=eq.' + encodeURIComponent(wave[r].id), 'patch', retryBody) !== null;
+      }
+      if (ok) updatedCount++;
+      else failedCount++;
+    }
+  }
+  return { ok: failedCount === 0, updatedCount: updatedCount, failedCount: failedCount };
 }
 
 /**
@@ -861,33 +1157,60 @@ function cleanVariant_(courseName, variant) {
   return v.charAt(0).toUpperCase() + v.slice(1).toLowerCase();
 }
 
-function warmUpCourseCache() {
+function populateCourseCaches_(coursesList) {
   COURSE_CACHE = {};
   COURSE_META_CACHE = {};
-  var allCourses = _fetchAll('courses', 'select=id,name,archived_at');
-  if (allCourses === null) {
-    // Pre-migration 100 fallback (archived_at column not yet present)
-    allCourses = _fetchAll('courses', 'select=id,name');
-  }
-  if (allCourses) {
-    for (var i = 0; i < allCourses.length; i++) {
-      var c = allCourses[i];
-      var norm = normalizeCourseName_(c.name);
-      if (!norm) continue;
-      var lower = norm.toLowerCase();
-      var existing = COURSE_META_CACHE[lower];
-      // Active courses always take precedence over archived ones with the same normalized name
-      if (!existing || (existing.archived_at && !c.archived_at)) {
-        COURSE_CACHE[norm] = c.id;
-        COURSE_META_CACHE[lower] = { id: c.id, name: c.name, archived_at: c.archived_at || null };
-      }
+  if (!Array.isArray(coursesList)) return;
+  for (var i = 0; i < coursesList.length; i++) {
+    var c = coursesList[i];
+    var norm = normalizeCourseName_(c.name);
+    if (!norm) continue;
+    var lower = norm.toLowerCase();
+    var existing = COURSE_META_CACHE[lower];
+    // Active courses always take precedence over archived ones with the same normalized name
+    if (!existing || (existing.archived_at && !c.archived_at)) {
+      COURSE_CACHE[norm] = c.id;
+      COURSE_META_CACHE[lower] = { id: c.id, name: c.name, archived_at: c.archived_at || null };
     }
   }
 }
 
 /**
+ * Warms in-memory course caches, reading from CacheService (10-minute TTL) first
+ * so onFormSubmit makes 0 HTTP requests to fetch courses.
+ */
+function warmUpCourseCache(options) {
+  var forceRefresh = options && options.forceRefresh;
+  var cache = CacheService.getScriptCache();
+  if (!forceRefresh) {
+    try {
+      var cachedJson = cache.get(COURSE_CACHE_KEY_);
+      if (cachedJson) {
+        var parsed = JSON.parse(cachedJson);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          populateCourseCaches_(parsed);
+          return;
+        }
+      }
+    } catch (ignore) {}
+  }
+
+  var allCourses = _fetchAll('courses', 'select=id,name,archived_at');
+  if (allCourses === null) {
+    // Pre-migration 100 fallback (archived_at column not yet present)
+    allCourses = _fetchAll('courses', 'select=id,name');
+  }
+  populateCourseCaches_(allCourses || []);
+  if (Array.isArray(allCourses) && allCourses.length > 0) {
+    try {
+      cache.put(COURSE_CACHE_KEY_, JSON.stringify(allCourses), COURSE_CACHE_TTL_SEC_);
+    } catch (ignore) {}
+  }
+}
+
+/**
  * Gets a course ID by name (matching active courses case-insensitively first),
- * warning if matching an archived course, and alerting if auto-creating a new course.
+ * warning once per execution if matching an archived course, and alerting if auto-creating a new course.
  */
 function getCourseId(name, createdCoursesOut) {
   var normalized = normalizeCourseName_(name);
@@ -897,14 +1220,15 @@ function getCourseId(name, createdCoursesOut) {
 
   var cachedMeta = COURSE_META_CACHE[lower];
   if (cachedMeta) {
-    if (cachedMeta.archived_at) {
+    if (cachedMeta.archived_at && !WARNED_ARCHIVED_COURSES_[cachedMeta.id]) {
+      WARNED_ARCHIVED_COURSES_[cachedMeta.id] = true;
       log_('Form column "' + normalized + '" matched ARCHIVED course "' + cachedMeta.name + '" (id: ' + cachedMeta.id + '). Update the Google Form or restore the course.', 'WARN');
       sendWarnAlert_('ARCHIVED COURSE', 'Google Form column "' + normalized + '" matched archived course "' + cachedMeta.name + '". Check if the form still lists an archived course.');
     }
     return cachedMeta.id;
   }
   if (COURSE_CACHE[normalized]) return COURSE_CACHE[normalized];
-  
+
   var res = _fetch('courses?select=id,name,archived_at&name=eq.' + encodeURIComponent(normalized), 'get');
   if (res === null) {
     // Fallback if archived_at column doesn't exist
@@ -916,12 +1240,12 @@ function getCourseId(name, createdCoursesOut) {
     COURSE_META_CACHE[lower] = { id: exact.id, name: exact.name, archived_at: exact.archived_at || null };
     return exact.id;
   }
-  
+
   if (res === null) {
     Logger.log('ERROR: API failed looking up course "' + normalized + '". Refusing to create to prevent duplicates.');
     return null;
   }
-  
+
   var fuzzyRes = _fetch('courses?select=id,name,archived_at&name=ilike.' + encodeURIComponent(normalized), 'get');
   if (fuzzyRes === null) {
     fuzzyRes = _fetch('courses?select=id,name&name=ilike.' + encodeURIComponent(normalized), 'get');
@@ -933,18 +1257,19 @@ function getCourseId(name, createdCoursesOut) {
     Logger.log('Fuzzy-matched course "' + normalized + '" → existing "' + matched.name + '" (id: ' + matched.id + ')');
     return matched.id;
   }
-  
+
   if (fuzzyRes === null) {
     Logger.log('ERROR: API failed on ilike lookup for course "' + normalized + '". Refusing to create to prevent duplicates.');
     return null;
   }
-  
+
   log_('Creating NEW course from Google Form header: "' + normalized + '" (no existing match found)', 'WARN');
   var newCourse = _fetch('courses', 'post', { name: normalized }, { 'Prefer': 'return=representation' });
   var id = newCourse && newCourse.length > 0 ? newCourse[0].id : null;
   if (id) {
     COURSE_CACHE[normalized] = id;
     COURSE_META_CACHE[lower] = { id: id, name: normalized, archived_at: null };
+    try { CacheService.getScriptCache().remove(COURSE_CACHE_KEY_); } catch (ignore) {}
     if (createdCoursesOut) createdCoursesOut[normalized] = true;
     sendWarnAlert_(
       'NEW COURSE CREATED',
@@ -959,38 +1284,16 @@ function getCourseId(name, createdCoursesOut) {
  * Core HTTP helper with exponential backoff retry (retries 429, 5xx, and network errors).
  */
 function _fetch(endpoint, method, payload, extraHeaders) {
-  var config = getConfig_();
-  var url = config.url + '/rest/v1/' + endpoint;
-  var headers = {
-    'apikey': config.key,
-    'Content-Type': 'application/json'
-  };
-  // New sb_secret_ keys authenticate via apikey only; legacy JWT service_role keys also send Bearer
-  if (config.key.indexOf('sb_secret_') !== 0) {
-    headers['Authorization'] = 'Bearer ' + config.key;
-  }
-  
-  if (extraHeaders) {
-    for (var k in extraHeaders) headers[k] = extraHeaders[k];
-  }
-  
-  var options = {
-    'method' : method,
-    'headers': headers,
-    'muteHttpExceptions': true
-  };
-  
-  if (payload) options.payload = JSON.stringify(payload);
-
+  var req = buildRequest_(endpoint, method, payload, extraHeaders);
   var lastError = null;
-  
+
   for (var attempt = 0; attempt < MAX_RETRIES; attempt++) {
     var retryDelayMs = RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
     try {
-      var response = UrlFetchApp.fetch(url, options);
+      var response = UrlFetchApp.fetch(req.url, req);
       var code = response.getResponseCode();
       var content = response.getContentText();
-      
+
       if (code >= 200 && code < 300) {
         if (!content || String(content).trim() === '') return { success: true };
         try {
@@ -999,7 +1302,7 @@ function _fetch(endpoint, method, payload, extraHeaders) {
           return { success: true, raw: content };
         }
       }
-      
+
       if (code >= 400 && code < 500 && code !== 429) {
         Logger.log("Supabase Client Error [" + method.toUpperCase() + " " + endpoint + "] (" + code + "): " + content);
         return null;
@@ -1013,20 +1316,20 @@ function _fetch(endpoint, method, payload, extraHeaders) {
           retryDelayMs = Math.min(retryAfterSec * 1000, 10000);
         }
       }
-      
+
       lastError = "HTTP " + code + ": " + content;
       Logger.log("Supabase Retryable Error (attempt " + (attempt + 1) + "/" + MAX_RETRIES + ") [" + method.toUpperCase() + " " + endpoint + "] (" + code + "): " + content.substring(0, 200));
-      
+
     } catch (networkErr) {
       lastError = String(networkErr);
       Logger.log("Network Error (attempt " + (attempt + 1) + "/" + MAX_RETRIES + ") [" + method.toUpperCase() + " " + endpoint + "]: " + lastError.substring(0, 200));
     }
-    
+
     if (attempt < MAX_RETRIES - 1) {
       Utilities.sleep(retryDelayMs);
     }
   }
-  
+
   Logger.log("All " + MAX_RETRIES + " retries exhausted for [" + method.toUpperCase() + " " + endpoint + "]. Last error: " + lastError);
   return null;
 }
@@ -1156,9 +1459,9 @@ function normalizePhone(phone) {
 
 // One row per enrollment; students with no enrollments get one row too.
 // This list is the single source of truth for column order, header, width and format.
-// r = { s: student, e: enrollment ({} when none), flags: [...], unsubscribed: bool, session: {...}|null, nowMs: number, tz: spreadsheet time zone }
+// r = { s: student, e: enrollment ({} when none), courseName: string, flags: [...], courseNameById: {...}, unsubscribed: bool, session: {...}|null, nowMs: number, tz: spreadsheet time zone }
 var MIRROR_COLUMNS = [
-  { title: 'Course',                width: 200, value: function (r) { return r.e.course ? r.e.course.name : ''; } },
+  { title: 'Course',                width: 200, value: function (r) { return r.courseName || ''; } },
   { title: 'Variant',               width: 90,  center: true, value: function (r) { return r.e.course_variant || ''; } },
   { title: 'Status',                width: 110, center: true, value: function (r) { return statusLabel_(r.e.status); } },
   { title: 'Priority',              width: 70,  center: true, value: function (r) { return r.e.is_priority ? '⭐' : ''; } },
@@ -1167,7 +1470,7 @@ var MIRROR_COLUMNS = [
   { title: 'Email',                 width: 220, value: function (r) { return r.s.email || ''; } },
   { title: 'Unsubscribed',          width: 100, center: true, value: function (r) { return r.unsubscribed ? 'Yes' : ''; } },
   { title: 'Mobile',                width: 130, value: function (r) { return r.s.phone || ''; } },
-  { title: 'Flags',                 width: 200, value: function (r) { return buildFlagsSummary_(r.flags); } },
+  { title: 'Flags',                 width: 200, value: function (r) { return buildFlagsSummary_(r.flags, r.courseNameById); } },
   { title: 'Notes',                 width: 220, value: function (r) { return r.e.notes || ''; } },
   { title: 'Course Date',           width: 105, date: true, value: function (r) { return toSheetDate_(r.e.invited_date, r.tz); } },
   { title: 'Invited Dates',         width: 170, value: function (r) { return formatInvitedDates_(r.e.invited_dates); } },
@@ -1194,7 +1497,14 @@ var STATUS_STYLES_ = {
   Withdrawn: ['#ffcdd2', '#b71c1c'],
   Rejected:  ['#f8bbd0', '#880e4f']
 };
-var STATUS_ORDER_ = Object.keys(STATUS_STYLES_);
+var STATUS_RANK_ = {
+  requested: 0,
+  invited: 1,
+  confirmed: 2,
+  completed: 3,
+  withdrawn: 4,
+  rejected: 5
+};
 var NO_ENROLLMENT_LABEL_ = 'No enrollments';
 
 function statusLabel_(status) {
@@ -1262,33 +1572,77 @@ function toSheetDate_(val, tz) {
   return Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000 + 25569; // 25569 = serial of 1970-01-01
 }
 
-function buildFlagsSummary_(flags) {
+function buildFlagsSummary_(flags, courseNameById) {
   if (!flags || !flags.length) return '';
   return '⚠ ' + flags.map(function (f) {
-    return (f.course ? f.course.name : 'Unknown') + (f.comment ? ' — ' + f.comment : '');
+    var name = (courseNameById && f.course_id && courseNameById[f.course_id]) || (f.course ? f.course.name : '') || 'Unknown';
+    return name + (f.comment ? ' — ' + f.comment : '');
   }).join('; ');
 }
 
 /**
- * Rebuilds the CRM Mirror sheet from Supabase. Runs hourly and from the menu.
- * If any download fails, the sheet is left as it was.
+ * Menu entry point: clears cached watermark & schema version so the next refresh
+ * performs a full CRM Mirror format rebuild.
  */
-function syncFromSupabase() {
+function forceRebuildMirror() {
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty('LAST_MIRROR_WATERMARK');
+  props.deleteProperty('MIRROR_SCHEMA_VERSION');
+  props.deleteProperty('MIRROR_FORMATTED_ROWS');
+  syncFromSupabase({ force: true });
+}
+
+/**
+ * Refreshes the CRM Mirror sheet from Supabase. Runs hourly and from the menu.
+ * - Never holds LockService.getScriptLock(), so incoming onFormSubmit triggers are never blocked.
+ * - Checks rpc/get_mirror_watermark() first and finishes in < 300 ms when nothing changed.
+ * - Uses 2–3 Sheets API RPCs on routine refreshes (rebuilds formatting only on schema change / growth).
+ * - If any download fails, the sheet is left unchanged.
+ */
+function syncFromSupabase(options) {
   var startedAt = new Date().toISOString();
-  withScriptLock_('syncFromSupabase', function () {
+  var forceRebuild = Boolean(options && options.force === true);
+
+  withMirrorGuard_(function () {
     try {
       var ss = SpreadsheetApp.getActiveSpreadsheet();
-      var sheet = ss.getSheetByName(MIRROR_SHEET_NAME) || ss.insertSheet(MIRROR_SHEET_NAME);
-      ss.toast('Downloading data from Supabase...', 'CRM Mirror');
+      var tz = ss.getSpreadsheetTimeZone();
+      var props = PropertiesService.getScriptProperties();
+      var sheet = ss.getSheetByName(MIRROR_SHEET_NAME);
 
-      var students = _fetchAll('students', 'select=id,first_name,last_name,email,phone,address,eircode,dob,created_at');
+      // 1. Fast watermark check (migration 111): skip downloading all tables when unchanged
+      var todayYmd = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+      var wm = _fetch('rpc/get_mirror_watermark', 'post', {});
+      var watermarkSig = (wm && wm.watermark)
+        ? (wm.watermark + '|v' + MIRROR_SCHEMA_VERSION + '|' + todayYmd)
+        : null;
+
+      if (!forceRebuild && watermarkSig && sheet && sheet.getLastRow() >= 2) {
+        var lastWatermark = props.getProperty('LAST_MIRROR_WATERMARK');
+        if (lastWatermark === watermarkSig) {
+          recordSyncRun_('syncFromSupabase', 'ok', startedAt, {
+            processedCount: 0,
+            skippedCount: 0,
+            details: { skipped: 'unchanged', watermark: wm.watermark }
+          });
+          try { ss.toast('CRM Mirror is already up to date.', 'CRM Mirror'); } catch (ignore) {}
+          return;
+        }
+      }
+
+      if (!sheet) sheet = ss.insertSheet(MIRROR_SHEET_NAME);
+      try { ss.toast('Downloading data from Supabase...', 'CRM Mirror'); } catch (ignore) {}
+
+      // 2. Download tables in parallel pages WITHOUT nested course:courses(name) joins
+      var courses = _fetchAll('courses', 'select=id,name');
+      var students = courses && _fetchAll('students', 'select=id,first_name,last_name,email,phone,address,eircode,dob,created_at');
       var enrollments = students && _fetchAll('enrollments',
-        'select=id,student_id,course_id,status,course_variant,is_priority,notes,invited_date,invited_dates,invited_at,response_days,confirmed_date,completed_date,completion_request_status,exclude_from_reports,created_at,course:courses(name)');
-      var flags = enrollments && _fetchAll('student_flags', 'select=id,student_id,comment,course:courses(name)');
+        'select=id,student_id,course_id,status,course_variant,is_priority,notes,invited_date,invited_dates,invited_at,response_days,confirmed_date,completed_date,completion_request_status,exclude_from_reports,created_at');
+      var flags = enrollments && _fetchAll('student_flags', 'select=id,student_id,course_id,comment');
       if (!flags) {
         log_('CRM Mirror: download from Supabase failed, sheet left unchanged', 'ERROR');
-        recordSyncRun_('syncFromSupabase', 'error', startedAt, { errorMessage: 'Failed to download students, enrollments, or flags from Supabase' });
-        ss.toast('Could not download from Supabase. The sheet was left unchanged; details in SystemLogs.', 'CRM Mirror ❌');
+        recordSyncRun_('syncFromSupabase', 'error', startedAt, { errorMessage: 'Failed to download courses, students, enrollments, or flags from Supabase' });
+        try { ss.toast('Could not download from Supabase. The sheet was left unchanged; details in SystemLogs.', 'CRM Mirror ❌'); } catch (ignore) {}
         return;
       }
 
@@ -1296,54 +1650,109 @@ function syncFromSupabase() {
       var optOuts = _fetchAll('email_opt_outs', 'select=email', 'email') || [];
       var inviteDates = _fetchAll('invite_dates', 'select=course_id,invite_date,start_time,end_time,location,days') || [];
 
+      var courseNameById = {};
+      for (var ci = 0; ci < courses.length; ci++) {
+        courseNameById[courses[ci].id] = courses[ci].name || '';
+      }
+
       var optOutSet = {};
-      optOuts.forEach(function (o) {
+      for (var oi = 0; oi < optOuts.length; oi++) {
+        var o = optOuts[oi];
         if (o && o.email) optOutSet[String(o.email).trim().toLowerCase()] = true;
-      });
+      }
+
       var sessionByKey = {};
-      inviteDates.forEach(function (s) {
-        if (s && s.course_id && s.invite_date) {
-          sessionByKey[s.course_id + '|' + String(s.invite_date).slice(0, 10)] = s;
+      for (var si = 0; si < inviteDates.length; si++) {
+        var sess = inviteDates[si];
+        if (sess && sess.course_id && sess.invite_date) {
+          sessionByKey[sess.course_id + '|' + String(sess.invite_date).slice(0, 10)] = sess;
         }
-      });
+      }
 
-      var tz = ss.getSpreadsheetTimeZone();
       var nowMs = Date.now();
-      var studentById = {}, flagsByStudent = {}, enrolled = {};
-      students.forEach(function (s) { studentById[s.id] = s; });
-      flags.forEach(function (f) { (flagsByStudent[f.student_id] = flagsByStudent[f.student_id] || []).push(f); });
+      var studentById = {};
+      var flagsByStudent = {};
+      var enrolled = {};
+      for (var stIdx = 0; stIdx < students.length; stIdx++) {
+        studentById[students[stIdx].id] = students[stIdx];
+      }
+      for (var flIdx = 0; flIdx < flags.length; flIdx++) {
+        var f = flags[flIdx];
+        (flagsByStudent[f.student_id] = flagsByStudent[f.student_id] || []).push(f);
+      }
 
-      // Course A→Z, then board order (Requested → … → Rejected), then newest first.
+      // Course A→Z, then board order (O(1) STATUS_RANK_), then newest first.
       enrollments.sort(function (a, b) {
-        var an = a.course ? a.course.name : '', bn = b.course ? b.course.name : '';
-        return an.localeCompare(bn) ||
-          STATUS_ORDER_.indexOf(statusLabel_(a.status)) - STATUS_ORDER_.indexOf(statusLabel_(b.status)) ||
-          String(b.created_at || '').localeCompare(String(a.created_at || ''));
+        var an = courseNameById[a.course_id] || '';
+        var bn = courseNameById[b.course_id] || '';
+        if (an !== bn) return an.localeCompare(bn);
+        var ar = STATUS_RANK_[a.status] !== undefined ? STATUS_RANK_[a.status] : 99;
+        var br = STATUS_RANK_[b.status] !== undefined ? STATUS_RANK_[b.status] : 99;
+        if (ar !== br) return ar - br;
+        var ac = String(a.created_at || '');
+        var bc = String(b.created_at || '');
+        return bc < ac ? -1 : (bc > ac ? 1 : 0);
       });
 
-      var records = enrollments.map(function (e) {
-        enrolled[e.student_id] = true;
-        return { s: studentById[e.student_id] || {}, e: e };
-      });
-      students.forEach(function (s) {
-        if (!enrolled[s.id]) records.push({ s: s, e: {} });
-      });
-      var rows = records.map(function (r) {
-        r.flags = flagsByStudent[r.s.id || r.e.student_id];
-        r.unsubscribed = Boolean(r.s.email && optOutSet[String(r.s.email).trim().toLowerCase()]);
-        var sessDate = r.e.confirmed_date || r.e.invited_date || r.e.completed_date || '';
-        r.session = (r.e.course_id && sessDate) ? (sessionByKey[r.e.course_id + '|' + String(sessDate).slice(0, 10)] || null) : null;
-        r.nowMs = nowMs;
-        r.tz = tz;
-        return MIRROR_COLUMNS.map(function (col) { return col.value(r); });
-      });
+      var records = new Array(enrollments.length);
+      for (var ei = 0; ei < enrollments.length; ei++) {
+        var enr = enrollments[ei];
+        enrolled[enr.student_id] = true;
+        records[ei] = {
+          s: studentById[enr.student_id] || {},
+          e: enr,
+          courseName: courseNameById[enr.course_id] || ''
+        };
+      }
+      for (var uIdx = 0; uIdx < students.length; uIdx++) {
+        if (!enrolled[students[uIdx].id]) {
+          records.push({ s: students[uIdx], e: {}, courseName: '' });
+        }
+      }
 
-      writeMirror_(sheet, rows, tz);
+      var rows = new Array(records.length);
+      var numCols = MIRROR_COLUMNS.length;
+      for (var ri = 0; ri < records.length; ri++) {
+        var rec = records[ri];
+        rec.flags = flagsByStudent[rec.s.id || rec.e.student_id];
+        rec.courseNameById = courseNameById;
+        rec.unsubscribed = Boolean(rec.s.email && optOutSet[String(rec.s.email).trim().toLowerCase()]);
+        var sessDate = rec.e.confirmed_date || rec.e.invited_date || rec.e.completed_date || '';
+        rec.session = (rec.e.course_id && sessDate) ? (sessionByKey[rec.e.course_id + '|' + String(sessDate).slice(0, 10)] || null) : null;
+        rec.nowMs = nowMs;
+        rec.tz = tz;
+        var outRow = new Array(numCols);
+        for (var colIdx = 0; colIdx < numCols; colIdx++) {
+          outRow[colIdx] = MIRROR_COLUMNS[colIdx].value(rec);
+        }
+        rows[ri] = outRow;
+      }
+
+      // 3. Brief document lock ONLY around writing the sheet (never blocks onFormSubmit!)
+      var docLock = LockService.getDocumentLock();
+      var gotDocLock = docLock.tryLock(MIRROR_DOC_LOCK_TIMEOUT_MS);
+      var writeMode = 'fast';
+      try {
+        writeMode = writeMirror_(sheet, rows, tz, forceRebuild);
+      } finally {
+        if (gotDocLock) docLock.releaseLock();
+      }
+
+      if (watermarkSig) {
+        props.setProperty('LAST_MIRROR_WATERMARK', watermarkSig);
+      }
+
       recordSyncRun_('syncFromSupabase', 'ok', startedAt, {
         processedCount: rows.length,
-        details: { enrollments: enrollments.length, students: students.length, optOuts: optOuts.length, sessions: inviteDates.length }
+        details: {
+          enrollments: enrollments.length,
+          students: students.length,
+          optOuts: optOuts.length,
+          sessions: inviteDates.length,
+          writeMode: writeMode
+        }
       });
-      ss.toast('✅ ' + enrollments.length + ' enrollments, ' + students.length + ' students', 'CRM Mirror');
+      try { ss.toast('✅ ' + enrollments.length + ' enrollments, ' + students.length + ' students', 'CRM Mirror'); } catch (ignore) {}
     } catch (err) {
       log_('syncFromSupabase error: ' + err + (err.stack ? '\nStack: ' + err.stack : ''), 'ERROR');
       recordSyncRun_('syncFromSupabase', 'error', startedAt, { errorMessage: String(err) });
@@ -1352,10 +1761,50 @@ function syncFromSupabase() {
   }, { toastOnSkip: true });
 }
 
-function writeMirror_(sheet, rows, tz) {
+function mirrorNoteText_(tz) {
+  return 'Last synced: ' + Utilities.formatDate(new Date(), tz, 'dd/MM/yyyy HH:mm') + '\n\n' +
+    'Read-only copy of the CRM, refreshed every hour. Make changes in the CRM app: ' +
+    'anything typed here is overwritten on the next sync.\n\n' +
+    'Tip: use Data → Filter views for your own filters that don\'t affect other people.';
+}
+
+function writeMirror_(sheet, rows, tz, forceRebuild) {
   var numCols = MIRROR_COLUMNS.length;
   var titles = MIRROR_COLUMNS.map(function (c) { return c.title; });
+  var props = PropertiesService.getScriptProperties();
 
+  // Fast incremental path (2–3 Sheets API RPCs): when schema version & headers match and
+  // existing formatted capacity covers rows.length, update values + clear excess rows + note only.
+  var savedSchema = props.getProperty('MIRROR_SCHEMA_VERSION');
+  var formattedRows = parseInt(props.getProperty('MIRROR_FORMATTED_ROWS') || '0', 10) || 0;
+  var canUseFastPath = false;
+
+  if (!forceRebuild && savedSchema === MIRROR_SCHEMA_VERSION && formattedRows >= Math.max(rows.length, 1) && sheet.getLastColumn() >= numCols) {
+    var existingHeaders = sheet.getRange(1, 1, 1, numCols).getValues()[0];
+    var headersMatch = true;
+    for (var hi = 0; hi < numCols; hi++) {
+      if (String(existingHeaders[hi]) !== titles[hi]) {
+        headersMatch = false;
+        break;
+      }
+    }
+    canUseFastPath = headersMatch;
+  }
+
+  if (canUseFastPath) {
+    var prevLastRow = sheet.getLastRow();
+    if (rows.length > 0) {
+      sheet.getRange(2, 1, rows.length, numCols).setValues(rows);
+    }
+    var newLastRow = rows.length + 1;
+    if (prevLastRow > newLastRow) {
+      sheet.getRange(newLastRow + 1, 1, prevLastRow - newLastRow, numCols).clearContent();
+    }
+    sheet.getRange(1, 1).setNote(mirrorNoteText_(tz));
+    return 'fast';
+  }
+
+  // Full format rebuild (first build, schema change, forceRebuild, or row count grew past buffer)
   // Keep whatever filter people had set, matched by column title.
   var savedCriteria = {};
   var oldFilter = sheet.getFilter();
@@ -1373,9 +1822,13 @@ function writeMirror_(sheet, rows, tz) {
   sheet.getBandings().forEach(function (b) { b.remove(); });
   sheet.showColumns(1, sheet.getMaxColumns());
 
-  var needRows = Math.max(rows.length + 1, 2);
-  if (sheet.getMaxRows() < needRows) sheet.insertRowsAfter(sheet.getMaxRows(), needRows - sheet.getMaxRows());
-  var bodyRows = sheet.getMaxRows() - 1;
+  // Pre-format a modest buffer (+500 rows) so daily growth uses the 2-RPC fast path,
+  // while scoping conditional format formulas strictly to bodyRows instead of 50k blank rows.
+  var bodyRows = Math.max(rows.length + 500, 100);
+  var needRows = bodyRows + 1;
+  if (sheet.getMaxRows() < needRows) {
+    sheet.insertRowsAfter(sheet.getMaxRows(), needRows - sheet.getMaxRows());
+  }
 
   // Formats go on before the values: text columns are plain text, so '+353…' keeps
   // its plus, '0871…' its zero, and a form answer starting with '=' is never run as a formula.
@@ -1398,29 +1851,28 @@ function writeMirror_(sheet, rows, tz) {
   sheet.setRowHeight(1, 32);
   if (rows.length) sheet.getRange(2, 1, rows.length, numCols).setValues(rows);
 
-  sheet.getRange(1, 1, rows.length + 1, numCols)
+  sheet.getRange(1, 1, bodyRows + 1, numCols)
     .applyRowBanding(SpreadsheetApp.BandingTheme.LIGHT_GREY, true, false)
     .setHeaderRowColor('#1a237e').setFirstRowColor('#ffffff').setSecondRowColor('#f5f7fa');
   sheet.setFrozenRows(1);
   MIRROR_COLUMNS.forEach(function (col, i) { if (col.hidden) sheet.hideColumns(i + 1); });
 
-  var filter = sheet.getRange(1, 1, sheet.getMaxRows(), numCols).createFilter();
+  var filter = sheet.getRange(1, 1, bodyRows + 1, numCols).createFilter();
   titles.forEach(function (title, i) {
     if (savedCriteria[title]) filter.setColumnFilterCriteria(i + 1, savedCriteria[title]);
   });
 
   applyMirrorRules_(sheet, bodyRows);
-
-  sheet.getRange(1, 1).setNote(
-    'Last synced: ' + Utilities.formatDate(new Date(), tz, 'dd/MM/yyyy HH:mm') + '\n\n' +
-    'Read-only copy of the CRM, refreshed every hour. Make changes in the CRM app: ' +
-    'anything typed here is overwritten on the next sync.\n\n' +
-    'Tip: use Data → Filter views for your own filters that don\'t affect other people.');
+  sheet.getRange(1, 1).setNote(mirrorNoteText_(tz));
 
   if (!sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
     sheet.protect().setWarningOnly(true)
       .setDescription('CRM Mirror is overwritten every hour. Edit in the CRM app instead.');
   }
+
+  props.setProperty('MIRROR_SCHEMA_VERSION', MIRROR_SCHEMA_VERSION);
+  props.setProperty('MIRROR_FORMATTED_ROWS', String(bodyRows));
+  return 'full';
 }
 
 function applyMirrorRules_(sheet, bodyRows) {
@@ -1598,7 +2050,7 @@ function runSyncHealthCheck() {
   }
 
   ui.alert(
-    'CRM Sync Health Check (v2.6)',
+    'CRM Sync Health Check (v2.7)',
     lines.join('\n') + '\n\nOverall: ' + (overall === 'ok' ? 'HEALTHY' : overall === 'warn' ? 'ATTENTION NEEDED' : 'ERROR'),
     ui.ButtonSet.OK
   );
@@ -1668,11 +2120,13 @@ function log_(message, level) {
 // ==========================================
 
 /**
- * Fast dedicated function to scan all rows in the Google Sheet,
- * find students whose phone number is missing in Supabase, and update them.
+ * Fast dedicated function to scan the Google Sheet for students whose phone number
+ * is missing in Supabase, and update them in batched bulk_patch_students RPC calls.
+ * Filters missing-phone students server-side and respects MAX_EXECUTION_TIME.
  */
 function syncMissingPhoneNumbers() {
   var startedAt = new Date().toISOString();
+  var runStartMs = Date.now();
   withScriptLock_('syncMissingPhoneNumbers', function () {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var sheet = ss.getSheetByName(SOURCE_SHEET_NAME);
@@ -1690,18 +2144,27 @@ function syncMissingPhoneNumbers() {
       return;
     }
 
-    ss.toast('Fetching students from Supabase...', 'Phone Sync');
-    var allStudents = _fetchAll('students', 'select=id,first_name,last_name,email,phone');
-    if (!allStudents || allStudents.length === 0) {
-      ss.toast('No students found in Supabase.', 'Error');
+    ss.toast('Fetching students missing a phone number from Supabase...', 'Phone Sync');
+    // Server-side filter: only fetch students whose phone is null, empty, or '+0000000'
+    var missingPhoneStudents = _fetchAll(
+      'students',
+      'select=id,first_name,last_name,email,phone&or=(phone.is.null,phone.eq.,phone.eq.%2B0000000)'
+    );
+    if (missingPhoneStudents === null) {
+      ss.toast('Could not read students from Supabase.', 'Error');
       recordSyncRun_('syncMissingPhoneNumbers', 'error', startedAt, { errorMessage: 'Could not read students from Supabase' });
+      return;
+    }
+    if (missingPhoneStudents.length === 0) {
+      recordSyncRun_('syncMissingPhoneNumbers', 'ok', startedAt, { processedCount: 0, details: { missingInDb: 0 } });
+      ss.toast('✅ All CRM students already have a phone number!', 'Phone Sync Complete');
       return;
     }
 
     var studentsByEmail = {};
     var studentsByName = {};
-    for (var i = 0; i < allStudents.length; i++) {
-      var st = allStudents[i];
+    for (var i = 0; i < missingPhoneStudents.length; i++) {
+      var st = missingPhoneStudents[i];
       if (st.email) {
         var emKey = String(st.email).trim().toLowerCase();
         if (!studentsByEmail[emKey]) studentsByEmail[emKey] = [];
@@ -1722,20 +2185,29 @@ function syncMissingPhoneNumbers() {
       return;
     }
 
-    var values = sheet.getRange(2, 1, lastRow - 1, numCols).getValues();
-    var updatedCount = 0;
-    var failedCount = 0;
-    var alreadySetCount = 0;
-    var notFoundCount = 0;
+    // Read only up to the rightmost identity/phone column instead of all course columns
+    var maxNeededIdx = Math.max(headerMap.phone, headerMap.firstName, headerMap.lastName);
+    for (var ei = 0; ei < headerMap.emailIndices.length; ei++) {
+      if (headerMap.emailIndices[ei] > maxNeededIdx) maxNeededIdx = headerMap.emailIndices[ei];
+    }
+    var readCols = Math.min(numCols, maxNeededIdx + 1);
+    var values = sheet.getRange(2, 1, lastRow - 1, readCols).getValues();
+
+    var nowIso = new Date().toISOString();
+    var patchesToApply = [];
+    var patchedById = {};
+    var timedOut = false;
 
     for (var r = 0; r < values.length; r++) {
+      if (Date.now() - runStartMs > MAX_EXECUTION_TIME) {
+        timedOut = true;
+        break;
+      }
       var row = values[r];
-      var rawPhone = row[headerMap.phone];
-      var normalizedPhone = normalizePhone(rawPhone);
+      var normalizedPhone = normalizePhone(row[headerMap.phone]);
       if (!normalizedPhone) continue;
 
       var email = getRowEmail_(row, headerMap);
-
       var fName = headerMap.firstName !== -1 ? String(row[headerMap.firstName] || '').trim() : '';
       var lName = headerMap.lastName !== -1 ? String(row[headerMap.lastName] || '').trim() : '';
 
@@ -1760,39 +2232,45 @@ function syncMissingPhoneNumbers() {
         }
       }
 
-      if (!targetStudent) {
-        notFoundCount++;
-        continue;
-      }
+      if (!targetStudent || patchedById[targetStudent.id]) continue;
 
       var currPhone = targetStudent.phone ? String(targetStudent.phone).trim() : '';
       if (!currPhone || currPhone === '' || currPhone === '+0000000') {
-        var res = _fetch('students?id=eq.' + targetStudent.id, 'patch', { 
+        patchedById[targetStudent.id] = true;
+        targetStudent.phone = normalizedPhone;
+        patchesToApply.push({
+          id: targetStudent.id,
           phone: normalizedPhone,
-          last_synced_at: new Date().toISOString()
+          last_synced_at: nowIso
         });
-        if (res !== null) {
-          targetStudent.phone = normalizedPhone;
-          updatedCount++;
-          Logger.log('Updated phone for ' + targetStudent.first_name + ' ' + targetStudent.last_name + ' (' + targetStudent.email + ') -> ' + normalizedPhone);
-        } else {
-          failedCount++;
-          log_('syncMissingPhoneNumbers: failed to update phone for student ' + targetStudent.id + ' (' + targetStudent.email + ')', 'ERROR');
-        }
-      } else {
-        alreadySetCount++;
       }
     }
 
-    var summary = '✅ Done! Updated ' + updatedCount + ' phone numbers.';
-    if (alreadySetCount > 0) summary += ' (' + alreadySetCount + ' already set)';
-    if (notFoundCount > 0) summary += ' (' + notFoundCount + ' not matched in CRM)';
+    var updatedCount = 0;
+    var failedCount = 0;
+    for (var pOff = 0; pOff < patchesToApply.length; pOff += BATCH_SIZE) {
+      if (Date.now() - runStartMs > MAX_EXECUTION_TIME) {
+        timedOut = true;
+        break;
+      }
+      var slice = patchesToApply.slice(pOff, pOff + BATCH_SIZE);
+      var res = bulkPatchStudents_(slice);
+      updatedCount += res.updatedCount;
+      failedCount += res.failedCount;
+      if (!res.ok) {
+        log_('syncMissingPhoneNumbers: batch patch had ' + res.failedCount + ' failure(s) at offset ' + pOff, 'ERROR');
+      }
+    }
+
+    var remaining = Math.max(0, missingPhoneStudents.length - updatedCount);
+    var summary = '✅ Done! Updated ' + updatedCount + ' phone number(s) (checked ' + missingPhoneStudents.length + ' missing in CRM).';
     if (failedCount > 0) summary += ' (' + failedCount + ' failed — check SystemLogs)';
-    recordSyncRun_('syncMissingPhoneNumbers', failedCount > 0 ? 'warn' : 'ok', startedAt, {
+    if (timedOut) summary += ' (paused near time limit — re-run to finish remaining)';
+    recordSyncRun_('syncMissingPhoneNumbers', (failedCount > 0 || timedOut) ? 'warn' : 'ok', startedAt, {
       processedCount: updatedCount,
-      skippedCount: alreadySetCount + notFoundCount,
-      errorMessage: failedCount > 0 ? failedCount + ' phone update(s) failed' : null,
-      details: { updated: updatedCount, alreadySet: alreadySetCount, notFound: notFoundCount, failed: failedCount }
+      skippedCount: remaining,
+      errorMessage: failedCount > 0 ? failedCount + ' phone update(s) failed' : (timedOut ? 'Paused near execution time limit' : null),
+      details: { updated: updatedCount, missingInDb: missingPhoneStudents.length, failed: failedCount, timedOut: timedOut }
     });
     ss.toast(summary, 'Phone Sync Complete');
   }, { toastOnSkip: true });
@@ -1840,19 +2318,29 @@ function addMissingLanguages() {
     var rows = found.map(function (m) {
       return { student_id: m.studentId, course_id: m.courseId, course_variant: m.language, status: 'requested', created_at: m.registered };
     });
+
+    // Prefer: resolution=ignore-duplicates,return=representation returns ONLY rows actually inserted,
+    // avoiding a second full-database dump via findMissingLanguages_().
+    var insertedKeys = {};
     for (var i = 0; i < rows.length; i += BATCH_SIZE) {
-      var batchRes = _fetch('enrollments?on_conflict=student_id,course_id,course_variant', 'post', rows.slice(i, i + BATCH_SIZE), {
-        'Prefer': 'resolution=ignore-duplicates'
+      var batchRes = _fetch('enrollments?on_conflict=student_id,course_id,course_variant&select=student_id,course_id,course_variant', 'post', rows.slice(i, i + BATCH_SIZE), {
+        'Prefer': 'resolution=ignore-duplicates,return=representation'
       });
       if (batchRes === null) {
         log_('addMissingLanguages: failed to upsert batch starting at index ' + i, 'ERROR');
         throw new Error('Failed to upsert missing languages batch at index ' + i + '.');
       }
+      if (Array.isArray(batchRes)) {
+        for (var bi = 0; bi < batchRes.length; bi++) {
+          var ins = batchRes[bi];
+          insertedKeys[ins.student_id + '_' + ins.course_id + '_' + String(ins.course_variant || '').toLowerCase()] = true;
+        }
+      }
     }
 
-    // What the database let in: before migration 81 its duplicate check skips every second language
-    var left = findMissingLanguages_();
-    if (!left) return;
+    var left = found.filter(function (m) {
+      return !insertedKeys[m.studentId + '_' + m.courseId + '_' + String(m.language || '').toLowerCase()];
+    });
     writeMissingLanguagesSheet_(left);
     var added = found.length - left.length;
     log_('Missing languages: added ' + added + ' of ' + found.length, 'INFO');

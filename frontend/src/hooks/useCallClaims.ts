@@ -286,7 +286,10 @@ export function useCallClaims(targetType: CallClaimTargetType): UseCallClaimsRes
             const existing = prev?.rows ?? [];
             const filtered = existing.filter(c => {
                 if (c.target_id === nextClaim.target_id) return false;
-                if (isMineClaim && isOwnClaim(c, userId, sessionId)) return false;
+                if (isMineClaim && isOwnClaim(c, userId, sessionId)) {
+                    lastLocalReleaseRef.current = { targetId: c.target_id, at: Date.now() };
+                    return false;
+                }
                 return true;
             });
             return { available: true, rows: [...filtered, nextClaim] };

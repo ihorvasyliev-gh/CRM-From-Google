@@ -1,9 +1,9 @@
 -- ============================================================
--- schema.sql — Reference baseline database schema (migrations 01–110)
+-- schema.sql — Reference baseline database schema (migrations 01–111)
 --
 -- Reflects all public.* tables, columns, primary keys, foreign keys,
--- CHECK/UNIQUE constraints, and key indexes as of migration 110
--- (supabase/110_perf_rpc_hot_paths.sql).
+-- CHECK/UNIQUE constraints, and key indexes as of migration 111
+-- (supabase/111_perf_triggers_and_batch_rpcs.sql).
 --
 -- RPCs, triggers, views, storage policies, and role-based RLS policies
 -- (including is_app_admin() and viewer/outreach/forms restrictions) are
@@ -626,10 +626,25 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- Auto-update updated_at on enrollments (skip bump when only confirmed_push_sent_at changes; migration 111)
+CREATE OR REPLACE FUNCTION update_enrollments_updated_at_fn()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.confirmed_push_sent_at IS DISTINCT FROM OLD.confirmed_push_sent_at
+       AND (to_jsonb(NEW) - 'confirmed_push_sent_at' - 'updated_at')
+           = (to_jsonb(OLD) - 'confirmed_push_sent_at' - 'updated_at')
+    THEN
+        RETURN NEW;
+    END IF;
+    NEW.updated_at := now();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SET search_path = public;
+
 DROP TRIGGER IF EXISTS update_enrollments_updated_at ON enrollments;
 CREATE TRIGGER update_enrollments_updated_at
     BEFORE UPDATE ON enrollments
-    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+    FOR EACH ROW EXECUTE FUNCTION update_enrollments_updated_at_fn();
 
 DROP TRIGGER IF EXISTS update_students_updated_at ON students;
 CREATE TRIGGER update_students_updated_at
@@ -948,23 +963,25 @@ GRANT EXECUTE ON FUNCTION bulk_update_registration_dates(JSONB) TO authenticated
 
 -- ──────────────────────────────────────────────────────────────
 
--- mark_students_outcomes_pending
+-- mark_students_outcomes_pending (set-based, SECURITY INVOKER; migrations 15, 22, 26, 111)
 -- Bulk-marks graduates as 'pending' for employment follow-up.
 CREATE OR REPLACE FUNCTION mark_students_outcomes_pending(p_student_ids UUID[])
 RETURNS VOID AS $$
-DECLARE
-    v_id UUID;
 BEGIN
-    FOREACH v_id IN ARRAY p_student_ids
-    LOOP
-        INSERT INTO employment_status (student_id, status, last_invited_at)
-        VALUES (v_id, 'pending', now())
-        ON CONFLICT (student_id)
-        DO UPDATE SET status = 'pending', last_invited_at = now();
-    END LOOP;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+    IF p_student_ids IS NULL OR COALESCE(array_length(p_student_ids, 1), 0) = 0 THEN
+        RETURN;
+    END IF;
 
+    INSERT INTO employment_status (student_id, status, last_invited_at)
+    SELECT DISTINCT s_id, 'pending', now()
+    FROM unnest(p_student_ids) AS s_id
+    WHERE s_id IS NOT NULL
+    ON CONFLICT (student_id)
+    DO UPDATE SET status = 'pending', last_invited_at = now();
+END;
+$$ LANGUAGE plpgsql SECURITY INVOKER SET search_path = public;
+
+REVOKE EXECUTE ON FUNCTION mark_students_outcomes_pending(UUID[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION mark_students_outcomes_pending(UUID[]) TO authenticated;
 
 -- ──────────────────────────────────────────────────────────────
@@ -1257,7 +1274,8 @@ GRANT EXECUTE ON FUNCTION merge_students(UUID, UUID) TO authenticated;
 -- ============================================================
 -- REALTIME
 -- (Applied by numbered migrations 06, 16, 21, 61, 93, 95, 96, 99,
---  or via Supabase Dashboard → Database → Replication)
+--  102, 111 — 14 actively mutating tables; 8 rarely-changed template/
+--  settings tables removed in migration 111 to cut WAL overhead)
 -- ============================================================
 -- ALTER PUBLICATION supabase_realtime ADD TABLE enrollments;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE students;
@@ -1266,17 +1284,10 @@ GRANT EXECUTE ON FUNCTION merge_students(UUID, UUID) TO authenticated;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE employment_status;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE outreach_lists;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE outreach_contacts;
--- ALTER PUBLICATION supabase_realtime ADD TABLE document_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE attendance_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE label_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE sicap_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE template_variables;
--- ALTER PUBLICATION supabase_realtime ADD TABLE document_settings;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE document_generations;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE cheque_requisitions;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE admin_todos;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE admin_todo_comments;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE invite_dates;
 -- ALTER PUBLICATION supabase_realtime ADD TABLE email_opt_outs;
--- ALTER PUBLICATION supabase_realtime ADD TABLE pdf_form_templates;
--- ALTER PUBLICATION supabase_realtime ADD TABLE certificate_templates;
+-- ALTER PUBLICATION supabase_realtime ADD TABLE outcome_call_claims;
