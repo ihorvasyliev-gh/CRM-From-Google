@@ -36,7 +36,6 @@ export function useCourseSessions(enabled = true): ReadonlyMap<string, CourseSes
     const { data } = useQuery({
         queryKey: COURSE_SESSIONS_QUERY_KEY,
         queryFn: fetchCourseSessions,
-        staleTime: 60_000,
         enabled,
         // React Query only shares plain objects and arrays between fetches, not a Map
         structuralSharing: (prev, next) => shareSessionMap(prev as ReadonlyMap<string, CourseSession> | undefined, next as ReadonlyMap<string, CourseSession>),

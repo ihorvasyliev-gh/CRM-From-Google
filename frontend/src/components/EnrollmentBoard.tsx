@@ -133,7 +133,6 @@ export default function EnrollmentBoard({
     const { data: optOuts = [] } = useQuery({
         queryKey: ['email_opt_outs'],
         queryFn: listEmailOptOutsSafe,
-        staleTime: 60_000,
     });
     const optedOutEmails = useMemo(
         () => new Set(optOuts.map(o => normalizeEmail(o.email))),

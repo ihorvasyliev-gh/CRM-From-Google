@@ -246,7 +246,6 @@ export default function GenerateTab({
         queryKey: ['doc_context', courseId, session?.key, allRows.length],
         queryFn: () => fetchDocContext(allRows),
         enabled: !!courseId && allRows.length > 0,
-        staleTime: 60_000,
     });
     const docContext = docContextQuery.data;
     const sessionRun = useMemo(

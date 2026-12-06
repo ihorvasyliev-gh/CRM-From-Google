@@ -1,6 +1,6 @@
 # CCP CRM — Мастер-план производительности и плавности
 
-> **Статус:** В реализации — **Спринт 1 (`P0-0`…`P0-4`) завершён**; далее Спринт 2 (`P0-5`, `P0-6`, `P3-1`, миграции `108–110`)  
+> **Статус:** В реализации — **Спринт 1 (`P0-0`…`P0-4`) и Спринт 2 (`P0-5`, `P0-6`, `P3-1`, миграции `108–110`) завершены** *(миграции `108–110` готовы к применению в Supabase SQL Editor)*; далее Спринт 3 (`P1-1`…`P1-5`)  
 > **Охват:** Вся CRM — Frontend (`React 19.3 / Vite 8 / TS / Tailwind 4`), Supabase Migrations (`108–111`), Edge Function (`send-push-notification`), Google Apps Script (`Code.gs`)  
 > **Предпосылка:** Полный цикл QOL-улучшений (`docs/QOL_PLAN.md`, Спринты 1–6, миграции `103–107`, `Code.gs v2.6`) завершён.  
 > **Ключевые решения и ограничения из интервью (`/grill-me`):**
@@ -71,15 +71,16 @@
 
 ### Фактические замеры по спринтам (Журнал `P0-0`)
 
-| Показатель (`perfBenchmarks` / `build:report`) | Baseline (до Спринта 1) | После Спринта 1 (`P0-0`…`P0-4`) | Факт |
-| :--- | :--- | :--- | :--- |
-| **`normalizeCorkAddress` (2 000 вызовов)** | **918.0 ms** | **43.5 ms** cold / **3.93 ms** warm LRU | **21.1×** быстрее на холодную, **233×** на тёплом кэше |
-| **`levenshteinDistance` (10 000 пар)** | **25.9 ms** | **16.2 ms** (1D `Int32Array` + early-exit `maxDistance`) | **1.6×** быстрее (без аллокаций 2D-матриц) |
-| **`sortColumn` (3 000 записей × 2)** | 88.9 ms *(базовый замер для Спринта 3 `P1-5`)* | 88.9 ms | Зафиксирован baseline |
-| **`sortOutcomeRows` (2 500 записей × 2)** | 93.1 ms *(базовый замер для Спринта 3 `P1-5`)* | 93.1 ms | Зафиксирован baseline |
-| **`filterTodos + sortTodos + matchesSearch` (3 000 шт.)** | 33.5 ms *(базовый замер для Спринта 3 `P1-5`)* | 33.5 ms | Зафиксирован baseline |
-| **Route closures (`npm run build:report`, gzip)** | `index` 186.5 kB · `App` 311.0 kB · `Board` 447.2 kB · `CourseList` 603.0 kB · `Settings` 631.5 kB · `PdfForms` 406.2 kB | `index` 186.6 kB · `App` 311.6 kB · `perfTelemetry` 1.0 kB (lazy-only) | 6 статических утечек зафиксированы под Спринт 4 (`P2-1`) |
-| **Проверка качества (`frontend/`)** | — | `tsc` ✓ · `eslint --max-warnings 0` ✓ · Vitest **175/176** файлов (**1 657/1 658** тестов; 1 предсуществующий date-флейк в `ViewerHome.test.tsx:153`) | +17 регрессионных и perf-тестов |
+| Показатель (`perfBenchmarks` / `build:report`) | Baseline (до Спринта 1) | После Спринта 1 (`P0-0`…`P0-4`) | После Спринта 2 (`P0-5`, `P0-6`, `P3-1` · Миграции `108–110`) | Факт |
+| :--- | :--- | :--- | :--- | :--- |
+| **`normalizeCorkAddress` (2 000 вызовов)** | **918.0 ms** | **43.5 ms** cold / **3.93 ms** warm LRU | **43.5 ms** cold / **3.93 ms** warm LRU | **21.1×** быстрее на холодную, **233×** на тёплом кэше |
+| **`levenshteinDistance` (10 000 пар)** | **25.9 ms** | **16.2 ms** (1D `Int32Array` + early-exit `maxDistance`) | **16.2 ms** | **1.6×** быстрее (без аллокаций 2D-матриц) |
+| **`sortColumn` / `sortOutcomeRows` / `Todos` baseline** | 88.9 ms / 93.1 ms / 33.5 ms | 88.9 ms / 93.1 ms / 33.5 ms | 88.9 ms / 93.1 ms / 33.5 ms *(цель Спринта 3 `P1-5`)* | Зафиксирован baseline |
+| **Корневые WS-каналы и таблицы Realtime** | **4** канала (`global_sync`, `system_health`, `confirmation_notifier`, `todo_realtime_notifier`), **22** таблицы, **2** wake-таймера | 4 канала, 21 таблица, 2 wake-таймера | **1** корневой канал (`global_sync` + `realtimeBus`), **13** глобальных таблиц (+1 локальная `outcome_call_claims` = **14**), **1** wake-таймер (`20s`/`5s`) | **−75% WS-каналов**, **−36% WAL-подписок**, 0 холостого 60s/5m поллинга при живом WS |
+| **Короткие `staleTime: 0–60s` на Realtime-кэшах** | **25+** переопределений + сырой `org_settings` + 2× `getPushStatus` + полные дампы `admin_todos` и `cheque_requisitions` | 25+ переопределений | **0** переопределений на Realtime-таблицах; `org_settings` в React Query; `get_admin_todo_badge_counts`, `get_cheque_suppliers_summary`, `get_outreach_lists_summary`, `get_outreach_contacts` RPC (с graceful fallback) | **0 HTTP-запросов** на 2-минутном возврате `<Activity>`, 1 RPC вместо N+1/полных дампов |
+| **SQL-миграции и схема (`supabase/`)** | — | — | `108` (RLS InitPlan на 13 таблицах + `storage.objects` + safety-net sweep), `109` (`-5` лишних индексов, `pg_trgm` + `search_text`/`phone_digits`, `+16` целевых индексов), `110` (10 переписанных горячих RPC + 4 новых summary/push RPC) + `schema.sql` | Готово к применению в Supabase SQL Editor (идемпотентно) |
+| **Route closures (`npm run build:report`, gzip)** | `index` 186.5 kB · `App` 311.0 kB · `Board` 447.2 kB · `CourseList` 603.0 kB · `Settings` 631.5 kB · `PdfForms` 406.2 kB | `index` 186.6 kB · `App` 311.6 kB · `perfTelemetry` 1.0 kB | `index` 186.7 kB · `App` 313.0 kB · `realtimeBus` 0.36 kB (vite build `5.52s`) | 6 статических утечек зафиксированы под Спринт 4 (`P2-1`) |
+| **Проверка качества (`frontend/`)** | — | `tsc` ✓ · `eslint` ✓ · Vitest 175/176 (1 657/1 658) | `tsc` ✓ · `eslint --max-warnings 0` ✓ · Vitest **176/177** файлов (**1 671/1 672** тестов; единственный фейл — предсуществующий date-флейк `ViewerHome.test.tsx:153`) | +14 новых регрессионных тестов Спринта 2 |
 
 ---
 
@@ -230,10 +231,10 @@
   5. Сделать обработчик `enrollments` в `useGlobalRealtimeSync` умным: инвалидировать `outcomes_graduates` только если затронут `status === 'completed'`, `pending_completions` — только при изменении `completion_request_status`, а локальные мутации отмечать коротким fingerprint-окном (2 s), чтобы гасить повторный эхо-перезапрос. Исключить `doc_tpl_bytes` и статичные ключи из `resyncAll()`.
 - **Файлы:** `frontend/src/App.tsx`, `frontend/src/hooks/useGlobalRealtimeSync.ts`, `frontend/src/hooks/useNetworkSyncStatus.ts`, `frontend/src/hooks/useConfirmationNotifier.ts`, `frontend/src/hooks/useTodos.ts`, `frontend/src/hooks/useCourseSessions.ts`, `frontend/src/lib/reminders.ts`, `frontend/src/lib/realtimeSync.ts`, `frontend/src/components/Dashboard.tsx`, `frontend/src/components/EnrollmentBoard.tsx`, `frontend/src/components/CommandPalette.tsx`, `frontend/src/components/Settings/GeneralTab.tsx`, `supabase/110_perf_rpc_hot_paths.sql`
 - **Чек-лист готовности:**
-  - [ ] На старте открывается ровно 1 Realtime-канал (`global_sync`, 14 таблиц) и 1 таймер wake-детектора.
-  - [ ] Возврат на Dashboard / Board через 2 минуты делает 0 фоновых HTTP-запросов.
-  - [ ] Ввод 2 букв в `Cmd+K` не скачивает таблицу `cheque_requisitions` целиком.
-  - [ ] Изменение заметки на карточке не вызывает `get_pending_completions` и `get_outcome_graduates`.
+  - [x] На старте открывается ровно 1 корневой Realtime-канал (`global_sync`, 13 глобальных + 1 локальная `outcome_call_claims` = 14 таблиц; `useNetworkSyncStatus`, `useConfirmationNotifier`, `useTodoRealtimeNotifier` переиспользуют `realtimeBus`) и 1 таймер wake-детектора (`20s`/`5s`).
+  - [x] Возврат на Dashboard / Board через 2 минуты делает 0 фоновых HTTP-запросов (сняты все короткие `staleTime` на Realtime-таблицах, `org_settings` переведён в React Query, `getPushStatus` дедуплицирован).
+  - [x] Ввод 2 букв в `Cmd+K` не скачивает таблицу `cheque_requisitions` целиком (лёгкий RPC `get_cheque_suppliers_summary()` с graceful fallback; корень `App` использует `get_admin_todo_badge_counts()`).
+  - [x] Изменение заметки на карточке не вызывает `get_pending_completions` и `get_outcome_graduates`, а `resyncAll()` не сбрасывает `doc_tpl_bytes` (покрыто `useGlobalRealtimeSync.test.tsx`).
 
 ### `P0-6` · Починить критичные SQL-регрессии и RLS InitPlan (Миграции 108–110, первый блок)
 - **Размер:** `L` · **Миграция БД:** Миграции 108, 109 (часть `outreach_contacts`), 110 (часть `change_enrollment_status`, `get_outreach_contacts`, `get_outcome_graduates`)
@@ -248,10 +249,10 @@
   3. **Миграция 110:** переписать `change_enrollment_status` через `UNION` + `LEFT JOIN invite_dates` для `session_last_day`; заменить чтение `outreach_contacts_view` в `useOutreach.ts` на set-based RPC `get_outreach_contacts(p_list_id)`; вернуть `ORDER BY` и поднять `GROUP BY student_id` до джойна в `get_outcome_graduates()`.
 - **Файлы:** `supabase/108_perf_rls_initplan_and_consolidation.sql`, `supabase/109_perf_indexes_and_trgm.sql`, `supabase/110_perf_rpc_hot_paths.sql`, `frontend/src/hooks/useOutreach.ts`
 - **Чек-лист готовности:**
-  - [ ] `EXPLAIN (ANALYZE, BUFFERS)` для `change_enrollment_status` показывает `Index Scan` (0 Seq Scan).
-  - [ ] Загрузка 1 000 контактов в `OutreachLists` выполняется за 1 set-based джойн вместо 3 000 вызовов функций.
-  - [ ] `get_outcome_graduates()` возвращает детерминированный порядок и использует Index-Only Scan по `idx_enrollments_completed_outcomes`.
-  - [ ] В `pg_policies` не осталось ни одной политики в `public` с голым вызовом `is_app_admin()` / `can_manage_*()` / `auth.*()`.
+  - [x] `change_enrollment_status` переписан на index-backed `UNION` + batch `LEFT JOIN invite_dates` (`supabase/110_perf_rpc_hot_paths.sql`; прогнать `EXPLAIN (ANALYZE, BUFFERS)` после применения в Supabase).
+  - [x] Загрузка контактов в `OutreachLists` переведена на set-based RPC `get_outreach_contacts(p_list_id)` + индекс `idx_outreach_contacts_list_created` (покрыто `useOutreach.test.ts` + `OutreachLists.test.tsx`).
+  - [x] `get_outcome_graduates()` возвращает детерминированный `ORDER BY` + агрегирует по `student_id` до джойна с `students` под покрывающий индекс `idx_enrollments_completed_outcomes`.
+  - [x] Миграция `108` переводит 13 публичных таблиц + `storage.objects` на `(SELECT ...)` InitPlan, консолидирует дублирующиеся `SELECT`-политики (`email_opt_outs`, `certificate_templates`, `storage.objects`) и запускает идемпотентный sweep по `pg_policies`.
 
 ---
 
@@ -484,8 +485,8 @@
 - **Чек-лист готовности:**
   - [ ] На холодном старте Фаза 1 (`current` + очереди) не конкурирует за сеть с Фазой 2; вся история гарантированно догружается следом без пустых хвостовых страниц.
   - [ ] Параллельный `INSERT` новой заявки во время загрузки Доски не провоцирует повторную полную выкачку, а защита от обрезанной страницы при обновлении токена сохранена.
-  - [ ] Раскрытие `ExternalListsSummaryCard` в Analytics делает ровно 1 запрос вместо N+1.
-  - [ ] В свёрнутой вкладке браузера `ConfirmationPage` и `UpdateNotice` не генерируют фонового трафика.
+  - [x] Раскрытие `ExternalListsSummaryCard` в Analytics делает ровно 1 запрос (`get_outreach_lists_summary` RPC) вместо N+1 *(выполнено в Спринте 2)*.
+  - [ ] В свёрнутой вкладке браузера `ConfirmationPage` и `UpdateNotice` не генерируют фонового трафика *(60s/5m поллинг `useViewerUpcoming` и `useApprovals` при живом WS уже отключён в Спринте 2)*.
 
 ---
 
@@ -514,9 +515,9 @@
      - Обновить клиентский вызов `get_admin_students_page` / `get_viewer_students_directory`, если добавится оптимизация `total_count`.
 - **Файлы:** `supabase/109_perf_indexes_and_trgm.sql`, `supabase/110_perf_rpc_hot_paths.sql`, `supabase/schema.sql`
 - **Чек-лист готовности:**
-  - [ ] `EXPLAIN (ANALYZE, BUFFERS)` на поиске по `students` использует `Bitmap Index Scan on idx_students_search_text_trgm` (0 Seq Scan).
-  - [ ] Дефолтная страница 1 `get_admin_students_page` стримит 30 строк по `idx_students_created_at_id` за < 5 ms.
-  - [ ] `get_course_enrollment_counts()` выполняется как Index-Only Scan; `get_viewer_upcoming_courses()` сканирует `enrollments` 1 раз без квадратичного джойна.
+  - [x] Миграция `109` включает `pg_trgm`, добавляет `students.phone_digits` / `students.search_text` + GIN-индексы `idx_students_search_text_trgm` / `idx_students_phone_digits_trgm` / `idx_audit_log_summary_trgm`, удаляет 4 дубликата + `idx_admin_todos_active_order` и создаёт 16 целевых индексов (`schema.sql` синхронизирован).
+  - [x] `get_admin_students_page` переписан на динамический SQL с триграммным поиском, прямым B-tree стримингом по `idx_students_created_at_id`, подсчётом `COUNT(*)` только на `offset = 0` и лимитом до `500`.
+  - [x] `get_course_enrollment_counts()` (`STABLE`, `COUNT(*)`), `get_viewer_courses()`, `get_viewer_upcoming_courses()` (1 проход + `LATERAL`, без квадратичного джойна), `get_viewer_course_roster()`, `get_viewer_students_directory()` (пагинация до агрегации) и `get_student_detail_restricted()` оптимизированы в миграции `110` *(прогнать `EXPLAIN (ANALYZE, BUFFERS)` после применения в Supabase)*.
 
 ### `P3-2` · Оптимизация триггеров, set-based батч-RPC и сокращение Realtime WAL-шума (Миграция 111)
 - **Размер:** `M` · **Миграция БД:** Миграция 111

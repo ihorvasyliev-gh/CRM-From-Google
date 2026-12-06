@@ -70,7 +70,6 @@ export function useDocumentSetup() {
     const generationsQuery = useQuery({
         queryKey: DOC_KEYS.generations,
         queryFn: () => fetchDocumentGenerations(30),
-        staleTime: 60_000,
     });
 
     const coreQueries = [templatesQuery, attendanceQuery, labelsQuery, sicapQuery, variablesQuery, excelQuery];

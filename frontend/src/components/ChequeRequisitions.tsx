@@ -356,9 +356,9 @@ export default function ChequeRequisitions({ navState, navKey }: ChequeRequisiti
     const handleInvoicesRead = useCallback(
         async (items: OpenedInvoice[]) => {
             if (items.length === 0) return;
-            // Fetch latest history first so supplier details & learned zones are fresh
+            // Reuse Realtime-kept history cache when fresh so supplier details & learned zones load without extra round-trips
             const hist = await queryClient
-                .fetchQuery({ queryKey: CHEQUE_REQ_KEY, queryFn: fetchChequeReqHistory, staleTime: 30_000 })
+                .fetchQuery({ queryKey: CHEQUE_REQ_KEY, queryFn: fetchChequeReqHistory })
                 .catch(() => history);
             const defaults = defaultsFor(hist);
             const sessions: EditorSession[] = items.map(({ invoice, facts, fileName }) => ({

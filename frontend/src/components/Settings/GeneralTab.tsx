@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
     AlertTriangle,
     Bell,
@@ -35,6 +36,40 @@ import { Button } from '../ui/Button';
 import Card from '../ui/Card';
 import { calloutCls, fieldCls, labelCls, panelCls, toneChipCls } from '../ui/styles';
 import type { Density, GeneralTabProps } from './types';
+
+const ORG_SETTINGS_KEY = ['org_settings'] as const;
+
+interface OrgSettingsValue {
+    name: string;
+    email: string;
+}
+
+const DEFAULT_ORG_SETTINGS: OrgSettingsValue = {
+    name: DEFAULT_ORGANIZER_NAME,
+    email: DEFAULT_ORGANIZER_EMAIL,
+};
+
+async function fetchOrgSettings(): Promise<OrgSettingsValue> {
+    if (typeof (supabase as { from?: unknown })?.from !== 'function') {
+        return DEFAULT_ORG_SETTINGS;
+    }
+    try {
+        const { data, error } = await supabase
+            .from('org_settings')
+            .select('organizer_name, organizer_email')
+            .eq('id', 1)
+            .maybeSingle();
+        if (!error && data) {
+            return {
+                name: (data.organizer_name as string | null)?.trim() || DEFAULT_ORGANIZER_NAME,
+                email: (data.organizer_email as string | null)?.trim() || DEFAULT_ORGANIZER_EMAIL,
+            };
+        }
+    } catch {
+        // Table may not be migrated yet or mocked in unit tests
+    }
+    return DEFAULT_ORG_SETTINGS;
+}
 
 function getUserInitials(name: string, email?: string | null): string {
     const cleanName = name.trim();
@@ -225,57 +260,49 @@ export default function GeneralTab({
     onDensityChange,
 }: GeneralTabProps) {
     const { user } = useAuth();
+    const queryClient = useQueryClient();
     const staffName = staffNameOf(user);
     const initials = getUserInitials(staffName, user?.email);
 
     const [pushStatus, setPushStatus] = useState<PushStatus | null>(null);
     const [pushBusy, setPushBusy] = useState(false);
+    const pushRefreshInFlightRef = useRef(false);
+    const lastPushRefreshRef = useRef(0);
 
-    const [orgName, setOrgName] = useState(DEFAULT_ORGANIZER_NAME);
-    const [orgEmail, setOrgEmail] = useState(DEFAULT_ORGANIZER_EMAIL);
-    const [savedOrg, setSavedOrg] = useState({ name: DEFAULT_ORGANIZER_NAME, email: DEFAULT_ORGANIZER_EMAIL });
+    const orgSettingsQuery = useQuery({
+        queryKey: ORG_SETTINGS_KEY,
+        queryFn: fetchOrgSettings,
+    });
+    const savedOrg = orgSettingsQuery.data ?? DEFAULT_ORG_SETTINGS;
+    const [draftOrg, setDraftOrg] = useState<OrgSettingsValue | null>(null);
+    const orgName = draftOrg?.name ?? savedOrg.name;
+    const orgEmail = draftOrg?.email ?? savedOrg.email;
     const [orgSaving, setOrgSaving] = useState(false);
 
     useEffect(() => {
-        if (typeof (supabase as { from?: unknown })?.from !== 'function') return;
         let cancelled = false;
-        void (async () => {
+
+        const runPushRefresh = async (force = false) => {
+            const now = Date.now();
+            if (pushRefreshInFlightRef.current) return;
+            if (!force && now - lastPushRefreshRef.current < 500) return;
+            pushRefreshInFlightRef.current = true;
+            lastPushRefreshRef.current = now;
             try {
-                const { data, error } = await supabase
-                    .from('org_settings')
-                    .select('organizer_name, organizer_email')
-                    .eq('id', 1)
-                    .maybeSingle();
-                if (!cancelled && !error && data) {
-                    const name = (data.organizer_name as string | null)?.trim() || DEFAULT_ORGANIZER_NAME;
-                    const email = (data.organizer_email as string | null)?.trim() || DEFAULT_ORGANIZER_EMAIL;
-                    setOrgName(name);
-                    setOrgEmail(email);
-                    setSavedOrg({ name, email });
-                }
-            } catch {
-                // Table may not be migrated yet or mocked in unit tests
+                const status = await getPushStatus();
+                if (!cancelled) setPushStatus(status);
+            } finally {
+                pushRefreshInFlightRef.current = false;
             }
-        })();
-        return () => { cancelled = true; };
-    }, []);
+        };
 
-    const refreshPushStatus = useCallback(async () => {
-        const status = await getPushStatus();
-        setPushStatus(status);
-    }, []);
-
-    useEffect(() => {
-        let cancelled = false;
-        getPushStatus().then(status => {
-            if (!cancelled) setPushStatus(status);
-        });
+        void runPushRefresh(true);
 
         const handleFocus = () => {
-            void refreshPushStatus();
+            void runPushRefresh();
         };
         const handleVisibility = () => {
-            if (!document.hidden) void refreshPushStatus();
+            if (!document.hidden) void runPushRefresh();
         };
 
         window.addEventListener('focus', handleFocus);
@@ -285,7 +312,7 @@ export default function GeneralTab({
             window.removeEventListener('focus', handleFocus);
             document.removeEventListener('visibilitychange', handleVisibility);
         };
-    }, [refreshPushStatus]);
+    }, []);
 
     const handleEnablePush = async () => {
         if (!user?.id || pushBusy) return;
@@ -365,9 +392,8 @@ export default function GeneralTab({
                     updated_at: new Date().toISOString(),
                 });
             if (error) throw error;
-            setOrgName(nextName);
-            setOrgEmail(nextEmail);
-            setSavedOrg({ name: nextName, email: nextEmail });
+            queryClient.setQueryData<OrgSettingsValue>(ORG_SETTINGS_KEY, { name: nextName, email: nextEmail });
+            setDraftOrg(null);
             invalidateOrgContactCache();
             toast.success('Public organizer contact saved');
         } catch {
@@ -690,7 +716,7 @@ export default function GeneralTab({
                                 id="org-contact-name"
                                 type="text"
                                 value={orgName}
-                                onChange={e => setOrgName(e.target.value)}
+                                onChange={e => setDraftOrg(prev => ({ name: e.target.value, email: prev?.email ?? savedOrg.email }))}
                                 placeholder={DEFAULT_ORGANIZER_NAME}
                                 maxLength={120}
                                 className={fieldCls}
@@ -704,7 +730,7 @@ export default function GeneralTab({
                                 id="org-contact-email"
                                 type="email"
                                 value={orgEmail}
-                                onChange={e => setOrgEmail(e.target.value)}
+                                onChange={e => setDraftOrg(prev => ({ name: prev?.name ?? savedOrg.name, email: e.target.value }))}
                                 placeholder={DEFAULT_ORGANIZER_EMAIL}
                                 maxLength={160}
                                 className={fieldCls}

@@ -18,8 +18,7 @@ import {
 import type { NavigateFn } from '../lib/navigation';
 import { kbdLabel } from '../lib/platform';
 import { useAdminTodos } from '../hooks/useTodos';
-import { useChequeReqHistory } from '../hooks/useChequeRequisitions';
-import { suppliersSummary } from '../lib/chequeReq/draft';
+import { useChequeSuppliersSummary, type ChequeSupplierSummary } from '../hooks/useChequeRequisitions';
 
 /** A row of the viewer students directory, as the palette's Student. */
 const directoryStudent = (s: ViewerStudentDirectoryItem): Student => ({
@@ -36,6 +35,7 @@ const directoryStudent = (s: ViewerStudentDirectoryItem): Student => ({
 
 const NO_COURSES: Pick<Course, 'id' | 'name' | 'archived_at'>[] = [];
 const NO_STUDENTS: Student[] = [];
+const NO_SUPPLIERS: ChequeSupplierSummary[] = [];
 
 /** Students for the palette: the newest ones, or the matches for `search` (viewers go through their RPC). */
 async function fetchPaletteStudents(isViewer: boolean, search: string): Promise<Student[]> {
@@ -141,12 +141,8 @@ export default function CommandPalette({
     const students = studentsQuery.data ?? NO_STUDENTS;
     const todosQuery = useAdminTodos(open && !isViewer && debouncedQuery.length >= 2);
     const activeTodos = useMemo(() => (todosQuery.data?.rows ?? []).filter(t => t.status !== 'done'), [todosQuery.data?.rows]);
-    const chequeQuery = useChequeReqHistory(open && !isViewer && debouncedQuery.length >= 2);
-    const chequeRows = chequeQuery.data?.rows;
-    const chequeSuppliers = useMemo(
-        () => (chequeRows?.length ? suppliersSummary(chequeRows, 'all') : []),
-        [chequeRows],
-    );
+    const chequeSuppliersQuery = useChequeSuppliersSummary(open && !isViewer && debouncedQuery.length >= 2);
+    const chequeSuppliers = chequeSuppliersQuery.data ?? NO_SUPPLIERS;
     const loadingData = (isViewer ? viewerCourses.isLoading : adminCourses.isLoading) || studentsQuery.isLoading;
 
     // Construct searchable items

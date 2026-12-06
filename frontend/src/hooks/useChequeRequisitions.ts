@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { fetchAllPages } from '../lib/queries';
-import { netOfPayment } from '../lib/chequeReq/draft';
+import { netOfPayment, suppliersSummary } from '../lib/chequeReq/draft';
 import { parseAmount } from '../lib/chequeReq/parse';
 import {
     EMPTY_FORM,
@@ -14,6 +14,16 @@ import {
 
 // Requisitions that were downloaded (or saved as drafts) live in public.cheque_requisitions (migrations 88 & 95, admins only).
 export const CHEQUE_REQ_KEY = ['cheque_requisitions'] as const;
+export const CHEQUE_SUPPLIERS_SUMMARY_KEY = ['cheque_suppliers_summary'] as const;
+
+export interface ChequeSupplierSummary {
+    key: string;
+    name: string;
+    vat: string;
+    email: string;
+    phone: string;
+    count: number;
+}
 
 export interface ChequeReqHistory {
     rows: SavedChequeReq[];
@@ -29,6 +39,12 @@ function toValidStatus(value: unknown): ChequeReqStatus | undefined {
 
 function isMissingTable(error: { code?: string } | null): boolean {
     return error?.code === 'PGRST205' || error?.code === '42P01';
+}
+
+function isMissingFunction(error: { code?: string; message?: string } | null): boolean {
+    if (!error) return false;
+    if (error.code === 'PGRST202' || error.code === '42883') return true;
+    return (error.message ?? '').toLowerCase().includes('could not find the function');
 }
 
 function isMissingColumn(error: { code?: string; message?: string } | null): boolean {
@@ -92,6 +108,46 @@ export function useChequeReqHistory(enabled = true) {
     return useQuery({ queryKey: CHEQUE_REQ_KEY, queryFn: fetchChequeReqHistory, enabled });
 }
 
+interface RawChequeSupplierSummaryRow {
+    supplier_key?: string | null;
+    name?: string | null;
+    vat?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    req_count?: number | string | null;
+}
+
+/** Lightweight supplier directory for Command Palette (uses migration 110 RPC with graceful fallback). */
+export async function fetchChequeSuppliersSummary(): Promise<ChequeSupplierSummary[]> {
+    if (typeof supabase.rpc === 'function') {
+        const { data, error } = await supabase.rpc('get_cheque_suppliers_summary');
+        if (!error && Array.isArray(data)) {
+            return (data as RawChequeSupplierSummaryRow[]).map(row => ({
+                key: row.supplier_key ?? (row.name ?? '').trim().toLowerCase(),
+                name: row.name ?? 'Unknown supplier',
+                vat: row.vat ?? '',
+                email: row.email ?? '',
+                phone: row.phone ?? '',
+                count: Number(row.req_count ?? 0),
+            }));
+        }
+        if (error && !isMissingFunction(error)) {
+            if (isMissingTable(error)) return [];
+            throw error;
+        }
+    }
+    const history = await fetchChequeReqHistory();
+    return history.rows.length ? suppliersSummary(history.rows, 'all') : [];
+}
+
+export function useChequeSuppliersSummary(enabled = true) {
+    return useQuery({
+        queryKey: CHEQUE_SUPPLIERS_SUMMARY_KEY,
+        queryFn: fetchChequeSuppliersSummary,
+        enabled,
+    });
+}
+
 export interface SaveChequeReqInput {
     id?: string;
     form: ChequeReqForm;
@@ -153,7 +209,10 @@ export function useSaveChequeReq() {
             }
             return (data as { id: string }).id;
         },
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY });
+            queryClient.invalidateQueries({ queryKey: CHEQUE_SUPPLIERS_SUMMARY_KEY });
+        },
     });
 }
 
@@ -218,7 +277,10 @@ export function useUpdateChequeReqStatus() {
                 }
             }
         },
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY });
+            queryClient.invalidateQueries({ queryKey: CHEQUE_SUPPLIERS_SUMMARY_KEY });
+        },
     });
 }
 
@@ -300,6 +362,9 @@ export function useDeleteChequeReq() {
             const { error } = await supabase.from('cheque_requisitions').delete().eq('id', id);
             if (error) throw error;
         },
-        onSuccess: () => queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY }),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY });
+            queryClient.invalidateQueries({ queryKey: CHEQUE_SUPPLIERS_SUMMARY_KEY });
+        },
     });
 }

@@ -1,12 +1,18 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { fetchAllPages } from '../lib/queries';
+import { todayISO } from '../lib/dateUtils';
 import { useOptionalAuth } from '../contexts/AuthContext';
 import { toast } from '../lib/toast';
 import { showNotification } from '../lib/notifications';
 import { pushNotificationEvent } from '../lib/notificationCenter';
 import { subscribeWithRetry } from '../lib/realtimeSync';
+import {
+    isGlobalRealtimeActive,
+    subscribeGlobalRealtimeOwner,
+    subscribeGlobalRealtimeTable,
+} from '../lib/realtimeBus';
 import {
     adminDisplayName,
     computeTodoStats,
@@ -17,6 +23,7 @@ import {
     type AdminProfile,
     type AdminTodo,
     type AdminTodoComment,
+    type TodoBadgeStats,
     type TodoCategory,
     type TodoChecklistItem,
     type TodoLinkedCourse,
@@ -26,6 +33,7 @@ import {
 } from '../lib/todos';
 
 export const TODOS_KEY = ['admin_todos'] as const;
+export const ADMIN_TODO_BADGE_COUNTS_KEY = ['admin_todo_badge_counts'] as const;
 export const ADMIN_PROFILES_KEY = ['admin_profiles'] as const;
 
 const LOCAL_WRITE_WINDOW_MS = 10_000;
@@ -182,21 +190,84 @@ export async function fetchAdminProfiles(): Promise<AdminProfile[]> {
     throw error;
 }
 
+export interface AdminTodoBadgeCounts extends TodoBadgeStats {
+    /** false until migration 96 is applied */
+    available: boolean;
+}
+
+interface RawTodoBadgeCountsRow {
+    open_count?: number | string | null;
+    in_progress_count?: number | string | null;
+    overdue_count?: number | string | null;
+    due_today_count?: number | string | null;
+    urgent_count?: number | string | null;
+    pinned_count?: number | string | null;
+    done_count?: number | string | null;
+}
+
+/** Lightweight sidebar/header badge counts (migration 110 RPC with graceful pre-migration fallback). */
+export async function fetchAdminTodoBadgeCounts(today = todayISO()): Promise<AdminTodoBadgeCounts> {
+    if (typeof supabase.rpc === 'function') {
+        const { data, error } = await supabase.rpc('get_admin_todo_badge_counts', { p_today: today });
+        if (!error) {
+            const row = (Array.isArray(data) ? data[0] : data) as RawTodoBadgeCountsRow | null | undefined;
+            return {
+                openCount: Number(row?.open_count ?? 0),
+                inProgressCount: Number(row?.in_progress_count ?? 0),
+                overdueCount: Number(row?.overdue_count ?? 0),
+                dueTodayCount: Number(row?.due_today_count ?? 0),
+                urgentCount: Number(row?.urgent_count ?? 0),
+                pinnedCount: Number(row?.pinned_count ?? 0),
+                doneCount: Number(row?.done_count ?? 0),
+                available: true,
+            };
+        }
+        if (!isMissingRelation(error)) {
+            throw error;
+        }
+    }
+    const result = await fetchAdminTodos();
+    return {
+        ...computeTodoStats(result.rows, today),
+        available: result.available,
+    };
+}
+
+function syncBadgeCountsFromTodos(
+    queryClient: ReturnType<typeof useQueryClient>,
+    next: AdminTodosResult | undefined,
+) {
+    if (!next) return;
+    queryClient.setQueryData<AdminTodoBadgeCounts>(ADMIN_TODO_BADGE_COUNTS_KEY, {
+        ...computeTodoStats(next.rows),
+        available: next.available,
+    });
+}
+
 export function useAdminTodos(enabled = true) {
     return useQuery({
         queryKey: TODOS_KEY,
         queryFn: fetchAdminTodos,
         enabled,
-        staleTime: 60_000,
     });
 }
 
 export function useAdminTodoStats(enabled = true) {
-    const query = useAdminTodos(enabled);
-    const stats = useMemo(() => computeTodoStats(query.data?.rows ?? []), [query.data?.rows]);
+    const query = useQuery({
+        queryKey: ADMIN_TODO_BADGE_COUNTS_KEY,
+        queryFn: () => fetchAdminTodoBadgeCounts(),
+        enabled,
+    });
+    const data = query.data;
     return {
-        ...stats,
-        available: query.data?.available ?? true,
+        openCount: data?.openCount ?? 0,
+        inProgressCount: data?.inProgressCount ?? 0,
+        overdueCount: data?.overdueCount ?? 0,
+        dueTodayCount: data?.dueTodayCount ?? 0,
+        urgentCount: data?.urgentCount ?? 0,
+        pinnedCount: data?.pinnedCount ?? 0,
+        doneCount: data?.doneCount ?? 0,
+        available: data?.available ?? true,
         isLoading: query.isLoading,
     };
 }
@@ -277,10 +348,12 @@ export function useCreateTodo() {
         },
         onSuccess: created => {
             markLocalTodoWrite(created.id);
-            queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
+            const next = queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
                 prev ? { available: true, rows: [created, ...prev.rows.filter(r => r.id !== created.id)] } : { available: true, rows: [created] },
             );
+            syncBadgeCountsFromTodos(queryClient, next);
             queryClient.invalidateQueries({ queryKey: TODOS_KEY });
+            queryClient.invalidateQueries({ queryKey: ADMIN_TODO_BADGE_COUNTS_KEY });
         },
     });
 }
@@ -339,7 +412,7 @@ export function useUpdateTodo() {
             const previous = queryClient.getQueryData<AdminTodosResult>(TODOS_KEY);
             if (previous) {
                 const nowIso = new Date().toISOString();
-                queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, {
+                const next: AdminTodosResult = {
                     ...previous,
                     rows: previous.rows.map(row => {
                         if (row.id !== id) return row;
@@ -363,20 +436,27 @@ export function useUpdateTodo() {
                             updated_at: nowIso,
                         };
                     }),
-                });
+                };
+                queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, next);
+                syncBadgeCountsFromTodos(queryClient, next);
             }
             return { previous };
         },
         onError: (_err, _vars, context) => {
-            if (context?.previous) queryClient.setQueryData(TODOS_KEY, context.previous);
+            if (context?.previous) {
+                queryClient.setQueryData(TODOS_KEY, context.previous);
+                syncBadgeCountsFromTodos(queryClient, context.previous);
+            }
         },
         onSuccess: updated => {
-            queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
+            const next = queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
                 prev ? { ...prev, rows: prev.rows.map(r => (r.id === updated.id ? updated : r)) } : { available: true, rows: [updated] },
             );
+            syncBadgeCountsFromTodos(queryClient, next);
         },
         onSettled: () => {
             queryClient.invalidateQueries({ queryKey: TODOS_KEY });
+            queryClient.invalidateQueries({ queryKey: ADMIN_TODO_BADGE_COUNTS_KEY });
         },
     });
 }
@@ -394,18 +474,24 @@ export function useDeleteTodo() {
             await queryClient.cancelQueries({ queryKey: TODOS_KEY });
             const previous = queryClient.getQueryData<AdminTodosResult>(TODOS_KEY);
             if (previous) {
-                queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, {
+                const next: AdminTodosResult = {
                     ...previous,
                     rows: previous.rows.filter(r => r.id !== id),
-                });
+                };
+                queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, next);
+                syncBadgeCountsFromTodos(queryClient, next);
             }
             return { previous };
         },
         onError: (_err, _id, context) => {
-            if (context?.previous) queryClient.setQueryData(TODOS_KEY, context.previous);
+            if (context?.previous) {
+                queryClient.setQueryData(TODOS_KEY, context.previous);
+                syncBadgeCountsFromTodos(queryClient, context.previous);
+            }
         },
         onSettled: () => {
             queryClient.invalidateQueries({ queryKey: TODOS_KEY });
+            queryClient.invalidateQueries({ queryKey: ADMIN_TODO_BADGE_COUNTS_KEY });
         },
     });
 }
@@ -422,10 +508,12 @@ export function useClearCompletedTodos() {
         },
         onSuccess: (_count, ids) => {
             const idSet = new Set(ids);
-            queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
+            const next = queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
                 prev ? { ...prev, rows: prev.rows.filter(r => !idSet.has(r.id)) } : prev,
             );
+            syncBadgeCountsFromTodos(queryClient, next);
             queryClient.invalidateQueries({ queryKey: TODOS_KEY });
+            queryClient.invalidateQueries({ queryKey: ADMIN_TODO_BADGE_COUNTS_KEY });
         },
     });
 }
@@ -447,7 +535,6 @@ export function useTodoComments(todoId: string | null | undefined) {
             }
             return (data ?? []) as AdminTodoComment[];
         },
-        staleTime: 30_000,
     });
 }
 
@@ -548,8 +635,10 @@ interface RealtimeTodoCommentPayloadRow {
 }
 
 /**
- * Listens on Supabase Realtime for tasks assigned to the current admin by another
- * admin and for new comments on tasks the current admin owns or is assigned to.
+ * Listens via the shared root `global_sync` Realtime channel (falling back to a
+ * dedicated channel only when mounted standalone in isolation) for tasks assigned
+ * to the current admin by another admin and for new comments on tasks the current
+ * admin owns or is assigned to.
  *
  * Mount once at the admin App shell level (`useTodoRealtimeNotifier(isAdmin)`).
  */
@@ -559,6 +648,7 @@ export function useTodoRealtimeNotifier(
 ) {
     const user = useOptionalAuth()?.user ?? null;
     const queryClient = useQueryClient();
+    const globalActive = useSyncExternalStore(subscribeGlobalRealtimeOwner, isGlobalRealtimeActive);
     const notifiedKeysRef = useRef<Set<string>>(new Set());
     const onOpenTodoRef = useRef(onOpenTodo);
 
@@ -633,6 +723,95 @@ export function useTodoRealtimeNotifier(
             }
         };
 
+        const handleTodoInsert = (row: RealtimeTodoPayloadRow | undefined) => {
+            if (!row?.id || row.assignee_id !== userId) return;
+            if (row.created_by === userId || isRecentLocalTodoWrite(row.id)) return;
+            notifyAssigned(row.id, row.title, row.created_by);
+        };
+
+        const handleTodoUpdate = (
+            row: RealtimeTodoPayloadRow | undefined,
+            oldRow: Partial<RealtimeTodoPayloadRow> | undefined,
+        ) => {
+            if (!row?.id) return;
+            if (row.assignee_id !== userId) {
+                notifiedKeysRef.current.delete(`assign:${row.id}`);
+                return;
+            }
+            if (isRecentLocalTodoWrite(row.id)) return;
+            const cached = queryClient
+                .getQueryData<AdminTodosResult>(TODOS_KEY)
+                ?.rows.find(t => t.id === row.id);
+            if (cached && cached.assignee_id === userId) return;
+            if (!cached && (oldRow?.assignee_id === userId || row.created_by === userId)) return;
+            notifyAssigned(row.id, row.title);
+        };
+
+        const handleCommentInsert = (comment: RealtimeTodoCommentPayloadRow | undefined) => {
+            if (!comment?.id || !comment?.todo_id) return;
+            if (comment.created_by === userId) return;
+            const cached = queryClient
+                .getQueryData<AdminTodosResult>(TODOS_KEY)
+                ?.rows.find(t => t.id === comment.todo_id);
+            if (!cached || (cached.assignee_id !== userId && cached.created_by !== userId)) return;
+            if (!rememberKey(`comment:${comment.id}`)) return;
+            const actor = lookupAdminName(comment.created_by);
+            const title = cached.title.trim() || 'a task';
+            const preview = (comment.body ?? '').trim().slice(0, 80);
+            pushNotificationEvent({
+                id: `todo-comment-${comment.id}`,
+                kind: 'todo_comment',
+                title: `Comment on "${title}"`,
+                body: preview ? `${actor}: ${preview}` : `${actor} left a comment`,
+                navTab: 'todos',
+                navState: { todoId: cached.id },
+            });
+            toast.info(`${actor} commented on "${title}"`, {
+                action: {
+                    label: 'Open',
+                    kind: 'navigate',
+                    onClick: () => openTodo(cached.id),
+                },
+            });
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+                const notif = showNotification(`New comment on "${title}"`, {
+                    body: preview ? `${actor}: ${preview}` : `${actor} left a comment`,
+                    icon: '/icon-192.png',
+                    tag: `todo-comment-${comment.id}`,
+                });
+                if (notif) {
+                    notif.onclick = () => {
+                        window.focus();
+                        openTodo(cached.id);
+                    };
+                }
+            }
+        };
+
+        if (globalActive) {
+            const unsubTodos = subscribeGlobalRealtimeTable('admin_todos', payload => {
+                const ev = (payload.eventType ?? '').toUpperCase();
+                if (ev === 'INSERT') {
+                    handleTodoInsert(payload.new as RealtimeTodoPayloadRow | undefined);
+                } else if (ev === 'UPDATE') {
+                    handleTodoUpdate(
+                        payload.new as RealtimeTodoPayloadRow | undefined,
+                        payload.old as Partial<RealtimeTodoPayloadRow> | undefined,
+                    );
+                }
+            });
+            const unsubComments = subscribeGlobalRealtimeTable('admin_todo_comments', payload => {
+                const ev = (payload.eventType ?? '').toUpperCase();
+                if (ev === 'INSERT') {
+                    handleCommentInsert(payload.new as RealtimeTodoCommentPayloadRow | undefined);
+                }
+            });
+            return () => {
+                unsubTodos();
+                unsubComments();
+            };
+        }
+
         return subscribeWithRetry(
             () =>
                 supabase
@@ -640,79 +819,19 @@ export function useTodoRealtimeNotifier(
                     .on<RealtimeTodoPayloadRow>(
                         'postgres_changes',
                         { event: 'INSERT', schema: 'public', table: 'admin_todos' },
-                        payload => {
-                            const row = payload.new;
-                            if (!row?.id || row.assignee_id !== userId) return;
-                            if (row.created_by === userId || isRecentLocalTodoWrite(row.id)) return;
-                            notifyAssigned(row.id, row.title, row.created_by);
-                        },
+                        payload => handleTodoInsert(payload.new),
                     )
                     .on<RealtimeTodoPayloadRow>(
                         'postgres_changes',
                         { event: 'UPDATE', schema: 'public', table: 'admin_todos' },
-                        payload => {
-                            const row = payload.new;
-                            if (!row?.id) return;
-                            if (row.assignee_id !== userId) {
-                                notifiedKeysRef.current.delete(`assign:${row.id}`);
-                                return;
-                            }
-                            if (isRecentLocalTodoWrite(row.id)) return;
-                            const cached = queryClient
-                                .getQueryData<AdminTodosResult>(TODOS_KEY)
-                                ?.rows.find(t => t.id === row.id);
-                            if (cached && cached.assignee_id === userId) return;
-                            const oldRow = payload.old as Partial<RealtimeTodoPayloadRow> | undefined;
-                            if (!cached && (oldRow?.assignee_id === userId || row.created_by === userId)) return;
-                            notifyAssigned(row.id, row.title);
-                        },
+                        payload => handleTodoUpdate(payload.new, payload.old as Partial<RealtimeTodoPayloadRow> | undefined),
                     )
                     .on<RealtimeTodoCommentPayloadRow>(
                         'postgres_changes',
                         { event: 'INSERT', schema: 'public', table: 'admin_todo_comments' },
-                        payload => {
-                            const comment = payload.new;
-                            if (!comment?.id || !comment?.todo_id) return;
-                            if (comment.created_by === userId) return;
-                            const cached = queryClient
-                                .getQueryData<AdminTodosResult>(TODOS_KEY)
-                                ?.rows.find(t => t.id === comment.todo_id);
-                            if (!cached || (cached.assignee_id !== userId && cached.created_by !== userId)) return;
-                            if (!rememberKey(`comment:${comment.id}`)) return;
-                            const actor = lookupAdminName(comment.created_by);
-                            const title = cached.title.trim() || 'a task';
-                            const preview = (comment.body ?? '').trim().slice(0, 80);
-                            pushNotificationEvent({
-                                id: `todo-comment-${comment.id}`,
-                                kind: 'todo_comment',
-                                title: `Comment on "${title}"`,
-                                body: preview ? `${actor}: ${preview}` : `${actor} left a comment`,
-                                navTab: 'todos',
-                                navState: { todoId: cached.id },
-                            });
-                            toast.info(`${actor} commented on "${title}"`, {
-                                action: {
-                                    label: 'Open',
-                                    kind: 'navigate',
-                                    onClick: () => openTodo(cached.id),
-                                },
-                            });
-                            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-                                const notif = showNotification(`New comment on "${title}"`, {
-                                    body: preview ? `${actor}: ${preview}` : `${actor} left a comment`,
-                                    icon: '/icon-192.png',
-                                    tag: `todo-comment-${comment.id}`,
-                                });
-                                if (notif) {
-                                    notif.onclick = () => {
-                                        window.focus();
-                                        openTodo(cached.id);
-                                    };
-                                }
-                            }
-                        },
+                        payload => handleCommentInsert(payload.new),
                     ),
             'todo_realtime_notifier',
         );
-    }, [enabled, user?.id, queryClient]);
+    }, [enabled, user?.id, queryClient, globalActive]);
 }

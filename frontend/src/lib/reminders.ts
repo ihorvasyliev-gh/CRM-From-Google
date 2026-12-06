@@ -77,13 +77,11 @@ export function useSentReminders(enabled = true) {
     const { data: weekKeys = [] } = useQuery({
         queryKey: SENT_REMINDER_QUERY_KEYS.week,
         queryFn: () => fetchSentReminderKeys('week'),
-        staleTime: 30_000,
         enabled,
     });
     const { data: dayBeforeKeys = [] } = useQuery({
         queryKey: SENT_REMINDER_QUERY_KEYS.dayBefore,
         queryFn: () => fetchSentReminderKeys('dayBefore'),
-        staleTime: 30_000,
         enabled,
     });
 

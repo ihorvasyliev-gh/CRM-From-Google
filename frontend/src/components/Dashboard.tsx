@@ -162,7 +162,7 @@ export default function Dashboard({
     const handleAddStudent = () => (onAddStudent ? onAddStudent() : onNavigate?.('students'));
     const handleAddEnrollment = () => (onAddEnrollment ? onAddEnrollment() : onNavigate?.('enrollments'));
 
-    // Stats counts — staleTime 30s
+    // Stats counts — kept fresh by realtime sync (inherits 5-minute default staleTime)
     const {
         data: stats = NO_STATS,
         isLoading: statsLoading,
@@ -170,7 +170,6 @@ export default function Dashboard({
     } = useQuery({
         queryKey: ['dashboard_stats'],
         queryFn: fetchDashboardStats,
-        staleTime: 30_000,
     });
 
     // Reuse the global ['enrollments'] cache, kept live by realtime sync (so the default
@@ -194,7 +193,6 @@ export default function Dashboard({
     const { data: syncRunsData, dataUpdatedAt: syncRunsUpdatedAt } = useQuery({
         queryKey: SYNC_RUNS_QUERY_KEY,
         queryFn: () => fetchRecentSyncRuns(),
-        staleTime: 60_000,
     });
     useEffect(() => {
         if (syncRunsUpdatedAt) setSyncNowMs(syncRunsUpdatedAt);

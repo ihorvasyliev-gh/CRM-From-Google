@@ -27,7 +27,6 @@ export default function QuickTodoModal({ open, seed, onClose, onNavigate }: Quic
         queryKey: ['courses'],
         queryFn: fetchCourses,
         enabled: open,
-        staleTime: 60_000,
     });
     const activeCourses = useMemo(() => allCourses.filter(c => !c.archived_at), [allCourses]);
     const { profiles } = useAdminProfiles(open);

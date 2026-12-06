@@ -64,14 +64,12 @@ export default function StudentDocumentModal({ open, student, enrollment, onClos
         queryKey: ['doc_templates'],
         queryFn: fetchDocumentTemplates,
         enabled: open,
-        staleTime: 60_000,
     });
 
     const { data: variables = [] } = useQuery({
         queryKey: ['doc_custom_vars'],
         queryFn: fetchTemplateVariables,
         enabled: open,
-        staleTime: 60_000,
     });
 
     const cachedCourses = queryClient.getQueryData<Course[]>(['courses']);

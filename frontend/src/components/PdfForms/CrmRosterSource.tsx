@@ -79,7 +79,6 @@ export default function CrmRosterSource({ role, onLoadSheet, activeSheetName }: 
         queryKey: ['courses'],
         queryFn: fetchCourses,
         enabled: role === 'admin',
-        staleTime: 60_000,
     });
     const viewerCoursesQuery = useViewerCourses(role === 'viewer');
 
@@ -103,7 +102,6 @@ export default function CrmRosterSource({ role, onLoadSheet, activeSheetName }: 
     const rosterQuery = useQuery<NormalizedRow[]>({
         queryKey: ['pdf_forms_crm_roster', role, courseId],
         enabled: Boolean(courseId),
-        staleTime: 30_000,
         queryFn: async () => {
             if (!courseId) return [];
             if (role === 'admin') {

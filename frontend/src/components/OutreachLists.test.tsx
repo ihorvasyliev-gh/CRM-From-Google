@@ -35,6 +35,14 @@ const mockDb = vi.hoisted(() => ({
 vi.mock('../lib/supabase', () => ({
     supabase: {
         rpc: vi.fn((fn: string, params: Record<string, unknown>) => {
+            if (fn === 'get_outreach_contacts') {
+                return {
+                    range: vi.fn(async (from: number, to: number) => {
+                        if (from === 0) mockDb.fetchContactsCount += 1;
+                        return { data: mockDb.contacts.slice(from, to + 1), error: null };
+                    }),
+                };
+            }
             mockDb.rpcCalls.push({ fn, params });
             return Promise.resolve({ data: null, error: null });
         }),

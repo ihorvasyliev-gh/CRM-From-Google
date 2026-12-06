@@ -10,7 +10,7 @@ import { useNetworkSyncStatus, type NetworkSyncStatus } from '../hooks/useNetwor
 const NetworkStatusContext = createContext<NetworkSyncStatus | null>(null);
 
 export function NetworkStatusProvider({ children }: { children: ReactNode }) {
-    const status = useNetworkSyncStatus();
+    const status = useNetworkSyncStatus({ useGlobalChannel: true });
     return <NetworkStatusContext.Provider value={status}>{children}</NetworkStatusContext.Provider>;
 }
 

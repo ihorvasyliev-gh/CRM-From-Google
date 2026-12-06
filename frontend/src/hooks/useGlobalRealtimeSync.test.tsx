@@ -3,6 +3,12 @@ import { renderHook, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import { useGlobalRealtimeSync } from './useGlobalRealtimeSync';
+import {
+    getGlobalRealtimeStatus,
+    isGlobalRealtimeActive,
+    subscribeGlobalRealtimeTable,
+    type RealtimeTablePayload,
+} from '../lib/realtimeBus';
 import { supabase } from '../lib/supabase';
 
 type Handler = (payload: unknown) => void;
@@ -74,6 +80,7 @@ function setup() {
 describe('useGlobalRealtimeSync', () => {
     beforeEach(() => {
         vi.useFakeTimers();
+        for (const k of Object.keys(handlers)) delete handlers[k];
         patchCachedEnrollments.mockReset().mockResolvedValue(true);
         syncCachedEnrollments.mockReset().mockResolvedValue(true);
         updateCachedRelations.mockReset();
@@ -106,20 +113,33 @@ describe('useGlobalRealtimeSync', () => {
         );
     });
 
-    it('invalidates sessions, reminders, templates, and opt-outs on realtime events', () => {
+    it('subscribes to active CRM tables and drops rarely-changed template tables from global_sync', () => {
         const { invalidatedKeys } = setup();
+
+        // 8 rarely-changed template/settings tables are intentionally excluded from global_sync
+        for (const dropped of [
+            'document_templates',
+            'attendance_templates',
+            'label_templates',
+            'sicap_templates',
+            'template_variables',
+            'document_settings',
+            'certificate_templates',
+            'pdf_form_templates',
+        ]) {
+            expect(handlers[dropped]).toBeUndefined();
+        }
 
         act(() => {
             handlers.invite_dates({ eventType: 'UPDATE' });
             handlers.email_opt_outs({ eventType: 'INSERT' });
-            handlers.pdf_form_templates({ eventType: 'UPDATE' });
-            handlers.certificate_templates({ eventType: 'UPDATE' });
+            handlers.cheque_requisitions({ eventType: 'UPDATE' });
         });
         act(() => { vi.advanceTimersByTime(250); });
 
         expect(invalidatedKeys()).toEqual(expect.arrayContaining([
             'course_sessions', 'reminders_sent', 'reminders_tomorrow_sent',
-            'email_opt_outs', 'pdf_form_templates', 'certificate_templates',
+            'email_opt_outs', 'cheque_requisitions', 'cheque_suppliers_summary',
         ]));
     });
 
@@ -342,7 +362,7 @@ describe('useGlobalRealtimeSync', () => {
         expect(fullReloads()).toBe(1);
     });
 
-    it('invalidates admin_todos and admin_todo_comments caches on realtime events', () => {
+    it('invalidates admin_todos, admin_todo_badge_counts, and admin_todo_comments caches on realtime events', () => {
         const { invalidatedKeys } = setup();
 
         act(() => {
@@ -351,6 +371,93 @@ describe('useGlobalRealtimeSync', () => {
             vi.advanceTimersByTime(250);
         });
 
-        expect(invalidatedKeys().sort()).toEqual(['admin_todo_comments', 'admin_todos']);
+        expect(invalidatedKeys().sort()).toEqual(['admin_todo_badge_counts', 'admin_todo_comments', 'admin_todos']);
+    });
+
+    it('skips outcomes_graduates and pending_completions invalidation on routine enrollment edits', async () => {
+        const { invalidatedKeys } = setup();
+
+        act(() => {
+            handlers.enrollments({
+                eventType: 'UPDATE',
+                new: { id: 'e-1', status: 'requested', notes: 'Updated note', completion_request_status: 'none' },
+                old: { id: 'e-1' },
+            });
+        });
+        await act(async () => { vi.advanceTimersByTime(250); });
+
+        const keys = invalidatedKeys();
+        expect(keys).toContain('dashboard_stats');
+        expect(keys).not.toContain('outcomes_graduates');
+        expect(keys).not.toContain('pending_completions');
+    });
+
+    it('invalidates outcomes_graduates and pending_completions on completion and approval request updates', async () => {
+        const { invalidate, invalidatedKeys } = setup();
+
+        act(() => {
+            handlers.enrollments({
+                eventType: 'UPDATE',
+                new: { id: 'e-1', status: 'confirmed', completion_request_status: 'pending' },
+                old: { id: 'e-1' },
+            });
+        });
+        await act(async () => { vi.advanceTimersByTime(250); });
+
+        expect(invalidatedKeys()).toContain('pending_completions');
+        expect(invalidatedKeys()).not.toContain('outcomes_graduates');
+
+        invalidate.mockClear();
+
+        act(() => {
+            handlers.enrollments({
+                eventType: 'UPDATE',
+                new: { id: 'e-2', status: 'completed', completion_request_status: 'none' },
+                old: { id: 'e-2' },
+            });
+        });
+        await act(async () => { vi.advanceTimersByTime(250); });
+
+        expect(invalidatedKeys()).toContain('outcomes_graduates');
+        expect(invalidatedKeys()).toContain('pending_completions');
+    });
+
+    it('preserves immutable doc_tpl_bytes binary caches during resyncAll', async () => {
+        const { queryClient, invalidate } = setup();
+        act(() => { vi.advanceTimersByTime(11 * 60_000); });
+        queryClient.setQueryData(['doc_tpl_bytes', 'welcome.docx'], new ArrayBuffer(8));
+        queryClient.setQueryData(['students', ''], []);
+
+        await act(async () => {
+            wake.cb?.('visibility');
+            vi.advanceTimersByTime(300);
+        });
+
+        const { predicate } = invalidate.mock.calls.find(([filters]) => filters?.predicate)![0]!;
+        const reloaded = queryClient.getQueryCache().getAll().filter(q => predicate!(q)).map(q => q.queryKey);
+        expect(reloaded).toEqual([['students', '']]);
+    });
+
+    it('publishes owner state, channel status, and table payloads onto realtimeBus', () => {
+        expect(isGlobalRealtimeActive()).toBe(false);
+        const received: RealtimeTablePayload[] = [];
+        const unsub = subscribeGlobalRealtimeTable('enrollments', p => received.push(p));
+
+        const { unmount } = setup();
+        expect(isGlobalRealtimeActive()).toBe(true);
+
+        act(() => { channelStatus.cb?.('SUBSCRIBED'); });
+        expect(getGlobalRealtimeStatus()).toBe('SUBSCRIBED');
+
+        act(() => {
+            handlers.enrollments({ eventType: 'UPDATE', new: { id: 'e-9', status: 'confirmed' } });
+        });
+        expect(received).toHaveLength(1);
+        expect(received[0].new?.id).toBe('e-9');
+
+        unsub();
+        unmount();
+        expect(isGlobalRealtimeActive()).toBe(false);
+        expect(getGlobalRealtimeStatus()).toBe('IDLE');
     });
 });

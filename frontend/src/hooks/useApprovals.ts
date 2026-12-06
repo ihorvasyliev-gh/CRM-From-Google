@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { getGlobalRealtimeStatus } from '../lib/realtimeBus';
 import { PendingCompletionRequest } from '../lib/types';
 import { refreshCachedEnrollments } from '../lib/enrollmentCache';
 
@@ -20,9 +21,10 @@ export function usePendingApprovalsList(enabled: boolean = true) {
             return (data || []) as PendingCompletionRequest[];
         },
         enabled,
-        // Requests are enrollment columns: realtime refreshes the list as they come
-        // (useGlobalRealtimeSync); this is only a fallback
-        refetchInterval: 5 * 60_000,
+        // Requests are enrollment columns: global_sync Realtime pushes updates live;
+        // only fall back to periodic polling when Realtime is not subscribed.
+        refetchInterval: () => (getGlobalRealtimeStatus() === 'SUBSCRIBED' ? false : 5 * 60_000),
+        refetchIntervalInBackground: false,
     });
 }
 

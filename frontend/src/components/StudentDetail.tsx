@@ -326,7 +326,6 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         queryKey: ['email_opt_outs'],
         queryFn: listEmailOptOutsSafe,
         enabled: open,
-        staleTime: 60_000,
     });
     const isOptedOut = useMemo(() => {
         const norm = normalizeEmail(student.email);
@@ -352,7 +351,6 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
             }
         },
         enabled: open,
-        staleTime: 30_000,
     });
 
     const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -407,7 +405,6 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
             if (error) throw error;
             return (data || []) as unknown as Enrollment[];
         },
-        staleTime: 10_000,
     });
 
     const flagCourses = useMemo(() => {
@@ -433,7 +430,6 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
             return (data?.[0] ?? null) as EmploymentStatusRow | null;
         },
         enabled: open,
-        staleTime: 10_000,
     });
 
     const trackingStatus: 'not_contacted' | 'pending' | 'responded' = outcomeRow?.status ?? 'not_contacted';

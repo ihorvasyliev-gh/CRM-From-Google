@@ -16,8 +16,8 @@ import { CHART, axisProps, gridProps, tooltipCursor, clickedRow } from '../ui/ch
 import { tableWrapCls, tableCls, theadCls, thCls, tbodyCls, trCls, tdCls } from '../ui/styles';
 import type { EnrollmentWithRelations } from '../../lib/documentUtils';
 import { cleanVariant, type EmploymentStatusRow, type EnrollmentStatus } from '../../lib/types';
-import { computeOutcomeStats, hasOutcomeAnswer } from '../../lib/employmentTypes';
-import { fetchOutreachContactsFn, fetchOutreachListsFn } from '../../hooks/useOutreach';
+import { hasOutcomeAnswer } from '../../lib/employmentTypes';
+import { fetchOutreachListsSummaryFn } from '../../hooks/useOutreach';
 import { formatDisplayDate } from '../../lib/dateUtils';
 import { normalizeCorkAddress } from './analyticsUtils';
 import { ageGroup, ageOn, completedIn, normalizeFieldOfWork, registeredIn, type Insights, type Share } from './insights';
@@ -987,18 +987,7 @@ function ExternalListsSummaryCard() {
     const { data: summaries = [], isLoading, error } = useQuery({
         queryKey: ['analytics_external_lists_summary_v1'],
         enabled: expanded,
-        queryFn: async () => {
-            const lists = await fetchOutreachListsFn();
-            const results = await Promise.all(
-                lists.map(async list => {
-                    const contacts = await fetchOutreachContactsFn(list.id);
-                    const stats = computeOutcomeStats(contacts.map(c => ({ tracking_status: c.status, is_working: c.is_working })));
-                    const inCrmCount = contacts.filter(c => c.in_crm).length;
-                    return { id: list.id, name: list.name, stats, inCrmCount };
-                }),
-            );
-            return results;
-        },
+        queryFn: fetchOutreachListsSummaryFn,
     });
 
     return (

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
+import { getGlobalRealtimeStatus } from '../../lib/realtimeBus';
 import { sessionFromRow } from '../../lib/courseSessions';
 import type { ViewerCourse, ViewerUpcomingCourse } from '../../lib/types';
 
@@ -26,7 +27,6 @@ export function useViewerCourses(enabled = true) {
                 pending_approval_count: Number(c.pending_approval_count || 0),
             }));
         },
-        staleTime: 60_000,
     });
 }
 
@@ -66,8 +66,9 @@ export function useViewerUpcoming() {
                 })
                 .filter(s => s.confirmed_count + s.pending_count + s.completed_count > 0);
         },
-        staleTime: 60_000,
-        refetchInterval: 60_000,
+        // Kept fresh via global_sync Realtime (enrollments, courses, invite_dates); only poll when Realtime is offline
+        refetchInterval: () => (getGlobalRealtimeStatus() === 'SUBSCRIBED' ? false : 60_000),
+        refetchIntervalInBackground: false,
     });
 }
 

@@ -70,7 +70,6 @@ export default function WordConverter({ admin, onOpenDocumentsTemplates }: WordC
         queryKey: ['courses'],
         queryFn: fetchCourses,
         enabled: admin && saveModalOpen,
-        staleTime: 60_000,
     });
     const activeCourses = useMemo(
         () => (coursesQuery.data ?? []).filter(c => !c.archived_at).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })),

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import {
     useAdminTodos,
+    useAdminTodoStats,
     useCreateTodo,
     useUpdateTodo,
     useDeleteTodo,
@@ -12,6 +13,7 @@ import {
     ADMIN_PROFILES_KEY,
     type AdminTodosResult,
 } from './useTodos';
+import { acquireGlobalRealtimeOwner, emitGlobalRealtimeTable } from '../lib/realtimeBus';
 import { supabase } from '../lib/supabase';
 import { subscribeToasts, type ToastData } from '../lib/toast';
 import type { AdminProfile, AdminTodo } from '../lib/todos';
@@ -504,6 +506,109 @@ describe('useTodos hooks', () => {
             });
 
             expect(toasts).toHaveLength(0);
+        });
+
+        it('reuses the shared global_sync realtimeBus without opening a duplicate channel when global_sync is active', () => {
+            const releaseGlobal = acquireGlobalRealtimeOwner();
+            const queryClient = makeQueryClient();
+            queryClient.setQueryData<AdminProfile[]>(ADMIN_PROFILES_KEY, [
+                { id: 'admin-other', email: 'mary@example.ie', full_name: "Mary O'Connor" },
+            ]);
+            const onOpenTodo = vi.fn();
+
+            const { unmount } = renderHook(() => useTodoRealtimeNotifier(true, onOpenTodo), {
+                wrapper: createWrapper(queryClient),
+            });
+
+            expect(mockChannel).not.toHaveBeenCalled();
+
+            act(() => {
+                emitGlobalRealtimeTable('admin_todos', {
+                    eventType: 'INSERT',
+                    new: {
+                        id: 'bus-todo-1',
+                        title: 'Book training room',
+                        assignee_id: 'admin-self',
+                        created_by: 'admin-other',
+                    },
+                });
+            });
+
+            expect(toasts).toHaveLength(1);
+            expect(toasts[0].message).toBe('Mary O\'Connor assigned you "Book training room"');
+
+            unmount();
+            releaseGlobal();
+        });
+    });
+
+    describe('useAdminTodoStats', () => {
+        it('uses lightweight get_admin_todo_badge_counts RPC without reading admin_todos rows', async () => {
+            vi.mocked(supabase.rpc).mockResolvedValueOnce({
+                data: [
+                    {
+                        open_count: 5,
+                        in_progress_count: 2,
+                        overdue_count: 1,
+                        due_today_count: 2,
+                        urgent_count: 1,
+                        pinned_count: 1,
+                        done_count: 9,
+                    },
+                ],
+                error: null,
+            } as never);
+            const queryClient = makeQueryClient();
+
+            const { result } = renderHook(() => useAdminTodoStats(true), {
+                wrapper: createWrapper(queryClient),
+            });
+
+            await waitFor(() => expect(result.current.isLoading).toBe(false));
+            expect(supabase.rpc).toHaveBeenCalledWith(
+                'get_admin_todo_badge_counts',
+                expect.objectContaining({ p_today: expect.any(String) }),
+            );
+            expect(mockFrom).not.toHaveBeenCalled();
+            expect(result.current).toMatchObject({
+                openCount: 5,
+                inProgressCount: 2,
+                overdueCount: 1,
+                dueTodayCount: 2,
+                urgentCount: 1,
+                pinnedCount: 1,
+                doneCount: 9,
+                available: true,
+            });
+        });
+
+        it('falls back to fetchAdminTodos when get_admin_todo_badge_counts RPC is missing (PGRST202)', async () => {
+            vi.mocked(supabase.rpc).mockResolvedValueOnce({
+                data: null,
+                error: { code: 'PGRST202', message: 'Could not find the function public.get_admin_todo_badge_counts' },
+            } as never);
+            mockSelectPage({
+                data: [
+                    makeRawRow({ id: 't-1', status: 'open', priority: 'urgent', is_pinned: true, due_date: '2020-01-01' }),
+                    makeRawRow({ id: 't-2', status: 'done', priority: 'normal', is_pinned: false, due_date: null }),
+                ],
+                error: null,
+            });
+            const queryClient = makeQueryClient();
+
+            const { result } = renderHook(() => useAdminTodoStats(true), {
+                wrapper: createWrapper(queryClient),
+            });
+
+            await waitFor(() => expect(result.current.openCount).toBe(1));
+            expect(result.current).toMatchObject({
+                openCount: 1,
+                overdueCount: 1,
+                urgentCount: 1,
+                pinnedCount: 1,
+                doneCount: 1,
+                available: true,
+            });
         });
     });
 });

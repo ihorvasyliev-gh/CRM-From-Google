@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
     CHEQUE_REQ_KEY,
     fetchChequeReqHistory,
+    fetchChequeSuppliersSummary,
     useResetSupplierMemory,
     useSaveChequeReq,
     useUpdateChequeReqStatus,
@@ -16,6 +17,7 @@ import { EMPTY_FORM, EMPTY_META, type SavedChequeReq } from '../lib/chequeReq/ty
 vi.mock('../lib/supabase', () => ({
     supabase: {
         from: vi.fn(),
+        rpc: vi.fn(),
     },
 }));
 
@@ -547,5 +549,65 @@ describe('useResetSupplierMemory', () => {
         expect(updated[0].id).toBe('r-direct');
         expect(updated[0].meta).toMatchObject({ invoiceNumber: 'INV-DIRECT', places: {} });
         expect(invalidate).toHaveBeenCalledWith({ queryKey: CHEQUE_REQ_KEY });
+    });
+});
+
+describe('fetchChequeSuppliersSummary', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('uses lightweight get_cheque_suppliers_summary RPC when migration 110 is applied', async () => {
+        vi.mocked(supabase.rpc).mockResolvedValueOnce({
+            data: [
+                {
+                    supplier_key: 'acme training ltd',
+                    name: 'Acme Training Ltd',
+                    vat: 'IE1234567A',
+                    email: 'billing@acme.ie',
+                    phone: '021 555 0100',
+                    req_count: 4,
+                },
+            ],
+            error: null,
+        } as never);
+
+        const result = await fetchChequeSuppliersSummary();
+
+        expect(supabase.rpc).toHaveBeenCalledWith('get_cheque_suppliers_summary');
+        expect(supabase.from).not.toHaveBeenCalled();
+        expect(result).toEqual([
+            {
+                key: 'acme training ltd',
+                name: 'Acme Training Ltd',
+                vat: 'IE1234567A',
+                email: 'billing@acme.ie',
+                phone: '021 555 0100',
+                count: 4,
+            },
+        ]);
+    });
+
+    it('falls back to fetchChequeReqHistory + suppliersSummary when RPC is missing (PGRST202)', async () => {
+        vi.mocked(supabase.rpc).mockResolvedValueOnce({
+            data: null,
+            error: { code: 'PGRST202', message: 'Could not find the function public.get_cheque_suppliers_summary' },
+        } as never);
+
+        const range = vi.fn().mockResolvedValueOnce({
+            data: [makeSavedRow({ id: 'r-1', supplier_name: 'Fallback Supplies' })],
+            error: null,
+        });
+        const orderId = vi.fn().mockReturnValue({ range });
+        const orderCreated = vi.fn().mockReturnValue({ order: orderId });
+        const select = vi.fn().mockReturnValue({ order: orderCreated });
+        vi.mocked(supabase.from).mockReturnValue({ select } as never);
+
+        const result = await fetchChequeSuppliersSummary();
+
+        expect(supabase.from).toHaveBeenCalledWith('cheque_requisitions');
+        expect(result).toHaveLength(1);
+        expect(result[0].name).toBe('Fallback Supplies');
+        expect(result[0].count).toBe(1);
     });
 });
