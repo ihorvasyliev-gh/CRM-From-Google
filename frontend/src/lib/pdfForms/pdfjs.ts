@@ -57,10 +57,13 @@ function applyToBox(m: Matrix, minX: number, minY: number, maxX: number, maxY: n
     return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
 }
 
-/** Bounding boxes of painted (filled or stroked) paths: table borders and shaded cells */
-async function pageRects(pdfjs: PdfJs, page: Awaited<ReturnType<PDFDocumentProxy['getPage']>>, pageIndex: number): Promise<RawRect[]> {
+export type PdfOperatorList = { fnArray: number[]; argsArray: unknown[] };
+type PdfPageProxy = Awaited<ReturnType<PDFDocumentProxy['getPage']>>;
+type PdfTextContent = Awaited<ReturnType<PdfPageProxy['getTextContent']>>;
+
+/** Bounding boxes of painted (filled or stroked) paths from an already-fetched operator list */
+export function rectsFromOperators(pdfjs: Pick<PdfJs, 'OPS'>, ops: PdfOperatorList, pageIndex: number): RawRect[] {
     const { OPS } = pdfjs;
-    const ops = await page.getOperatorList();
     const rects: RawRect[] = [];
     const stack: Matrix[] = [];
     let ctm: Matrix = [1, 0, 0, 1, 0, 0];
@@ -81,6 +84,17 @@ async function pageRects(pdfjs: PdfJs, page: Awaited<ReturnType<PDFDocumentProxy
     return rects;
 }
 
+/** Convert pdf.js text content items into normalized RawTextItem entries relative to (x0, y0). */
+export function textItemsFromContent(content: PdfTextContent, pageIndex: number, x0: number, y0: number): RawTextItem[] {
+    const items: RawTextItem[] = [];
+    for (const item of content.items) {
+        if (!('str' in item) || !item.str) continue;
+        const t = item.transform as number[];
+        items.push({ page: pageIndex, str: item.str, x: t[4] - x0, y: t[5] - y0, w: item.width, h: Math.hypot(t[2], t[3]) || item.height });
+    }
+    return items;
+}
+
 export async function extractLayout(doc: PDFDocumentProxy): Promise<PdfLayout> {
     return layoutFromDoc(await loadPdfJs(), doc);
 }
@@ -93,13 +107,9 @@ async function layoutFromDoc(pdfjs: PdfJs, doc: PDFDocumentProxy): Promise<PdfLa
         const page = await doc.getPage(p + 1);
         const [x0, y0, x1, y1] = page.view;
         pages.push({ w: x1 - x0, h: y1 - y0 });
-        const content = await page.getTextContent();
-        for (const item of content.items) {
-            if (!('str' in item) || !item.str) continue;
-            const t = item.transform as number[];
-            items.push({ page: p, str: item.str, x: t[4] - x0, y: t[5] - y0, w: item.width, h: Math.hypot(t[2], t[3]) || item.height });
-        }
-        for (const r of await pageRects(pdfjs, page, p)) rects.push({ ...r, x: r.x - x0, y: r.y - y0 });
+        const [content, ops] = await Promise.all([page.getTextContent(), page.getOperatorList()]);
+        items.push(...textItemsFromContent(content, p, x0, y0));
+        for (const r of rectsFromOperators(pdfjs, ops, p)) rects.push({ ...r, x: r.x - x0, y: r.y - y0 });
         page.cleanup();
     }
     return buildLayout(pages, items, rects);

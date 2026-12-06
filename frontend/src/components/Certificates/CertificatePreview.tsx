@@ -21,6 +21,11 @@ function canvasUrl(canvas: HTMLCanvasElement): Promise<string> {
     return new Promise((resolve, reject) => canvas.toBlob(b => (b ? resolve(URL.createObjectURL(b)) : reject(new Error('No picture'))), 'image/png'));
 }
 
+function releaseCanvas(canvas: HTMLCanvasElement): void {
+    canvas.width = 0;
+    canvas.height = 0;
+}
+
 function printImageUrls(urls: string[]) {
     if (urls.length === 0) return;
     const iframe = document.createElement('iframe');
@@ -32,21 +37,33 @@ function printImageUrls(urls: string[]) {
     iframe.style.border = '0';
     document.body.appendChild(iframe);
     const doc = iframe.contentDocument;
-    if (!doc) {
+    const win = iframe.contentWindow;
+    if (!doc || !win) {
         iframe.remove();
         return;
     }
     doc.open();
     doc.write(`<!doctype html><html><head><style>@page{margin:0}body{margin:0;padding:0}img{display:block;width:100%;height:auto;page-break-after:always}img:last-child{page-break-after:auto}</style></head><body>${urls.map(u => `<img src="${u}" />`).join('')}</body></html>`);
     doc.close();
-    const cleanup = () => setTimeout(() => iframe.remove(), 500);
+    let cleaned = false;
+    const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        win.removeEventListener('afterprint', cleanup);
+        window.removeEventListener('afterprint', cleanup);
+        clearTimeout(fallbackTimer);
+        iframe.remove();
+    };
+    // Remove on afterprint (with 60s safety net if a browser never fires afterprint)
+    const fallbackTimer = setTimeout(cleanup, 60_000);
+    win.addEventListener('afterprint', cleanup);
+    window.addEventListener('afterprint', cleanup);
     const images = Array.from(doc.images);
     Promise.all(
         images.map(img => (img.complete ? Promise.resolve() : new Promise<void>(res => { img.onload = () => res(); img.onerror = () => res(); }))),
     ).then(() => {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-        cleanup();
+        win.focus();
+        win.print();
     });
 }
 
@@ -66,29 +83,41 @@ export default function CertificatePreview({ template, people }: Props) {
     const key = JSON.stringify(data ?? {});
     // The pictures on show, let go of once replaced or the page closes
     const shownUrls = useRef<string[]>([]);
+    // Serialize drawDocxPages runs and skip superseded intermediate jobs
+    const drawChainRef = useRef<Promise<void>>(Promise.resolve());
+    const latestJobRef = useRef(0);
     useEffect(() => () => shownUrls.current.forEach(u => URL.revokeObjectURL(u)), []);
 
     useEffect(() => {
         let live = true;
+        const jobId = ++latestJobRef.current;
         setDrawing(true);
-        const timer = setTimeout(async () => {
-            try {
-                const values = Object.fromEntries(Object.entries(JSON.parse(key) as Record<string, string>).map(([k, v]) => [k, v || `{${k}}`]));
-                const drawn = await drawDocxPages(await fillTemplate(template, values), PREVIEW_DPI);
-                const urls = await Promise.all(drawn.map(p => canvasUrl(p.canvas)));
-                if (!live) {
-                    urls.forEach(u => URL.revokeObjectURL(u));
-                    return;
+        const timer = setTimeout(() => {
+            drawChainRef.current = drawChainRef.current.then(async () => {
+                // Skip stale queued jobs superseded by newer edits
+                if (!live || jobId !== latestJobRef.current) return;
+                let drawn: Awaited<ReturnType<typeof drawDocxPages>> = [];
+                try {
+                    const values = Object.fromEntries(Object.entries(JSON.parse(key) as Record<string, string>).map(([k, v]) => [k, v || `{${k}}`]));
+                    drawn = await drawDocxPages(await fillTemplate(template, values), PREVIEW_DPI);
+                    const urls = await Promise.all(drawn.map(p => canvasUrl(p.canvas)));
+                    if (!live || jobId !== latestJobRef.current) {
+                        urls.forEach(u => URL.revokeObjectURL(u));
+                        return;
+                    }
+                    shownUrls.current.forEach(u => URL.revokeObjectURL(u));
+                    shownUrls.current = urls;
+                    setPages(urls);
+                    setFailed(null);
+                } catch (err) {
+                    if (live && jobId === latestJobRef.current) {
+                        setFailed(err instanceof Error ? err.message : String(err));
+                    }
+                } finally {
+                    for (const p of drawn) releaseCanvas(p.canvas);
+                    if (live && jobId === latestJobRef.current) setDrawing(false);
                 }
-                shownUrls.current.forEach(u => URL.revokeObjectURL(u));
-                shownUrls.current = urls;
-                setPages(urls);
-                setFailed(null);
-            } catch (err) {
-                if (live) setFailed(err instanceof Error ? err.message : String(err));
-            } finally {
-                if (live) setDrawing(false);
-            }
+            });
         }, REDRAW_AFTER_MS);
         return () => {
             live = false;

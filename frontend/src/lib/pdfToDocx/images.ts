@@ -59,23 +59,32 @@ export function pageImage(objs: { get: (id: string, cb?: (data: unknown) => void
 }
 
 /** Encode a decoded image as PNG in the browser (canvas) */
-export async function imageToPng(img: DecodedImage): Promise<Uint8Array | null> {
+export async function imageToPng(img: DecodedImage, opts?: { closeBitmap?: boolean }): Promise<Uint8Array | null> {
     const { width, height } = img;
-    if (!width || !height) return null;
+    if (!width || !height) {
+        if (opts?.closeBitmap) img.bitmap?.close();
+        return null;
+    }
     const canvas: HTMLCanvasElement | OffscreenCanvas =
         typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, height) : Object.assign(document.createElement('canvas'), { width, height });
-    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-    if (!ctx) return null;
-    if (img.bitmap) {
-        ctx.drawImage(img.bitmap, 0, 0);
-    } else {
-        const rgba = toRgba(img);
-        if (!rgba) return null;
-        ctx.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+    try {
+        const ctx = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+        if (!ctx) return null;
+        if (img.bitmap) {
+            ctx.drawImage(img.bitmap, 0, 0);
+        } else {
+            const rgba = toRgba(img);
+            if (!rgba) return null;
+            ctx.putImageData(new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+        }
+        const blob =
+            'convertToBlob' in canvas
+                ? await canvas.convertToBlob({ type: 'image/png' })
+                : await new Promise<Blob | null>(resolve => (canvas as HTMLCanvasElement).toBlob(resolve, 'image/png'));
+        return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+        if (opts?.closeBitmap) img.bitmap?.close();
     }
-    const blob =
-        'convertToBlob' in canvas
-            ? await canvas.convertToBlob({ type: 'image/png' })
-            : await new Promise<Blob | null>(resolve => (canvas as HTMLCanvasElement).toBlob(resolve, 'image/png'));
-    return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
 }

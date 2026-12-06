@@ -120,6 +120,19 @@ describe('FormFiller', () => {
         const { files } = await generateForms(await blankTemplate(), fields, DEFAULT_SETTINGS, [plan('Anna', 'Anna.pdf')], { separate: true, combined: true, baseName: 'CO form' });
         expect(files.map(f => f.name)).toEqual(['Anna.pdf']);
     });
+
+    it('rejects immediately with AbortError when cancelled before start', async () => {
+        const controller = new AbortController();
+        controller.abort();
+        await expect(
+            generateForms(await blankTemplate(), fields, DEFAULT_SETTINGS, [plan('Anna', 'Anna.pdf')], {
+                separate: true,
+                combined: false,
+                baseName: 'CO form',
+                signal: controller.signal,
+            }),
+        ).rejects.toMatchObject({ name: 'AbortError' });
+    });
 });
 
 describe('ruled boxes', () => {

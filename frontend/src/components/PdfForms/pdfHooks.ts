@@ -60,21 +60,44 @@ export function usePdfDocument(bytes: Uint8Array | null, withLayout = true): { p
     return { pdf: state.pdf, loading: state.loading, error: state.error };
 }
 
+const RESIZE_DEBOUNCE_MS = 120;
+
 /**
  * Width of an element that may mount later (e.g. inside a dialog or after an upload step):
- * attach the returned callback as its `ref`.
+ * attach the returned callback as its `ref`. Measures immediately on mount, then debounces
+ * resize ticks (~120 ms) using `entry.contentRect.width` to avoid per-pixel PDF re-renders.
  */
 export function useElementWidth<T extends HTMLElement>(): [(el: T | null) => void, number] {
     const [el, setEl] = useState<T | null>(null);
     const [width, setWidth] = useState(0);
     useEffect(() => {
         if (!el) return;
-        const update = () => setWidth(el.clientWidth);
-        update();
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        let lastWidth = Math.round(el.clientWidth);
+        setWidth(lastWidth);
         if (typeof ResizeObserver === 'undefined') return;
-        const ro = new ResizeObserver(update);
+        const ro = new ResizeObserver(entries => {
+            const raw = entries[0]?.contentRect?.width ?? el.clientWidth;
+            const next = Math.round(raw);
+            if (next === lastWidth) return;
+            // First non-zero measurement (e.g. hidden -> visible tab/dialog) applies immediately
+            if (lastWidth === 0 && next > 0) {
+                lastWidth = next;
+                setWidth(next);
+                return;
+            }
+            if (timer !== null) clearTimeout(timer);
+            timer = setTimeout(() => {
+                timer = null;
+                lastWidth = next;
+                setWidth(next);
+            }, RESIZE_DEBOUNCE_MS);
+        });
         ro.observe(el);
-        return () => ro.disconnect();
+        return () => {
+            if (timer !== null) clearTimeout(timer);
+            ro.disconnect();
+        };
     }, [el]);
     return [setEl, width];
 }

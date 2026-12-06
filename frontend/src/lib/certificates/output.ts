@@ -4,6 +4,7 @@
 
 import { fillTemplate, fillTemplateForAll, loadDocxLibs, safeFileName } from '../documentRender';
 import { loadChunk } from '../deployRecovery';
+import { yieldToMain } from '../yieldToMain';
 import { drawDocxPages } from './pages';
 
 /** One person's certificate: its values and the file name it goes by (no extension) */
@@ -73,6 +74,7 @@ export async function makeWord(
         files.push({ name: `${person.fileBase}.docx`, bytes: await fillTemplate(template, person.data) });
         checkAborted(signal);
         onProgress?.(i + 1, people.length);
+        if (i + 1 < people.length) await yieldToMain();
     }
     return oneOrZip(files, DOCX, base);
 }
@@ -105,19 +107,26 @@ export async function makePdf(
         checkAborted(signal);
         const pdf = together ?? (await lib.PDFDocument.create());
         const pages = await drawDocxPages(await fillTemplate(template, person.data), PDF_DPI);
-        checkAborted(signal);
-        for (const page of pages) {
+        try {
             checkAborted(signal);
-            const image = await pdf.embedJpg(await canvasJpeg(page.canvas));
-            pdf.addPage([page.width, page.height]).drawImage(image, { x: 0, y: 0, width: page.width, height: page.height });
-            // Let go of the picture: a big group would hold every page in memory
-            page.canvas.width = page.canvas.height = 0;
+            for (const page of pages) {
+                checkAborted(signal);
+                const image = await pdf.embedJpg(await canvasJpeg(page.canvas));
+                pdf.addPage([page.width, page.height]).drawImage(image, { x: 0, y: 0, width: page.width, height: page.height });
+                // Let go of the picture: a big group would hold every page in memory
+                page.canvas.width = page.canvas.height = 0;
+            }
+        } finally {
+            for (const p of pages) {
+                if (p.canvas.width || p.canvas.height) p.canvas.width = p.canvas.height = 0;
+            }
         }
         if (!together) {
             pdf.setTitle(person.fileBase.replace(/_/g, ' '));
             files.push({ name: `${person.fileBase}.pdf`, bytes: await pdf.save() });
         }
         onProgress?.(i + 1, people.length);
+        if (i + 1 < people.length) await yieldToMain();
     }
     checkAborted(signal);
     if (together) {

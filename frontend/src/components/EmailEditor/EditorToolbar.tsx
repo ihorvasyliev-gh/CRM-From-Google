@@ -198,30 +198,31 @@ export default function EditorToolbar({ editor, textStyle }: { editor: Editor; t
         selector: ({ editor: e }) => {
             const ts = e.getAttributes('textStyle');
             const block = e.isActive('heading', { level: 1 }) ? 'h1' : e.isActive('heading', { level: 2 }) ? 'h2' : e.isActive('heading', { level: 3 }) ? 'h3' : 'p';
-            return {
-                bold: e.isActive('bold'),
-                italic: e.isActive('italic'),
-                underline: e.isActive('underline'),
-                strike: e.isActive('strike'),
-                block,
-                fontFamily: (ts.fontFamily as string) || '',
-                fontSize: (ts.fontSize as string) || '',
-                color: (ts.color as string) || '',
-                background: (ts.backgroundColor as string) || '',
-                align: (['center', 'right', 'justify'] as const).find(a => e.isActive({ textAlign: a })) || 'left',
-                lineHeight: ((block === 'p' ? e.getAttributes('paragraph') : e.getAttributes('heading')).lineHeight as string) || '',
-                bulletList: e.isActive('bulletList'),
-                orderedList: e.isActive('orderedList'),
-                inList: e.isActive('listItem'),
-                blockquote: e.isActive('blockquote'),
-                link: e.isActive('link'),
-                href: (e.getAttributes('link').href as string) || '',
-                inTable: e.isActive('table'),
-                canUndo: e.can().undo(),
-                canRedo: e.can().redo(),
-                canMerge: e.can().mergeCells(),
-                canSplit: e.can().splitCell(),
-            };
+                const inTable = e.isActive('table');
+                return {
+                    bold: e.isActive('bold'),
+                    italic: e.isActive('italic'),
+                    underline: e.isActive('underline'),
+                    strike: e.isActive('strike'),
+                    block,
+                    fontFamily: (ts.fontFamily as string) || '',
+                    fontSize: (ts.fontSize as string) || '',
+                    color: (ts.color as string) || '',
+                    background: (ts.backgroundColor as string) || '',
+                    align: (['center', 'right', 'justify'] as const).find(a => e.isActive({ textAlign: a })) || 'left',
+                    lineHeight: ((block === 'p' ? e.getAttributes('paragraph') : e.getAttributes('heading')).lineHeight as string) || '',
+                    bulletList: e.isActive('bulletList'),
+                    orderedList: e.isActive('orderedList'),
+                    inList: e.isActive('listItem'),
+                    blockquote: e.isActive('blockquote'),
+                    link: e.isActive('link'),
+                    href: (e.getAttributes('link').href as string) || '',
+                    inTable,
+                    canUndo: e.can().undo(),
+                    canRedo: e.can().redo(),
+                    canMerge: inTable && e.can().mergeCells(),
+                    canSplit: inTable && e.can().splitCell(),
+                };
         },
     });
 

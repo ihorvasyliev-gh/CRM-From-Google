@@ -74,4 +74,22 @@ describe('EmailEditor', () => {
         expect(container.querySelector('.email-editor-content')?.textContent).toBe('Two');
         expect(onChange).not.toHaveBeenCalled();
     });
+
+    it('updates TagHighlight decorations incrementally when tags are added or edited', () => {
+        const onChange = vi.fn();
+        const ref = createRef<EmailEditorHandle>();
+        const { container } = render(
+            <EmailEditor
+                ref={ref}
+                value="<p>Hi {studentName},</p><p>Second paragraph</p>"
+                onChange={onChange}
+                textStyle={DEFAULT_EMAIL_STYLE}
+            />,
+        );
+        const tagTexts = () => Array.from(container.querySelectorAll('.email-tag')).map(el => el.textContent);
+        expect(tagTexts()).toEqual(['{studentName}']);
+
+        act(() => ref.current!.insertTag('{courseDate}'));
+        expect(tagTexts()).toEqual(['{studentName}', '{courseDate}']);
+    });
 });

@@ -38,9 +38,9 @@ interface TemplateEditorProps {
 }
 
 type Drag =
-    | { kind: 'move'; id: string; dx: number; dy: number; moved: boolean }
-    | { kind: 'resize'; id: string }
-    | { kind: 'draw'; page: number; x0: number; y0: number; x1: number; y1: number };
+    | { kind: 'move'; id: string; box: DOMRect; scale: number; startRect: Rect; dx: number; dy: number; curX: number; curY: number; moved: boolean }
+    | { kind: 'resize'; id: string; box: DOMRect; scale: number; startRect: Rect; curRect: Rect; moved: boolean }
+    | { kind: 'draw'; page: number; box: DOMRect; scale: number; x0: number; y0: number; x1: number; y1: number };
 
 const sameBox = (a: Rect, b: Rect) => a.page === b.page && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
 
@@ -79,7 +79,11 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
     const [showBoxes, setShowBoxes] = useState(true);
     const [showValues, setShowValues] = useState(true);
     const [dirty, setDirty] = useState(false);
-    const [drag, setDrag] = useState<Drag | null>(null);
+    // Pointer drags update DOM directly via rAF (transform/size) and commit once on pointerup
+    const dragRef = useRef<Drag | null>(null);
+    const dragRafRef = useRef<number | null>(null);
+    const fieldElsRef = useRef<Map<string, HTMLDivElement>>(new Map());
+    const drawBoxRef = useRef<HTMLDivElement>(null);
     const [flagged, setFlagged] = useState<Set<string>>(new Set());
     const [revision, setRevision] = useState<{ result: ReanchorResult; bytes: Uint8Array; file: File } | null>(null);
     const [revisionBusy, setRevisionBusy] = useState(false);
@@ -300,37 +304,91 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
     };
 
     const pageHeight = layout?.pages[currentPage]?.h ?? 0;
-    const pointFrom = (e: ReactPointerEvent<HTMLDivElement>, scale: number) => {
-        const box = e.currentTarget.getBoundingClientRect();
-        return { x: (e.clientX - box.left) / scale, y: pageHeight - (e.clientY - box.top) / scale };
-    };
+
+    // Cancel any pending rAF drag paint on unmount
+    useEffect(() => () => {
+        if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+    }, []);
+
+    const clearDragVisuals = useCallback((d: Drag | null) => {
+        if (dragRafRef.current !== null) {
+            cancelAnimationFrame(dragRafRef.current);
+            dragRafRef.current = null;
+        }
+        if (!d) return;
+        if (d.kind === 'move' || d.kind === 'resize') {
+            const el = fieldElsRef.current.get(d.id);
+            if (el) {
+                el.style.transform = '';
+                el.style.willChange = '';
+                if (d.kind === 'resize') {
+                    el.style.width = `${d.startRect.w * d.scale}px`;
+                    el.style.height = `${d.startRect.h * d.scale}px`;
+                }
+            }
+        } else if (drawBoxRef.current) {
+            drawBoxRef.current.style.display = 'none';
+        }
+    }, []);
+
+    const paintDrag = useCallback(() => {
+        dragRafRef.current = null;
+        const d = dragRef.current;
+        if (!d) return;
+        if (d.kind === 'move') {
+            const el = fieldElsRef.current.get(d.id);
+            if (!el) return;
+            const dxPx = (d.curX - d.startRect.x) * d.scale;
+            const dyPx = (d.startRect.y - d.curY) * d.scale;
+            el.style.willChange = 'transform';
+            el.style.transform = `translate3d(${dxPx}px, ${dyPx}px, 0)`;
+        } else if (d.kind === 'resize') {
+            const el = fieldElsRef.current.get(d.id);
+            if (!el) return;
+            el.style.width = `${d.curRect.w * d.scale}px`;
+            el.style.height = `${d.curRect.h * d.scale}px`;
+        } else if (drawBoxRef.current) {
+            const x = Math.min(d.x0, d.x1);
+            const y = Math.min(d.y0, d.y1);
+            const w = Math.abs(d.x1 - d.x0);
+            const h = Math.abs(d.y1 - d.y0);
+            const st = drawBoxRef.current.style;
+            st.display = 'block';
+            st.left = `${x * d.scale}px`;
+            st.top = `${(pageHeight - y - h) * d.scale}px`;
+            st.width = `${w * d.scale}px`;
+            st.height = `${h * d.scale}px`;
+        }
+    }, [pageHeight]);
 
     const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>, scale: number) => {
         if (!layout || e.button !== 0) return;
-        const pt = pointFrom(e, scale);
+        // Cache overlay rect once on pointerdown so pointermove does zero layout reads
+        const box = e.currentTarget.getBoundingClientRect();
+        const pt = { x: (e.clientX - box.left) / scale, y: pageHeight - (e.clientY - box.top) / scale };
         const handle = 8 / scale;
         e.currentTarget.setPointerCapture(e.pointerId);
 
         if (mode === 'draw') {
-            setDrag({ kind: 'draw', page: currentPage, x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y });
+            dragRef.current = { kind: 'draw', page: currentPage, box, scale, x0: pt.x, y0: pt.y, x1: pt.x, y1: pt.y };
             return;
         }
         // Resize handle of the selected text field
         if (selected?.kind === 'text' && selected.rect.page === currentPage) {
             const r = selected.rect;
             if (Math.abs(pt.x - (r.x + r.w)) <= handle && Math.abs(pt.y - r.y) <= handle) {
-                setDrag({ kind: 'resize', id: selected.id });
+                dragRef.current = { kind: 'resize', id: selected.id, box, scale, startRect: r, curRect: r, moved: false };
                 return;
             }
         }
         // Checkboxes: add to / remove from the selected checkbox field, or select their field
-        const box = showBoxes || selected?.kind === 'choice'
+        const boxHit = showBoxes || selected?.kind === 'choice'
             ? layout.checkboxes.find(c => c.rect.page === currentPage && pt.x >= c.rect.x - 2 && pt.x <= c.rect.x + c.rect.w + 2 && pt.y >= c.rect.y - 2 && pt.y <= c.rect.y + c.rect.h + 2)
             : undefined;
-        if (box) {
-            if (selected?.kind === 'choice') toggleBox(selected, box);
+        if (boxHit) {
+            if (selected?.kind === 'choice') toggleBox(selected, boxHit);
             else {
-                const owner = boxOwner(box);
+                const owner = boxOwner(boxHit);
                 setSelectedId(owner?.id ?? null);
                 if (!owner) toast.info('Select a checkbox field (or add one) to use this box.');
             }
@@ -342,46 +400,76 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
             .find(f => pt.x >= f.rect.x && pt.x <= f.rect.x + f.rect.w && pt.y >= f.rect.y && pt.y <= f.rect.y + f.rect.h);
         if (hit) {
             setSelectedId(hit.id);
-            setDrag({ kind: 'move', id: hit.id, dx: pt.x - hit.rect.x, dy: pt.y - hit.rect.y, moved: false });
+            dragRef.current = {
+                kind: 'move',
+                id: hit.id,
+                box,
+                scale,
+                startRect: hit.rect,
+                dx: pt.x - hit.rect.x,
+                dy: pt.y - hit.rect.y,
+                curX: hit.rect.x,
+                curY: hit.rect.y,
+                moved: false,
+            };
             return;
         }
         setSelectedId(null);
     };
 
-    const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>, scale: number) => {
-        if (!drag) return;
-        const pt = pointFrom(e, scale);
-        if (drag.kind === 'draw') {
-            setDrag({ ...drag, x1: pt.x, y1: pt.y });
-            return;
-        }
-        const field = fields.find(f => f.id === drag.id);
-        if (field?.kind !== 'text') return;
-        if (drag.kind === 'move') {
-            if (!drag.moved) setDrag({ ...drag, moved: true });
-            updateField({ ...field, rect: { ...field.rect, x: pt.x - drag.dx, y: pt.y - drag.dy } });
+    const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+        const d = dragRef.current;
+        if (!d) return;
+        const pt = { x: (e.clientX - d.box.left) / d.scale, y: pageHeight - (e.clientY - d.box.top) / d.scale };
+        if (d.kind === 'draw') {
+            d.x1 = pt.x;
+            d.y1 = pt.y;
+        } else if (d.kind === 'move') {
+            d.curX = pt.x - d.dx;
+            d.curY = pt.y - d.dy;
+            d.moved = true;
         } else {
-            const top = field.rect.y + field.rect.h;
-            const w = Math.max(10, pt.x - field.rect.x);
+            const top = d.startRect.y + d.startRect.h;
+            const w = Math.max(10, pt.x - d.startRect.x);
             const y = Math.min(pt.y, top - 6);
-            updateField({ ...field, rect: { ...field.rect, w, y, h: top - y } });
+            d.curRect = { ...d.startRect, w, y, h: top - y };
+            d.moved = true;
+        }
+        if (dragRafRef.current === null) {
+            dragRafRef.current = requestAnimationFrame(paintDrag);
         }
     };
 
+    const onPointerCancel = () => {
+        clearDragVisuals(dragRef.current);
+        dragRef.current = null;
+    };
+
     const onPointerUp = () => {
-        if (drag?.kind === 'draw' && layout) {
-            const w = Math.abs(drag.x1 - drag.x0);
-            const h = Math.abs(drag.y1 - drag.y0);
+        const d = dragRef.current;
+        dragRef.current = null;
+        clearDragVisuals(d);
+        if (!d) return;
+        if (d.kind === 'draw' && layout) {
+            const w = Math.abs(d.x1 - d.x0);
+            const h = Math.abs(d.y1 - d.y0);
             if (w < 4 && h < 4) {
                 // A click: take the table cell under it
-                const cell = cellAt(layout, drag.page, drag.x0, drag.y0);
-                createTextField(cell ? insetCell(cell) : { page: drag.page, x: drag.x0, y: drag.y0 - 7, w: 150, h: 14 });
+                const cell = cellAt(layout, d.page, d.x0, d.y0);
+                createTextField(cell ? insetCell(cell) : { page: d.page, x: d.x0, y: d.y0 - 7, w: 150, h: 14 });
             } else {
-                createTextField({ page: drag.page, x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.max(w, 10), h: Math.max(h, 6) });
+                createTextField({ page: d.page, x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.max(w, 10), h: Math.max(h, 6) });
             }
             setMode('select');
+            return;
         }
-        setDrag(null);
+        if ((d.kind === 'move' || d.kind === 'resize') && d.moved) {
+            const field = fields.find(f => f.id === d.id);
+            if (field?.kind === 'text') {
+                const nextRect = d.kind === 'move' ? { ...d.startRect, x: d.curX, y: d.curY } : d.curRect;
+                updateField({ ...field, rect: nextRect });
+            }
+        }
     };
 
     const duplicateSelected = useCallback(() => {
@@ -524,10 +612,6 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
     const back = () => (dirty ? setConfirmLeave(true) : onBack());
 
     // ─── Render ─────────────────────────────────────────────
-    const drawRect = drag?.kind === 'draw'
-        ? { page: drag.page, x: Math.min(drag.x0, drag.x1), y: Math.min(drag.y0, drag.y1), w: Math.abs(drag.x1 - drag.x0), h: Math.abs(drag.y1 - drag.y0) }
-        : null;
-
     const overlay = (scale: number) => {
         if (!layout) return null;
         const pageBoxes = layout.checkboxes.filter(c => c.rect.page === currentPage);
@@ -536,9 +620,9 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
             <div
                 className={`absolute inset-0 ${mode === 'draw' ? 'cursor-crosshair' : 'cursor-default'} touch-none`}
                 onPointerDown={e => onPointerDown(e, scale)}
-                onPointerMove={e => onPointerMove(e, scale)}
+                onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
-                onPointerCancel={() => setDrag(null)}
+                onPointerCancel={onPointerCancel}
                 data-testid="pdf-overlay"
             >
                 {(showBoxes || selectedChoice) && pageBoxes.map(c => {
@@ -560,6 +644,10 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
                     return (
                         <div
                             key={f.id}
+                            ref={el => {
+                                if (el) fieldElsRef.current.set(f.id, el);
+                                else fieldElsRef.current.delete(f.id);
+                            }}
                             className={`absolute pointer-events-none rounded-[3px] ${isSel ? 'bg-brand-500/15 ring-2 ring-brand-500' : flagged.has(f.id) ? 'bg-amber-400/20 ring-2 ring-amber-500' : 'bg-sky-400/10 ring-1 ring-sky-500/70'}`}
                             style={rectStyle(f.rect, scale, pageHeight)}
                         >
@@ -586,9 +674,7 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
                         ✓
                     </div>
                 ))}
-                {drawRect && drawRect.page === currentPage && (
-                    <div className="absolute pointer-events-none ring-2 ring-brand-500 bg-brand-500/10" style={rectStyle(drawRect, scale, pageHeight)} />
-                )}
+                <div ref={drawBoxRef} style={{ display: 'none' }} className="absolute pointer-events-none ring-2 ring-brand-500 bg-brand-500/10" />
             </div>
         );
     };

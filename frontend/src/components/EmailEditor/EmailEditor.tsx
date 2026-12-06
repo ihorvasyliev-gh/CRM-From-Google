@@ -38,8 +38,10 @@ export default function EmailEditor({ value, onChange, textStyle, variant = 'ema
     const lastHtml = useRef(value);
     const everFocused = useRef(false);
 
+    const extensions = useMemo(() => createEmailExtensions(placeholder), [placeholder]);
+
     const editor = useEditor({
-        extensions: createEmailExtensions(placeholder),
+        extensions,
         content: prepareEditorHtml(value),
         editorProps: {
             attributes: { class: `email-editor-content${variant === 'card' ? ' email-editor-card' : ''}`, role: 'textbox', 'aria-multiline': 'true', 'aria-label': ariaLabel },

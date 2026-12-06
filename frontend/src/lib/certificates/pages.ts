@@ -154,15 +154,28 @@ export function placeAnchors(pages: HTMLElement[], anchors: (Anchor | null)[]): 
         page.style.height = page.style.minHeight;
         page.style.boxSizing = 'border-box';
     }
-    for (const { el, anchor, page, paragraph } of placed) {
+    // Two-pass DOM: cache each page's rect and read all paragraph rects before writing left/top
+    const pageBoxes = new Map<HTMLElement, DOMRect>();
+    const positions = placed.map(({ el, anchor, page, paragraph }) => {
         const css = page.style;
         const [top, right, bottom, left] = [css.paddingTop, css.paddingRight, css.paddingBottom, css.paddingLeft].map(pt);
-        const box = page.getBoundingClientRect();
+        let box = pageBoxes.get(page);
+        if (!box) {
+            box = page.getBoundingClientRect();
+            pageBoxes.set(page, box);
+        }
         const at = paragraph.getBoundingClientRect();
         const textX: Span = [(at.left - box.left) / PX_PER_PT, at.width / PX_PER_PT];
         const textY: Span = [(at.top - box.top) / PX_PER_PT, at.height / PX_PER_PT];
-        el.style.left = `${place(anchor.h, anchor.width, pt(css.width), left, right, textX)}pt`;
-        el.style.top = `${place(anchor.v, anchor.height, pt(css.minHeight), top, bottom, textY)}pt`;
+        return {
+            el,
+            left: `${place(anchor.h, anchor.width, pt(css.width), left, right, textX)}pt`,
+            top: `${place(anchor.v, anchor.height, pt(css.minHeight), top, bottom, textY)}pt`,
+        };
+    });
+    for (const pos of positions) {
+        pos.el.style.left = pos.left;
+        pos.el.style.top = pos.top;
     }
 }
 
@@ -214,10 +227,18 @@ export interface PagePicture {
     canvas: HTMLCanvasElement;
 }
 
+const IDLE_FRAME_MS = 10_000;
 let frame: HTMLIFrameElement | null = null;
+let activeFrameUsers = 0;
+let idleFrameTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** The frame the pages are laid out in: unseen, with nothing of the app's styling */
-function layoutFrame(): Document {
+/** The frame the pages are laid out in: unseen, with nothing of the app's styling. Torn down after 10 s idle. */
+function acquireLayoutFrame(): Document {
+    if (idleFrameTimer !== null) {
+        clearTimeout(idleFrameTimer);
+        idleFrameTimer = null;
+    }
+    activeFrameUsers += 1;
     if (!frame || !frame.isConnected) {
         frame = document.createElement('iframe');
         frame.setAttribute('aria-hidden', 'true');
@@ -230,6 +251,19 @@ function layoutFrame(): Document {
         doc.close();
     }
     return frame.contentDocument!;
+}
+
+function releaseLayoutFrame(): void {
+    activeFrameUsers = Math.max(0, activeFrameUsers - 1);
+    if (activeFrameUsers === 0 && frame) {
+        idleFrameTimer = setTimeout(() => {
+            idleFrameTimer = null;
+            if (activeFrameUsers === 0 && frame) {
+                frame.remove();
+                frame = null;
+            }
+        }, IDLE_FRAME_MS);
+    }
 }
 
 /** Wait for the pictures and fonts of the laid-out pages */
@@ -256,17 +290,28 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     });
 }
 
+async function loadSvgImage(svg: string): Promise<HTMLImageElement> {
+    // Prefer Blob URL (CSP allows img-src blob:) to avoid 3–4× RAM spike from encodeURIComponent(multiMbSvg)
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        const blobUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+        try {
+            return await loadImage(blobUrl);
+        } finally {
+            URL.revokeObjectURL(blobUrl);
+        }
+    }
+    return loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+}
+
 /**
  * A filled certificate (a .docx) as pictures of its pages, `dpi` dots to the inch. Laid out on
  * this device, with the fonts it has.
  */
 export async function drawDocxPages(bytes: ArrayBuffer, dpi = 200): Promise<PagePicture[]> {
     const [{ renderAsync }, prepared] = await Promise.all([loadChunk(() => import('docx-preview')), docxForPreview(bytes)]);
-    const { PizZip } = await loadDocxLibs();
-    const documentXml = new PizZip(prepared.bytes).file('word/document.xml')?.asText() ?? '';
-    const anchors = readAnchors(documentXml);
+    const anchors = readAnchors(prepared.documentXml);
 
-    const doc = layoutFrame();
+    const doc = acquireLayoutFrame();
     const host = doc.createElement('div');
     doc.body.appendChild(host);
     try {
@@ -292,7 +337,7 @@ export async function drawDocxPages(bytes: ArrayBuffer, dpi = 200): Promise<Page
             const cssW = Math.round(width * PX_PER_PT);
             const cssH = Math.round(height * PX_PER_PT);
             const svg = pageSvg(page, styles, cssW, cssH);
-            const img = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+            const img = await loadSvgImage(svg);
             const scale = dpi / 96;
             const canvas = document.createElement('canvas');
             canvas.width = Math.round(cssW * scale);
@@ -306,6 +351,7 @@ export async function drawDocxPages(bytes: ArrayBuffer, dpi = 200): Promise<Page
         return pictures;
     } finally {
         host.remove();
+        releaseLayoutFrame();
     }
 }
 

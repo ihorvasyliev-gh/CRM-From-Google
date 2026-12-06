@@ -510,8 +510,13 @@ export function readOperators(
 type PdfPage = Awaited<ReturnType<import('pdfjs-dist').PDFDocumentProxy['getPage']>>;
 
 /** Everything painted on one page (images are referenced; see images.ts to get their pixels) */
-export async function extractPageGraphics(pdfjs: { OPS: object }, page: PdfPage, pageIndex: number): Promise<PageGraphics> {
-    const ops = await page.getOperatorList();
+export async function extractPageGraphics(
+    pdfjs: { OPS: object },
+    page: PdfPage,
+    pageIndex: number,
+    preloadedOps?: { fnArray: number[]; argsArray: unknown[] },
+): Promise<PageGraphics> {
+    const ops = preloadedOps ?? (await page.getOperatorList());
     const fontFor = (ref: string): FontObject | null => {
         try {
             return page.commonObjs.has(ref) ? (page.commonObjs.get(ref) as FontObject) : null;

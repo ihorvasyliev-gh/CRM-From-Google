@@ -149,12 +149,14 @@ describe('docxForPreview', () => {
         const zip = new PizZip(prepared.bytes);
         expect(zip.file('word/header1.xml')!.asText()).toContain('w:pict');
         expect(zip.file('word/document.xml')!.asText()).toContain('​');
+        expect(prepared.documentXml).toBe(zip.file('word/document.xml')!.asText());
     });
 
     it('has no border or floating tables to fix when the document has none', async () => {
         const prepared = await docxForPreview(wordFile('<w:p><w:r><w:t>Invoice</w:t></w:r></w:p>', `<w:sectPr>${A4}</w:sectPr>`));
         expect(prepared.border).toBeNull();
         expect(prepared.tables).toEqual([]);
+        expect(prepared.documentXml).toContain('Invoice');
     });
 });
 

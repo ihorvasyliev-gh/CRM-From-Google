@@ -4,7 +4,7 @@ import { TextStyle, Color, BackgroundColor, FontFamily, FontSize } from '@tiptap
 import TextAlign from '@tiptap/extension-text-align';
 import { TableKit } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node as PMNode } from '@tiptap/pm/model';
 
@@ -101,16 +101,55 @@ const BlockFormat = Extension.create({
 
 const TAG_RE = /\{[a-zA-Z]+\}/g;
 
-function tagDecorations(doc: PMNode): DecorationSet {
+function decorationsInRange(doc: PMNode, from: number, to: number): Decoration[] {
     const decorations: Decoration[] = [];
-    doc.descendants((node, pos) => {
+    doc.nodesBetween(from, to, (node, pos) => {
         if (!node.isText || !node.text) return;
         for (const m of node.text.matchAll(TAG_RE)) {
             const start = pos + (m.index ?? 0);
             decorations.push(Decoration.inline(start, start + m[0].length, { class: 'email-tag' }));
         }
     });
-    return DecorationSet.create(doc, decorations);
+    return decorations;
+}
+
+function tagDecorations(doc: PMNode): DecorationSet {
+    return DecorationSet.create(doc, decorationsInRange(doc, 0, doc.content.size));
+}
+
+/**
+ * Incrementally updates {placeholder} decorations by mapping untouched ranges and only
+ * rescanning the textblocks affected by the transaction's steps.
+ */
+function updateTagDecorations(tr: Transaction, old: DecorationSet): DecorationSet {
+    if (!tr.docChanged) return old;
+    let next = old.map(tr.mapping, tr.doc);
+    const dirtyBlocks = new Map<number, number>();
+    const docSize = tr.doc.content.size;
+
+    for (let i = 0; i < tr.steps.length; i++) {
+        const stepMap = tr.mapping.maps[i];
+        const rest = tr.mapping.slice(i + 1);
+        stepMap.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+            const from = Math.max(0, Math.min(docSize, rest.map(newStart, -1)));
+            const to = Math.max(from, Math.min(docSize, rest.map(newEnd, 1)));
+            const $from = tr.doc.resolve(from);
+            const $to = tr.doc.resolve(to);
+            const blockStart = $from.depth > 0 ? $from.start($from.depth) : 0;
+            const blockEnd = $to.depth > 0 ? $to.end($to.depth) : docSize;
+            const prevEnd = dirtyBlocks.get(blockStart) ?? blockEnd;
+            dirtyBlocks.set(blockStart, Math.max(prevEnd, blockEnd));
+        });
+    }
+
+    if (dirtyBlocks.size === 0) return next;
+    for (const [from, to] of dirtyBlocks) {
+        const stale = next.find(from, to);
+        if (stale.length) next = next.remove(stale);
+        const fresh = decorationsInRange(tr.doc, from, to);
+        if (fresh.length) next = next.add(tr.doc, fresh);
+    }
+    return next;
 }
 
 /** Highlights {placeholders} so they stand out from the text around them. */
@@ -123,7 +162,7 @@ const TagHighlight = Extension.create({
                 key,
                 state: {
                     init: (_, { doc }) => tagDecorations(doc),
-                    apply: (tr, old) => (tr.docChanged ? tagDecorations(tr.doc) : old),
+                    apply: (tr, old) => updateTagDecorations(tr, old),
                 },
                 props: {
                     decorations: state => key.getState(state),

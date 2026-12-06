@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { evenLighting, ocrItems, ocrPhrases, pageAngle, unlevelRect, type OcrBlock } from './ocr';
+import { evenLighting, ocrItems, ocrPhrases, pageAngle, readScannedPdf, terminateOcrWorker, unlevelRect, type OcrBlock } from './ocr';
 import { extractInvoice } from './extract';
 import { formInvoiceScan, letterheadInvoice, simpleVatInvoice, xeroLikeInvoice } from './testInvoices';
 import type { Phrase } from '../pdfForms/types';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 
 const PAGE = { w: 595, h: 842 };
 /** Pixels per point: a page read at about 300 dpi */
@@ -137,5 +138,24 @@ describe('evenLighting', () => {
         }
         expect(paperMin).toBeGreaterThan(220);
         expect(inkMax).toBeLessThan(60);
+    });
+});
+
+describe('ocrItems precomputed angle & worker lifecycle', () => {
+    it('accepts a precomputed pageAngle and produces identical items', () => {
+        const blocks = asPicture([{ page: 0, x: 120, y: 680, w: 180, h: 10, text: 'Brightway Safety Training' }], 2.25);
+        const angle = pageAngle(blocks);
+        expect(ocrItems(blocks, 0, SCALE, PAGE, angle)).toEqual(ocrItems(blocks, 0, SCALE, PAGE));
+    });
+
+    it('returns empty ScanText for 0-page PDFs and respects AbortSignal in readScannedPdf', async () => {
+        const emptyDoc = { numPages: 0 } as unknown as PDFDocumentProxy;
+        await expect(readScannedPdf(emptyDoc)).resolves.toEqual({ items: [], pageSizes: [], angles: [] });
+
+        const controller = new AbortController();
+        controller.abort();
+        const onePageDoc = { numPages: 1 } as unknown as PDFDocumentProxy;
+        await expect(readScannedPdf(onePageDoc, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+        await expect(terminateOcrWorker()).resolves.toBeUndefined();
     });
 });

@@ -26,7 +26,9 @@ export interface ConvertedPage {
     boxes: PrintedBox[];
 }
 
-export type PngEncoder = (img: DecodedImage) => Promise<Uint8Array | null>;
+export type PngEncoder = (img: DecodedImage, opts?: { closeBitmap?: boolean }) => Promise<Uint8Array | null>;
+
+type PdfPage = Awaited<ReturnType<PDFDocumentProxy['getPage']>>;
 
 /** Rules and cell edges: text on either side of one is not the same line */
 export function dividersOf(shapes: VectorShape[]): Divider[] {
@@ -82,31 +84,45 @@ export function layoutPage(g: PageGraphics): { lines: DocxPageIn['lines']; shape
     };
 }
 
+/** Convert a single already-loaded PDF page (reusing `preloadedOps` when available to avoid a 2nd IPC). */
+export async function convertPage(
+    pdfjs: { OPS: object },
+    page: PdfPage,
+    pageIndex: number,
+    encodePng: PngEncoder,
+    pngCache: Map<string, Uint8Array | null>,
+    preloadedOps?: { fnArray: number[]; argsArray: unknown[] },
+): Promise<ConvertedPage> {
+    const graphics = await extractPageGraphics(pdfjs, page, pageIndex, preloadedOps);
+    const pictures: PictureOut[] = [];
+    for (const placement of graphics.images) {
+        let png: Uint8Array | null;
+        if ('objId' in placement.source) {
+            const id = placement.source.objId;
+            if (!pngCache.has(id)) {
+                const objs = id.startsWith('g_') ? page.commonObjs : page.objs;
+                const img = await pageImage(objs as never, id);
+                // Keep shared page.commonObjs / page.objs bitmaps intact for PdfPage preview; page.cleanup() frees page.objs
+                pngCache.set(id, img ? await encodePng(img) : null);
+            }
+            png = pngCache.get(id) ?? null;
+        } else {
+            // Inline images belong only to this operator list run: safe to close bitmap immediately after PNG encoding
+            png = await encodePng(placement.source.inline as DecodedImage, { closeBitmap: true });
+        }
+        if (png) pictures.push({ placement, png });
+    }
+    const { lines, shapes, boxes } = layoutPage(graphics);
+    return { index: pageIndex, w: graphics.w, h: graphics.h, base: { w: graphics.w, h: graphics.h, lines, shapes, pictures }, boxes };
+}
+
 /** Read every page of an open PDF. `encodePng` turns pdf.js's decoded images into PNG files. */
 export async function convertPdf(doc: PDFDocumentProxy, pdfjs: { OPS: object }, encodePng: PngEncoder, onProgress?: (done: number, total: number) => void): Promise<ConvertedPage[]> {
     const pages: ConvertedPage[] = [];
     const pngCache = new Map<string, Uint8Array | null>();
     for (let p = 0; p < doc.numPages; p++) {
         const page = await doc.getPage(p + 1);
-        const graphics = await extractPageGraphics(pdfjs, page, p);
-        const pictures: PictureOut[] = [];
-        for (const placement of graphics.images) {
-            let png: Uint8Array | null;
-            if ('objId' in placement.source) {
-                const id = placement.source.objId;
-                if (!pngCache.has(id)) {
-                    const objs = id.startsWith('g_') ? page.commonObjs : page.objs;
-                    const img = await pageImage(objs as never, id);
-                    pngCache.set(id, img ? await encodePng(img) : null);
-                }
-                png = pngCache.get(id) ?? null;
-            } else {
-                png = await encodePng(placement.source.inline as DecodedImage);
-            }
-            if (png) pictures.push({ placement, png });
-        }
-        const { lines, shapes, boxes } = layoutPage(graphics);
-        pages.push({ index: p, w: graphics.w, h: graphics.h, base: { w: graphics.w, h: graphics.h, lines, shapes, pictures }, boxes });
+        pages.push(await convertPage(pdfjs, page, p, encodePng, pngCache));
         page.cleanup();
         onProgress?.(p + 1, doc.numPages);
     }

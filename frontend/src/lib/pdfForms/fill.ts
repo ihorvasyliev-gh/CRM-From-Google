@@ -231,6 +231,8 @@ function drawMark(page: PDFPage, rect: Rect, style: TemplateSettings['mark'], li
 
 /** Fills copies of one template PDF. Create once per run; fill() per row. */
 export class FormFiller {
+    private supportedChars: Set<number> | null = null;
+
     private constructor(
         private readonly lib: PdfLib,
         private readonly fontkit: unknown,
@@ -249,7 +251,7 @@ export class FormFiller {
     /** Draw one row's values; `pages[i]` stands for template page i, whose origin is `origins[i]` */
     private drawRow(pages: PDFPage[], origins: { x: number; y: number }[], font: PDFFont, fields: FormField[], values: RowValues, settings: TemplateSettings): string[] {
         const { lib } = this;
-        const supported = new Set(font.getCharacterSet());
+        const supported = (this.supportedChars ??= new Set(font.getCharacterSet()));
         const warnings: string[] = [];
         const at = (rect: Rect): Rect => ({ ...rect, x: rect.x + (origins[rect.page]?.x ?? 0), y: rect.y + (origins[rect.page]?.y ?? 0) });
 
