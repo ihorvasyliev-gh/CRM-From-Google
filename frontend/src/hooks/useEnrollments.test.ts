@@ -83,25 +83,31 @@ describe('fetchAllEnrollments', () => {
     });
 
     it('paginates when the first page is full (1000 records)', async () => {
-        // First page: 1000 records (triggers another fetch)
+        // First page: 1000 records with exact count 1005 (triggers only page 1 — 0 empty tail pages)
         const firstPage = Array.from({ length: 1000 }, (_, i) => makeEnrollmentRecord(`enr-${i}`));
-        // Second page: 5 records (signals end of data)
         const secondPage = Array.from({ length: 5 }, (_, i) => makeEnrollmentRecord(`enr-extra-${i}`));
 
-        const chain1 = mockFromChain(firstPage);
-        const chain2 = mockFromChain(secondPage);
+        const chain1 = {
+            select: vi.fn().mockReturnThis(),
+            order: vi.fn().mockReturnThis(),
+            range: vi.fn().mockResolvedValue({ data: firstPage, count: 1005, error: null }),
+        };
+        const chain2 = {
+            select: vi.fn().mockReturnThis(),
+            order: vi.fn().mockReturnThis(),
+            range: vi.fn().mockResolvedValue({ data: secondPage, count: null, error: null }),
+        };
 
         let callCount = 0;
         (supabase.from as ReturnType<typeof vi.fn>).mockImplementation(() => {
             callCount++;
-            // The first call is the count (a chain that answers no count: not checked)
-            return callCount <= 2 ? chain1 : chain2;
+            return callCount === 1 ? chain1 : chain2;
         });
 
         const result = await fetchAllEnrollments();
         expect(result).toHaveLength(1005);
-        // The count, the first page alone, then the next pages three at a time (the ones after the short page are ignored)
-        expect(supabase.from).toHaveBeenCalledTimes(5);
+        // Page 0 with count: exact (1) + exact remaining page 1 (1) = 2 requests, 0 empty tail pages, 0 separate HEAD count
+        expect(supabase.from).toHaveBeenCalledTimes(2);
     });
 
     it('throws when Supabase returns an error', async () => {
@@ -127,34 +133,109 @@ describe('fetchAllEnrollments, first load', () => {
                 or: vi.fn((filter: string) => { call.or = filter; return chain; }),
                 not: vi.fn((...args: unknown[]) => { call.not = args; return chain; }),
                 order: vi.fn().mockReturnThis(),
-                range: vi.fn(() => Promise.resolve({ data: call.not ? history : current, error: null })),
+                range: vi.fn(() => Promise.resolve({
+                    data: call.not ? history : current,
+                    count: call.not ? history.length : current.length,
+                    error: null,
+                })),
             };
             return chain;
         });
         return calls;
     }
 
-    it('shows the current enrollments first, then adds the rest', async () => {
+    it('shows the current enrollments first, then adds the rest without competing during Phase 1', async () => {
         const client = new QueryClient();
-        const calls = mockParts([makeEnrollmentRecord('enr-current')], [makeEnrollmentRecord('enr-old')]);
+        const events: string[] = [];
+        let resolveCurrent!: () => void;
+        const currentGate = new Promise<void>(resolve => { resolveCurrent = resolve; });
+        const calls: { or?: string; not?: unknown[] }[] = [];
+
+        (supabase.from as ReturnType<typeof vi.fn>).mockImplementation(() => {
+            const call: { or?: string; not?: unknown[] } = {};
+            calls.push(call);
+            const chain = {
+                select: vi.fn().mockReturnThis(),
+                or: vi.fn((filter: string) => { call.or = filter; return chain; }),
+                not: vi.fn((...args: unknown[]) => { call.not = args; return chain; }),
+                order: vi.fn().mockReturnThis(),
+                range: vi.fn(async () => {
+                    if (call.not) {
+                        events.push('history:start');
+                        return { data: [makeEnrollmentRecord('enr-old')], count: 1, error: null };
+                    }
+                    events.push('current:start');
+                    await currentGate;
+                    events.push('current:done');
+                    return { data: [makeEnrollmentRecord('enr-current')], count: 1, error: null };
+                }),
+            };
+            return chain;
+        });
+
         const seen: string[][] = [];
         client.getQueryCache().subscribe(() => {
             const data = client.getQueryData<{ id: string }[]>(['enrollments']);
             if (data && seen[seen.length - 1]?.length !== data.length) seen.push(data.map(e => e.id));
         });
 
-        const rows = await client.fetchQuery({ queryKey: ['enrollments'], queryFn: fetchAllEnrollments });
+        const promise = client.fetchQuery({ queryKey: ['enrollments'], queryFn: fetchAllEnrollments });
+        await Promise.resolve();
 
+        // While Phase 1 (current) is in flight, Phase 2 (history) must NOT have started yet
+        expect(events).toEqual(['current:start']);
+        expect(calls).toHaveLength(1);
+
+        resolveCurrent();
+        const rows = await promise;
+
+        expect(events).toEqual(['current:start', 'current:done', 'history:start']);
         expect(seen[0]).toEqual(['enr-current']);
         expect(rows.map(e => e.id)).toEqual(['enr-current', 'enr-old']);
         expect(isPartialList()).toBe(false);
-        // Both parts at once (and the count). Current: the open statuses, or anything changed lately; the rest: neither
-        expect(calls).toHaveLength(3);
+        // Inline page-0 counts verify both partitions with 0 separate HEAD count query
+        expect(calls).toHaveLength(2);
         const current = calls.find(call => call.or && !call.not)!;
         expect(current.or).toMatch(/^status\.in\.\(requested,invited,confirmed\),updated_at\.gte\.\d{4}-\d{2}-\d{2}$/);
         const rest = calls.find(call => call.not)!;
         expect(rest.not).toEqual(['status', 'in', '(requested,invited,confirmed)']);
         expect(rest.or).toMatch(/^updated_at\.lt\.\d{4}-\d{2}-\d{2},updated_at\.is\.null$/);
+    });
+
+    it('retries only the truncated partition and throws IncompleteEnrollmentListError if persistent', async () => {
+        const client = new QueryClient();
+        const historyRows = Array.from({ length: 1200 }, (_, i) => makeEnrollmentRecord(`hist-${i}`));
+        let historyAttempts = 0;
+
+        (supabase.from as ReturnType<typeof vi.fn>).mockImplementation(() => {
+            let isHistory = false;
+            const chain = {
+                select: vi.fn().mockReturnThis(),
+                or: vi.fn(() => chain),
+                not: vi.fn(() => { isHistory = true; return chain; }),
+                order: vi.fn().mockReturnThis(),
+                range: vi.fn((from: number, to: number) => {
+                    if (!isHistory) {
+                        return Promise.resolve({ data: [makeEnrollmentRecord('cur-1')], count: 1, error: null });
+                    }
+                    if (from === 0) historyAttempts++;
+                    // Simulate JWT renewal dropping page 1 on attempt 1, recovering on attempt 2
+                    if (from > 0 && historyAttempts === 1) {
+                        return Promise.resolve({ data: [], count: null, error: null });
+                    }
+                    return Promise.resolve({
+                        data: historyRows.slice(from, to + 1),
+                        count: from === 0 ? historyRows.length : null,
+                        error: null,
+                    });
+                }),
+            };
+            return chain;
+        });
+
+        const rows = await client.fetchQuery({ queryKey: ['enrollments'], queryFn: fetchAllEnrollments });
+        expect(historyAttempts).toBe(2);
+        expect(rows).toHaveLength(1201);
     });
 
     it('reads everything at once when the list is already cached (a reload)', async () => {

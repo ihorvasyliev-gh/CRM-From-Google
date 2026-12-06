@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
-import { staffNameOf } from '../lib/documentUtils';
+import { staffNameOf } from '../lib/authIdentity';
 import { errorMessage } from '../lib/errors';
 import { showToast } from '../lib/toast';
 import { Button } from './ui/Button';

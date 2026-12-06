@@ -346,14 +346,55 @@ export function useCreateTodo() {
             if (error) throw error;
             return normalizeTodoRow(data as RawTodoRow);
         },
-        onSuccess: created => {
+        onMutate: async (input) => {
+            await queryClient.cancelQueries({ queryKey: TODOS_KEY });
+            const previous = queryClient.getQueryData<AdminTodosResult>(TODOS_KEY);
+            const tempId = `optimistic-todo-${Date.now()}`;
+            if (previous) {
+                const nowIso = new Date().toISOString();
+                const optimistic: AdminTodo = {
+                    id: tempId,
+                    title: input.title.trim(),
+                    description: (input.description ?? '').trim(),
+                    category: input.category ?? 'general',
+                    status: input.status ?? 'open',
+                    priority: input.priority ?? 'normal',
+                    is_pinned: Boolean(input.is_pinned),
+                    due_date: input.due_date || null,
+                    course_id: input.course_id || null,
+                    course_date: input.course_id ? (input.course_date || null) : null,
+                    student_id: input.student_id || null,
+                    checklist: input.checklist ?? [],
+                    assignee_id: input.assignee_id || null,
+                    created_by: user?.id ?? null,
+                    completed_by: null,
+                    completed_at: null,
+                    created_at: nowIso,
+                    updated_at: nowIso,
+                    courses: null,
+                    students: null,
+                    comment_count: 0,
+                };
+                const next: AdminTodosResult = { available: true, rows: [optimistic, ...previous.rows] };
+                queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, next);
+                syncBadgeCountsFromTodos(queryClient, next);
+            }
+            return { previous, tempId };
+        },
+        onError: (_err, _input, context) => {
+            if (context?.previous) {
+                queryClient.setQueryData(TODOS_KEY, context.previous);
+                syncBadgeCountsFromTodos(queryClient, context.previous);
+            }
+        },
+        onSuccess: (created, _input, context) => {
             markLocalTodoWrite(created.id);
-            const next = queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
-                prev ? { available: true, rows: [created, ...prev.rows.filter(r => r.id !== created.id)] } : { available: true, rows: [created] },
-            );
+            const next = queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev => {
+                if (!prev) return { available: true, rows: [created] };
+                const filtered = prev.rows.filter(r => r.id !== created.id && r.id !== context?.tempId);
+                return { available: true, rows: [created, ...filtered] };
+            });
             syncBadgeCountsFromTodos(queryClient, next);
-            queryClient.invalidateQueries({ queryKey: TODOS_KEY });
-            queryClient.invalidateQueries({ queryKey: ADMIN_TODO_BADGE_COUNTS_KEY });
         },
     });
 }
@@ -376,27 +417,58 @@ export interface UpdateTodoInput {
     };
 }
 
+function buildTodoUpdatePayload(patch: UpdateTodoInput['patch'], userId: string | null): Record<string, unknown> {
+    const payload: Record<string, unknown> = { ...patch };
+    if (typeof payload.title === 'string') payload.title = payload.title.trim();
+    if (typeof payload.description === 'string') payload.description = payload.description.trim();
+    if ('course_id' in payload && !payload.course_id) {
+        payload.course_id = null;
+        payload.course_date = null;
+    }
+    if (patch.status === 'done') {
+        payload.completed_by = userId;
+        payload.completed_at = new Date().toISOString();
+    } else if (patch.status === 'open' || patch.status === 'in_progress') {
+        payload.completed_by = null;
+        payload.completed_at = null;
+    }
+    return payload;
+}
+
+function applyTodoPatchLocally(
+    row: AdminTodo,
+    patch: UpdateTodoInput['patch'],
+    userId: string | null,
+    nowIso: string,
+): AdminTodo {
+    const nextStatus = patch.status ?? row.status;
+    return {
+        ...row,
+        ...patch,
+        status: nextStatus,
+        completed_by:
+            patch.status === 'done'
+                ? (userId ?? row.completed_by)
+                : patch.status
+                    ? null
+                    : row.completed_by,
+        completed_at:
+            patch.status === 'done'
+                ? nowIso
+                : patch.status
+                    ? null
+                    : row.completed_at,
+        updated_at: nowIso,
+    };
+}
+
 export function useUpdateTodo() {
     const queryClient = useQueryClient();
     const user = useOptionalAuth()?.user ?? null;
 
     return useMutation({
         mutationFn: async ({ id, patch }: UpdateTodoInput): Promise<AdminTodo> => {
-            const payload: Record<string, unknown> = { ...patch };
-            if (typeof payload.title === 'string') payload.title = payload.title.trim();
-            if (typeof payload.description === 'string') payload.description = payload.description.trim();
-            if ('course_id' in payload && !payload.course_id) {
-                payload.course_id = null;
-                payload.course_date = null;
-            }
-            if (patch.status === 'done') {
-                payload.completed_by = user?.id ?? null;
-                payload.completed_at = new Date().toISOString();
-            } else if (patch.status === 'open' || patch.status === 'in_progress') {
-                payload.completed_by = null;
-                payload.completed_at = null;
-            }
-
+            const payload = buildTodoUpdatePayload(patch, user?.id ?? null);
             const { data, error } = await supabase
                 .from('admin_todos')
                 .update(payload)
@@ -414,28 +486,9 @@ export function useUpdateTodo() {
                 const nowIso = new Date().toISOString();
                 const next: AdminTodosResult = {
                     ...previous,
-                    rows: previous.rows.map(row => {
-                        if (row.id !== id) return row;
-                        const nextStatus = patch.status ?? row.status;
-                        return {
-                            ...row,
-                            ...patch,
-                            status: nextStatus,
-                            completed_by:
-                                patch.status === 'done'
-                                    ? (user?.id ?? row.completed_by)
-                                    : patch.status
-                                        ? null
-                                        : row.completed_by,
-                            completed_at:
-                                patch.status === 'done'
-                                    ? nowIso
-                                    : patch.status
-                                        ? null
-                                        : row.completed_at,
-                            updated_at: nowIso,
-                        };
-                    }),
+                    rows: previous.rows.map(row =>
+                        row.id === id ? applyTodoPatchLocally(row, patch, user?.id ?? null, nowIso) : row,
+                    ),
                 };
                 queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, next);
                 syncBadgeCountsFromTodos(queryClient, next);
@@ -454,9 +507,57 @@ export function useUpdateTodo() {
             );
             syncBadgeCountsFromTodos(queryClient, next);
         },
-        onSettled: () => {
-            queryClient.invalidateQueries({ queryKey: TODOS_KEY });
-            queryClient.invalidateQueries({ queryKey: ADMIN_TODO_BADGE_COUNTS_KEY });
+    });
+}
+
+/** Single-request batched update for bulk To-Do actions (replaces N per-row UPDATE requests). */
+export function useBulkUpdateTodos() {
+    const queryClient = useQueryClient();
+    const user = useOptionalAuth()?.user ?? null;
+
+    return useMutation({
+        mutationFn: async ({ ids, patch }: { ids: string[]; patch: UpdateTodoInput['patch'] }): Promise<AdminTodo[]> => {
+            if (ids.length === 0) return [];
+            const payload = buildTodoUpdatePayload(patch, user?.id ?? null);
+            const { data, error } = await supabase
+                .from('admin_todos')
+                .update(payload)
+                .in('id', ids)
+                .select(TODO_SELECT);
+            if (error) throw error;
+            return ((data ?? []) as RawTodoRow[]).map(normalizeTodoRow);
+        },
+        onMutate: async ({ ids, patch }) => {
+            ids.forEach(markLocalTodoWrite);
+            await queryClient.cancelQueries({ queryKey: TODOS_KEY });
+            const previous = queryClient.getQueryData<AdminTodosResult>(TODOS_KEY);
+            if (previous) {
+                const idSet = new Set(ids);
+                const nowIso = new Date().toISOString();
+                const next: AdminTodosResult = {
+                    ...previous,
+                    rows: previous.rows.map(row =>
+                        idSet.has(row.id) ? applyTodoPatchLocally(row, patch, user?.id ?? null, nowIso) : row,
+                    ),
+                };
+                queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, next);
+                syncBadgeCountsFromTodos(queryClient, next);
+            }
+            return { previous };
+        },
+        onError: (_err, _vars, context) => {
+            if (context?.previous) {
+                queryClient.setQueryData(TODOS_KEY, context.previous);
+                syncBadgeCountsFromTodos(queryClient, context.previous);
+            }
+        },
+        onSuccess: updatedRows => {
+            if (updatedRows.length === 0) return;
+            const byId = new Map(updatedRows.map(r => [r.id, r]));
+            const next = queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
+                prev ? { ...prev, rows: prev.rows.map(r => byId.get(r.id) ?? r) } : { available: true, rows: updatedRows },
+            );
+            syncBadgeCountsFromTodos(queryClient, next);
         },
     });
 }
@@ -489,10 +590,6 @@ export function useDeleteTodo() {
                 syncBadgeCountsFromTodos(queryClient, context.previous);
             }
         },
-        onSettled: () => {
-            queryClient.invalidateQueries({ queryKey: TODOS_KEY });
-            queryClient.invalidateQueries({ queryKey: ADMIN_TODO_BADGE_COUNTS_KEY });
-        },
     });
 }
 
@@ -506,14 +603,25 @@ export function useClearCompletedTodos() {
             if (error) throw error;
             return ids.length;
         },
-        onSuccess: (_count, ids) => {
-            const idSet = new Set(ids);
-            const next = queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
-                prev ? { ...prev, rows: prev.rows.filter(r => !idSet.has(r.id)) } : prev,
-            );
-            syncBadgeCountsFromTodos(queryClient, next);
-            queryClient.invalidateQueries({ queryKey: TODOS_KEY });
-            queryClient.invalidateQueries({ queryKey: ADMIN_TODO_BADGE_COUNTS_KEY });
+        onMutate: async ids => {
+            await queryClient.cancelQueries({ queryKey: TODOS_KEY });
+            const previous = queryClient.getQueryData<AdminTodosResult>(TODOS_KEY);
+            if (previous) {
+                const idSet = new Set(ids);
+                const next: AdminTodosResult = {
+                    ...previous,
+                    rows: previous.rows.filter(r => !idSet.has(r.id)),
+                };
+                queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, next);
+                syncBadgeCountsFromTodos(queryClient, next);
+            }
+            return { previous };
+        },
+        onError: (_err, _ids, context) => {
+            if (context?.previous) {
+                queryClient.setQueryData(TODOS_KEY, context.previous);
+                syncBadgeCountsFromTodos(queryClient, context.previous);
+            }
         },
     });
 }
@@ -556,18 +664,38 @@ export function useAddTodoComment() {
             if (error) throw error;
             return data as AdminTodoComment;
         },
-        onSuccess: (comment, { todoId }) => {
-            queryClient.setQueryData<AdminTodoComment[]>(todoCommentsKey(todoId), prev => [...(prev ?? []), comment]);
+        onMutate: async ({ todoId, body }) => {
+            const key = todoCommentsKey(todoId);
+            await queryClient.cancelQueries({ queryKey: key });
+            const previousComments = queryClient.getQueryData<AdminTodoComment[]>(key);
+            const previousTodos = queryClient.getQueryData<AdminTodosResult>(TODOS_KEY);
+            const tempId = `optimistic-comment-${Date.now()}`;
+            const optimistic: AdminTodoComment = {
+                id: tempId,
+                todo_id: todoId,
+                body: body.trim(),
+                created_by: user?.id ?? null,
+                created_at: new Date().toISOString(),
+            };
+            queryClient.setQueryData<AdminTodoComment[]>(key, prev => [...(prev ?? []), optimistic]);
             queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
                 prev
-                    ? {
-                        ...prev,
-                        rows: prev.rows.map(r => (r.id === todoId ? { ...r, comment_count: r.comment_count + 1 } : r)),
-                    }
+                    ? { ...prev, rows: prev.rows.map(r => (r.id === todoId ? { ...r, comment_count: r.comment_count + 1 } : r)) }
                     : prev,
             );
-            queryClient.invalidateQueries({ queryKey: todoCommentsKey(todoId) });
-            queryClient.invalidateQueries({ queryKey: TODOS_KEY });
+            return { previousComments, previousTodos, tempId, key };
+        },
+        onError: (_err, _vars, context) => {
+            if (context) {
+                if (context.previousComments !== undefined) queryClient.setQueryData(context.key, context.previousComments);
+                if (context.previousTodos !== undefined) queryClient.setQueryData(TODOS_KEY, context.previousTodos);
+            }
+        },
+        onSuccess: (comment, { todoId }, context) => {
+            queryClient.setQueryData<AdminTodoComment[]>(todoCommentsKey(todoId), prev => {
+                const base = (prev ?? []).filter(c => c.id !== context?.tempId && c.id !== comment.id);
+                return [...base, comment];
+            });
         },
     });
 }
@@ -581,18 +709,24 @@ export function useDeleteTodoComment() {
             if (error) throw error;
             return { id, todoId };
         },
-        onSuccess: ({ id, todoId }) => {
-            queryClient.setQueryData<AdminTodoComment[]>(todoCommentsKey(todoId), prev => (prev ?? []).filter(c => c.id !== id));
+        onMutate: async ({ id, todoId }) => {
+            const key = todoCommentsKey(todoId);
+            await queryClient.cancelQueries({ queryKey: key });
+            const previousComments = queryClient.getQueryData<AdminTodoComment[]>(key);
+            const previousTodos = queryClient.getQueryData<AdminTodosResult>(TODOS_KEY);
+            queryClient.setQueryData<AdminTodoComment[]>(key, prev => (prev ?? []).filter(c => c.id !== id));
             queryClient.setQueryData<AdminTodosResult>(TODOS_KEY, prev =>
                 prev
-                    ? {
-                        ...prev,
-                        rows: prev.rows.map(r => (r.id === todoId ? { ...r, comment_count: Math.max(0, r.comment_count - 1) } : r)),
-                    }
+                    ? { ...prev, rows: prev.rows.map(r => (r.id === todoId ? { ...r, comment_count: Math.max(0, r.comment_count - 1) } : r)) }
                     : prev,
             );
-            queryClient.invalidateQueries({ queryKey: todoCommentsKey(todoId) });
-            queryClient.invalidateQueries({ queryKey: TODOS_KEY });
+            return { previousComments, previousTodos, key };
+        },
+        onError: (_err, _vars, context) => {
+            if (context) {
+                if (context.previousComments !== undefined) queryClient.setQueryData(context.key, context.previousComments);
+                if (context.previousTodos !== undefined) queryClient.setQueryData(TODOS_KEY, context.previousTodos);
+            }
         },
     });
 }

@@ -31,10 +31,8 @@
     }
   </style>
   <title>CCP CRM</title>
-  <!-- Applies the saved theme before first paint. An external file, because the CSP forbids inline scripts. -->
-  <script src="/theme-init.js"></script>
-  <!-- Keeps the app loading while a new version is being deployed (see the file) -->
-  <script src="/boot-recovery.js"></script>
+  <!-- Applies saved theme/density before first paint and recovers stale assets across deploys (external file for strict CSP). -->
+  <script src="/boot.js"></script>
 </head>
 
 <body>

@@ -92,7 +92,7 @@ export async function fetchChequeReqHistory(): Promise<ChequeReqHistory> {
         const data = await fetchAllPages<SavedChequeReq>((from, to) =>
             supabase
                 .from('cheque_requisitions')
-                .select('*')
+                .select('*', from === 0 ? { count: 'exact' } : undefined)
                 .order('created_at', { ascending: false })
                 .order('id', { ascending: false })
                 .range(from, to)
@@ -277,8 +277,39 @@ export function useUpdateChequeReqStatus() {
                 }
             }
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY });
+        onMutate: async ({ id, status, chequeNumber, notes }) => {
+            if (status === undefined && chequeNumber === undefined && notes === undefined) return undefined;
+            await queryClient.cancelQueries({ queryKey: CHEQUE_REQ_KEY });
+            const previous = queryClient.getQueryData<ChequeReqHistory>(CHEQUE_REQ_KEY);
+            if (previous) {
+                const trimmedChequeNumber = chequeNumber !== undefined ? chequeNumber.trim() : undefined;
+                queryClient.setQueryData<ChequeReqHistory>(CHEQUE_REQ_KEY, {
+                    ...previous,
+                    rows: previous.rows.map(row => {
+                        if (row.id !== id) return row;
+                        const nextMeta: ChequeReqMeta = {
+                            ...row.meta,
+                            ...(status !== undefined ? { status } : {}),
+                            ...(trimmedChequeNumber !== undefined ? { chequeNumber: trimmedChequeNumber } : {}),
+                            ...(notes !== undefined ? { notes } : {}),
+                        };
+                        return {
+                            ...row,
+                            ...(status !== undefined ? { status } : {}),
+                            ...(trimmedChequeNumber !== undefined ? { cheque_number: trimmedChequeNumber } : {}),
+                            ...(notes !== undefined ? { notes } : {}),
+                            meta: nextMeta,
+                        };
+                    }),
+                });
+            }
+            return { previous };
+        },
+        onError: (_err, _vars, context) => {
+            if (context?.previous) queryClient.setQueryData(CHEQUE_REQ_KEY, context.previous);
+        },
+        onSuccess: (_data, _vars, context) => {
+            if (!context?.previous) queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY });
             queryClient.invalidateQueries({ queryKey: CHEQUE_SUPPLIERS_SUMMARY_KEY });
         },
     });
@@ -362,8 +393,22 @@ export function useDeleteChequeReq() {
             const { error } = await supabase.from('cheque_requisitions').delete().eq('id', id);
             if (error) throw error;
         },
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY });
+        onMutate: async (id: string) => {
+            await queryClient.cancelQueries({ queryKey: CHEQUE_REQ_KEY });
+            const previous = queryClient.getQueryData<ChequeReqHistory>(CHEQUE_REQ_KEY);
+            if (previous) {
+                queryClient.setQueryData<ChequeReqHistory>(CHEQUE_REQ_KEY, {
+                    ...previous,
+                    rows: previous.rows.filter(r => r.id !== id),
+                });
+            }
+            return { previous };
+        },
+        onError: (_err, _id, context) => {
+            if (context?.previous) queryClient.setQueryData(CHEQUE_REQ_KEY, context.previous);
+        },
+        onSuccess: (_data, _id, context) => {
+            if (!context?.previous) queryClient.invalidateQueries({ queryKey: CHEQUE_REQ_KEY });
             queryClient.invalidateQueries({ queryKey: CHEQUE_SUPPLIERS_SUMMARY_KEY });
         },
     });

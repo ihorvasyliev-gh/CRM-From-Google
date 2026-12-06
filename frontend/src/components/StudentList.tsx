@@ -1,16 +1,18 @@
-import { memo, useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { memo, Suspense, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, keepPreviousData, type InfiniteData } from '@tanstack/react-query';
 import { Plus, Edit2, Trash2, ChevronRight, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Users, Phone, MessageSquare, X, Copy } from 'lucide-react';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import StudentModal from './StudentModal';
-import StudentDetail from './StudentDetail';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { isAnyModalOpen } from '../hooks/useModalBehavior';
 import { useStudentFlags } from '../hooks/useStudentFlags';
 import { useIsSmallScreen } from '../hooks/useScreenSize';
 import { usePageVirtualizer } from '../hooks/usePageVirtualizer';
-import EnrollmentModal from './EnrollmentModal';
 import ConfirmDialog from './ConfirmDialog';
+
+const StudentDetail = lazyWithRetry(() => import('./StudentDetail'));
+const EnrollmentModal = lazyWithRetry(() => import('./EnrollmentModal'));
 import { notify, showToast } from '../lib/toast';
 import { Student, StudentFormData, StudentPayload, fullName, getAvatarGradient } from '../lib/types';
 import { useDebounce } from '../hooks/useDebounce';
@@ -1153,19 +1155,21 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
             />
 
             {!onOpenStudentDetail && shownDetail && (
-                <StudentDetail
-                    open={!!detailStudent}
-                    student={shownDetail}
-                    onClose={() => setDetailStudent(null)}
-                    onEdit={openEdit}
-                    onDelete={() => setDeleteTarget(shownDetail)}
-                    onEnroll={openEnrollFromDetail}
-                    onStudentUpdated={patchStudentRow}
-                    onNavigate={onNavigate}
-                    onPrev={standalonePrevStudent ? () => setDetailStudent(standalonePrevStudent) : undefined}
-                    onNext={standaloneNextStudent ? () => setDetailStudent(standaloneNextStudent) : undefined}
-                    navLabel={standaloneDetailIndex >= 0 ? `${standaloneDetailIndex + 1} / ${displayedStudents.length}` : undefined}
-                />
+                <Suspense fallback={null}>
+                    <StudentDetail
+                        open={!!detailStudent}
+                        student={shownDetail}
+                        onClose={() => setDetailStudent(null)}
+                        onEdit={openEdit}
+                        onDelete={() => setDeleteTarget(shownDetail)}
+                        onEnroll={openEnrollFromDetail}
+                        onStudentUpdated={patchStudentRow}
+                        onNavigate={onNavigate}
+                        onPrev={standalonePrevStudent ? () => setDetailStudent(standalonePrevStudent) : undefined}
+                        onNext={standaloneNextStudent ? () => setDetailStudent(standaloneNextStudent) : undefined}
+                        navLabel={standaloneDetailIndex >= 0 ? `${standaloneDetailIndex + 1} / ${displayedStudents.length}` : undefined}
+                    />
+                </Suspense>
             )}
 
             {studentModalMount.mounted && (
@@ -1181,16 +1185,18 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                 />
             )}
             {enrollModalMount.mounted && (
-                <EnrollmentModal
-                    key={enrollModalMount.key}
-                    open={enrollModalOpen}
-                    preselectedStudentId={enrollStudentId}
-                    onSave={() => {
-                        notify({ message: 'Enrollment created', type: 'success' });
-                        if (detailStudent) setDetailStudent({ ...detailStudent });
-                    }}
-                    onClose={() => setEnrollModalOpen(false)}
-                />
+                <Suspense fallback={null}>
+                    <EnrollmentModal
+                        key={enrollModalMount.key}
+                        open={enrollModalOpen}
+                        preselectedStudentId={enrollStudentId}
+                        onSave={() => {
+                            notify({ message: 'Enrollment created', type: 'success' });
+                            if (detailStudent) setDetailStudent({ ...detailStudent });
+                        }}
+                        onClose={() => setEnrollModalOpen(false)}
+                    />
+                </Suspense>
             )}
             {bulkEnrollMount.mounted && (
                 <BulkEnrollModal

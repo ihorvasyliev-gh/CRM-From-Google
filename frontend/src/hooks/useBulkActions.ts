@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import type { EnrollmentRow } from './useEnrollments';
 import type { EnrollmentStatus } from '../lib/types';
 import type { ShowToast } from '../lib/toast';
-import { changeEnrollmentStatus } from '../lib/enrollmentStatus';
+import { changeEnrollmentStatus, linkedRows, statusUpdate } from '../lib/enrollmentStatus';
 import { registerBoardUndo, undoStatusChange, UNDO_TOAST_MS } from '../lib/statusUndo';
 import { cancelListReload, restoreCachedRows } from '../lib/enrollmentCache';
 import { todayISO } from '../lib/dateUtils';
@@ -123,6 +123,28 @@ export function useBulkActions({
             const chosen = enrollments.filter(e => idSet.has(e.id));
             return changeEnrollmentStatus(enrollments, chosen, newStatus, { confirmedDate, sessions });
         },
+        onMutate: async ({ newStatus, confirmedDate, explicitIds }) => {
+            cancelListReload(queryClient);
+            const previousEnrollments = queryClient.getQueryData<EnrollmentRow[]>(['enrollments']);
+            const idSet = explicitIds ? new Set(explicitIds) : selectedIds;
+            const source = previousEnrollments ?? enrollments;
+            const chosen = source.filter(e => idSet.has(e.id));
+            if (chosen.length === 0) return { previousEnrollments, touchedIds: [] as string[] };
+
+            const { alsoUpdate, remove } = linkedRows(source, chosen, newStatus);
+            const toUpdate = [...chosen, ...alsoUpdate];
+            const fieldsById = new Map(
+                toUpdate.map(row => [row.id, statusUpdate(row, newStatus, { confirmedDate, sessions })]),
+            );
+            const removedIds = new Set(remove.map(e => e.id));
+            const touchedIds = [...fieldsById.keys(), ...removedIds];
+
+            setEnrollments(prev => prev
+                .filter(e => !removedIds.has(e.id))
+                .map(e => fieldsById.has(e.id) ? { ...e, ...fieldsById.get(e.id)! } : e),
+            );
+            return { previousEnrollments, touchedIds };
+        },
         onSuccess: ({ updated, removed, removeFailed, undo: undoData }, { newStatus, explicitIds }) => {
             const saved = new Map(updated.map(snap => [snap.id, snap]));
             const removedIds = new Set(removed.map(e => e.id));
@@ -151,8 +173,11 @@ export function useBulkActions({
                 duration: UNDO_TOAST_MS,
             });
         },
-        onError: (err) => {
+        onError: (err, _vars, context) => {
             console.error('Bulk status update failed:', err);
+            if (context?.previousEnrollments && context.touchedIds.length > 0) {
+                restoreCachedRows(queryClient, context.previousEnrollments, context.touchedIds);
+            }
             // Some rows may have been written before the failure: show what the database has
             queryClient.invalidateQueries({ queryKey: ['enrollments'] });
             showToast('Error updating status', 'error');
@@ -194,19 +219,45 @@ export function useBulkActions({
                 if (error) throw error;
                 return { updates: ids.map(id => ({ id, notes: clean })) };
             }
-            // Append mode: preserve existing notes per row
-            const rows = enrollments.filter(e => ids.includes(e.id));
+            // Append mode: group rows that end up with the same note text so all blank-note rows
+            // (typically the vast majority) update in a single `.in('id', groupIds)` statement.
+            const idSet = new Set(ids);
+            const rows = enrollments.filter(e => idSet.has(e.id));
             const updates = rows.map(r => {
                 const existing = r.notes?.trim() || '';
                 const next = existing && clean ? `${existing} · ${clean}` : (clean || existing);
                 return { id: r.id, notes: next };
             });
+            const grouped = new Map<string, string[]>();
+            for (const u of updates) {
+                const bucket = grouped.get(u.notes) ?? [];
+                bucket.push(u.id);
+                grouped.set(u.notes, bucket);
+            }
             const results = await Promise.all(
-                updates.map(u => supabase.from('enrollments').update({ notes: u.notes || null }).eq('id', u.id)),
+                Array.from(grouped.entries()).map(([note, groupIds]) =>
+                    groupIds.length === 1
+                        ? supabase.from('enrollments').update({ notes: note || null }).eq('id', groupIds[0])
+                        : supabase.from('enrollments').update({ notes: note || null }).in('id', groupIds),
+                ),
             );
             const failed = results.find(r => r.error);
             if (failed?.error) throw failed.error;
             return { updates };
+        },
+        onMutate: async ({ ids, noteText, mode }) => {
+            cancelListReload(queryClient);
+            const previousEnrollments = queryClient.getQueryData<EnrollmentRow[]>(['enrollments']);
+            const clean = noteText.trim();
+            const idSet = new Set(ids);
+            setEnrollments(prev => prev.map(e => {
+                if (!idSet.has(e.id)) return e;
+                if (mode === 'replace') return { ...e, notes: clean };
+                const existing = e.notes?.trim() || '';
+                const next = existing && clean ? `${existing} · ${clean}` : (clean || existing);
+                return { ...e, notes: next };
+            }));
+            return { previousEnrollments, ids };
         },
         onSuccess: ({ updates }) => {
             const byId = new Map(updates.map(u => [u.id, u.notes]));
@@ -214,8 +265,12 @@ export function useBulkActions({
             setSelectedIds(new Set());
             showToast(`Note updated on ${updates.length} enrollment(s)`, 'success');
         },
-        onError: () => {
-            queryClient.invalidateQueries({ queryKey: ['enrollments'] });
+        onError: (_err, _vars, context) => {
+            if (context?.previousEnrollments) {
+                restoreCachedRows(queryClient, context.previousEnrollments, context.ids);
+            } else {
+                queryClient.invalidateQueries({ queryKey: ['enrollments'] });
+            }
             showToast('Failed to update notes', 'error');
         },
     });

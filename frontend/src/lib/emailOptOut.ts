@@ -2,8 +2,19 @@
 // People who asked not to receive emails. They stay in the database but are
 // left out of every mailing: course invitations, outcome and outreach surveys.
 // Table: email_opt_outs (migration 62).
+import type { QueryClient } from '@tanstack/react-query';
 import { supabase } from './supabase';
 import { fetchAllPages } from './queries';
+
+export const EMAIL_OPT_OUTS_KEY = ['email_opt_outs'] as const;
+const OPT_OUT_CACHE_FRESH_MS = 5 * 60 * 1000;
+
+let optOutQueryClient: QueryClient | null = null;
+
+/** Registers the app's QueryClient so fetchOptedOutEmails can reuse the live ['email_opt_outs'] cache. */
+export function configureEmailOptOutCache(client: QueryClient | null): void {
+    optOutQueryClient = client;
+}
 
 export interface EmailOptOut {
     email: string;
@@ -22,13 +33,34 @@ function isMissingTable(error: { code?: string } | null): boolean {
 
 const CHUNK = 100;
 
+function readCachedOptOuts(): Set<string> | null {
+    if (!optOutQueryClient) return null;
+    const rows = optOutQueryClient.getQueryData<EmailOptOut[]>(EMAIL_OPT_OUTS_KEY);
+    const state = optOutQueryClient.getQueryState(EMAIL_OPT_OUTS_KEY);
+    if (!rows || !state || state.isInvalidated || !state.dataUpdatedAt) return null;
+    if (Date.now() - state.dataUpdatedAt >= OPT_OUT_CACHE_FRESH_MS) return null;
+    return new Set(rows.map(row => normalizeEmail(row.email)).filter(Boolean));
+}
+
 /**
  * Which of these emails have unsubscribed? Returns normalized addresses.
- * Before migration 62 is applied nobody is treated as unsubscribed; any other
- * error is thrown so a mailing never silently ignores the list.
+ * Reuses the live React Query `['email_opt_outs']` cache when fresh (0 network round-trips);
+ * otherwise queries Supabase directly in chunks. Before migration 62 is applied nobody is
+ * treated as unsubscribed; any other error is thrown so a mailing never silently ignores the list.
  */
 export async function fetchOptedOutEmails(emails: (string | null | undefined)[]): Promise<Set<string>> {
     const unique = [...new Set(emails.map(normalizeEmail).filter(Boolean))];
+    if (unique.length === 0) return new Set<string>();
+
+    const cached = readCachedOptOuts();
+    if (cached) {
+        const optedOut = new Set<string>();
+        for (const addr of unique) {
+            if (cached.has(addr)) optedOut.add(addr);
+        }
+        return optedOut;
+    }
+
     const optedOut = new Set<string>();
     for (let i = 0; i < unique.length; i += CHUNK) {
         const { data, error } = await supabase
@@ -95,14 +127,29 @@ export interface OptOutResult {
 }
 
 export async function optOutEmail(email: string, note?: string): Promise<OptOutResult> {
-    const { data, error } = await supabase.rpc('opt_out_email', { p_email: normalizeEmail(email), p_note: note?.trim() || null });
+    const normalized = normalizeEmail(email);
+    const cleanedNote = note?.trim() || null;
+    const { data, error } = await supabase.rpc('opt_out_email', { p_email: normalized, p_note: cleanedNote });
     if (error) throw error;
+    if (optOutQueryClient) {
+        optOutQueryClient.setQueryData<EmailOptOut[]>(EMAIL_OPT_OUTS_KEY, old => {
+            if (!old) return old;
+            const filtered = old.filter(o => normalizeEmail(o.email) !== normalized);
+            return [{ email: normalized, note: cleanedNote, opted_out_at: new Date().toISOString() }, ...filtered];
+        });
+    }
     return data as OptOutResult;
 }
 
 export async function optInEmail(email: string): Promise<void> {
-    const { error } = await supabase.rpc('opt_in_email', { p_email: normalizeEmail(email) });
+    const normalized = normalizeEmail(email);
+    const { error } = await supabase.rpc('opt_in_email', { p_email: normalized });
     if (error) throw error;
+    if (optOutQueryClient) {
+        optOutQueryClient.setQueryData<EmailOptOut[]>(EMAIL_OPT_OUTS_KEY, old =>
+            old ? old.filter(o => normalizeEmail(o.email) !== normalized) : old,
+        );
+    }
 }
 
 /** Update or clear the note on an existing opt-out without altering `opted_out_at`. */

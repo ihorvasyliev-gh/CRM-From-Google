@@ -107,7 +107,19 @@ export function useDocumentSetup() {
     const updateTemplateMeta = useMutation({
         mutationFn: ({ id, display_name, description }: { id: string; display_name?: string | null; description?: string }) =>
             updateTemplateMetadata(id, { display_name, description }),
+        onMutate: ({ id, display_name, description }) => {
+            const previous = queryClient.getQueryData<DocumentTemplate[]>(DOC_KEYS.templates);
+            setTemplates(prev => prev.map(t => t.id === id ? {
+                ...t,
+                ...(display_name !== undefined ? { display_name } : {}),
+                ...(description !== undefined ? { description } : {}),
+            } : t));
+            return { previous };
+        },
         onSuccess: row => setTemplates(prev => prev.map(t => t.id === row.id ? { ...t, ...row } : t)),
+        onError: (_err, _vars, context) => {
+            if (context?.previous) queryClient.setQueryData(DOC_KEYS.templates, context.previous);
+        },
     });
 
     const toggleActive = useMutation({
@@ -125,15 +137,30 @@ export function useDocumentSetup() {
             }
             return (data as DocumentTemplate | null) ?? { ...tpl, is_active: nextActive };
         },
+        onMutate: (tpl) => {
+            const previous = queryClient.getQueryData<DocumentTemplate[]>(DOC_KEYS.templates);
+            setTemplates(prev => prev.map(t => t.id === tpl.id ? { ...t, is_active: !t.is_active } : t));
+            return { previous };
+        },
         onSuccess: row => setTemplates(prev => prev.map(t => t.id === row.id ? row : t)),
+        onError: (_err, _tpl, context) => {
+            if (context?.previous) queryClient.setQueryData(DOC_KEYS.templates, context.previous);
+        },
     });
 
     const removeTemplate = useMutation({
         mutationFn: async (tpl: DocumentTemplate) => { await deleteTemplate('document_templates', tpl); return tpl; },
-        onSuccess: tpl => {
+        onMutate: (tpl) => {
+            const previous = queryClient.getQueryData<DocumentTemplate[]>(DOC_KEYS.templates);
             setTemplates(prev => prev.filter(t => t.id !== tpl.id));
+            return { previous };
+        },
+        onSuccess: () => {
             // The database drops the template from course presets (migration 73)
             queryClient.invalidateQueries({ queryKey: ['courses'] });
+        },
+        onError: (_err, _tpl, context) => {
+            if (context?.previous) queryClient.setQueryData(DOC_KEYS.templates, context.previous);
         },
     });
 
@@ -156,9 +183,20 @@ export function useDocumentSetup() {
     const saveCoursePreset = useMutation({
         mutationFn: ({ courseId, templateIds }: { courseId: string; templateIds: string[] }) =>
             saveCourseTemplatePreset(courseId, templateIds),
+        onMutate: ({ courseId, templateIds }) => {
+            const previous = queryClient.getQueryData<Course[]>(['courses']);
+            queryClient.setQueryData<Course[]>(['courses'], old =>
+                old?.map(c => c.id === courseId ? { ...c, template_ids: templateIds } : c),
+            );
+            return { previous };
+        },
         onSuccess: (templateIds, { courseId }) => {
-            const patch = (old?: Course[]) => old?.map(c => c.id === courseId ? { ...c, template_ids: templateIds } : c);
-            queryClient.setQueryData<Course[]>(['courses'], patch);
+            queryClient.setQueryData<Course[]>(['courses'], old =>
+                old?.map(c => c.id === courseId ? { ...c, template_ids: templateIds } : c),
+            );
+        },
+        onError: (_err, _vars, context) => {
+            if (context?.previous) queryClient.setQueryData(['courses'], context.previous);
         },
     });
 
@@ -224,7 +262,22 @@ export function useDocumentSetup() {
             }
             return (data as TemplateVariable | null) ?? ({ ...variable, ...patch } as TemplateVariable);
         },
+        onMutate: ({ variable, var_key, kind, value, rule }) => {
+            const previous = queryClient.getQueryData<TemplateVariable[]>(DOC_KEYS.variables);
+            const nextKind = kind ?? variable.kind ?? 'text';
+            setVariables(prev => prev.map(v => v.id === variable.id ? {
+                ...v,
+                ...(var_key !== undefined ? { var_key } : {}),
+                kind: nextKind,
+                var_value: nextKind === 'date' ? '' : (value ?? v.var_value),
+                date_rule: nextKind === 'date' ? (rule ?? v.date_rule) : null,
+            } : v));
+            return { previous };
+        },
         onSuccess: row => setVariables(prev => prev.map(v => v.id === row.id ? row : v)),
+        onError: (_err, _vars, context) => {
+            if (context?.previous) queryClient.setQueryData(DOC_KEYS.variables, context.previous);
+        },
     });
 
     const removeVariable = useMutation({
@@ -233,7 +286,14 @@ export function useDocumentSetup() {
             if (error) throw error;
             return variable;
         },
-        onSuccess: row => setVariables(prev => prev.filter(v => v.id !== row.id)),
+        onMutate: (variable) => {
+            const previous = queryClient.getQueryData<TemplateVariable[]>(DOC_KEYS.variables);
+            setVariables(prev => prev.filter(v => v.id !== variable.id));
+            return { previous };
+        },
+        onError: (_err, _variable, context) => {
+            if (context?.previous) queryClient.setQueryData(DOC_KEYS.variables, context.previous);
+        },
     });
 
     // ── Excel columns ──

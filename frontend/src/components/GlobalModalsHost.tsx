@@ -2,7 +2,7 @@ import { memo, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
-import BulkEmailModal from './BulkEmailModal';
+import BulkEmailModalHost from './BulkEmailModalHost';
 import ConfirmDialog from './ConfirmDialog';
 import { GlobalToaster } from './Toast';
 import { toast } from '../lib/toast';
@@ -406,7 +406,7 @@ const GlobalModalsHost = memo(function GlobalModalsHost({
                 </Suspense>
             )}
 
-            <BulkEmailModal />
+            <BulkEmailModalHost />
             <GlobalToaster />
 
             {/* Global Command Palette */}

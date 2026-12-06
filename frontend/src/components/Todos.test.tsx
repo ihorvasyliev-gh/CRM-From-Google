@@ -63,6 +63,10 @@ vi.mock('../hooks/useTodos', () => ({
         mutateAsync: mockUpdate,
         isPending: false,
     }),
+    useBulkUpdateTodos: () => ({
+        mutateAsync: mockUpdate,
+        isPending: false,
+    }),
     useDeleteTodo: () => ({
         mutateAsync: mockDelete,
         isPending: false,

@@ -71,8 +71,16 @@ async function writeHtmlToClipboard(html: string): Promise<void> {
  * `mailto:` link would exceed Windows/Outlook's safe URL length limit,
  * offering one-click copy and safe desktop batches.
  */
-export default function BulkEmailModal() {
-    const [payload, setPayload] = useState<BulkEmailPayload | null>(null);
+export interface BulkEmailModalProps {
+    /** Optional controlled payload passed by BulkEmailModalHost after lazy-loading the modal chunk. */
+    payload?: BulkEmailPayload | null;
+    onClose?: () => void;
+}
+
+export default function BulkEmailModal({ payload: externalPayload, onClose: externalOnClose }: BulkEmailModalProps = {}) {
+    const isControlled = externalPayload !== undefined;
+    const [internalPayload, setInternalPayload] = useState<BulkEmailPayload | null>(null);
+    const payload = isControlled ? externalPayload : internalPayload;
     const [openedBatches, setOpenedBatches] = useState<Set<number>>(() => new Set());
     const [expandedBatches, setExpandedBatches] = useState<Set<number>>(() => new Set());
     const [clipboardState, setClipboardState] = useState<'html' | 'bcc' | 'subject'>('html');
@@ -81,15 +89,16 @@ export default function BulkEmailModal() {
     const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
+        if (isControlled) return;
         return subscribeBulkEmail(next => {
-            setPayload(next);
+            setInternalPayload(next);
             setOpenedBatches(new Set());
             setExpandedBatches(new Set());
             setClipboardState('html');
             setPreviewOpen(false);
             setCopiedKey(null);
         });
-    }, []);
+    }, [isControlled]);
 
     useEffect(() => {
         return () => {
@@ -107,7 +116,10 @@ export default function BulkEmailModal() {
     if (!shown) return null;
 
     const pasteKey = kbdLabel('Mod', 'V');
-    const close = () => setPayload(null);
+    const close = () => {
+        if (externalOnClose) externalOnClose();
+        else setInternalPayload(null);
+    };
 
     const flashCopied = (key: string) => {
         setCopiedKey(key);

@@ -223,7 +223,7 @@ export default function Dashboard({
         isFetching: statsFetching,
     } = useQuery({
         queryKey: ['dashboard_stats'],
-        queryFn: fetchDashboardStats,
+        queryFn: () => fetchDashboardStats(queryClient),
     });
 
     // Reuse the global ['enrollments'] cache, kept live by realtime sync (so the default

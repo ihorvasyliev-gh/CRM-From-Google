@@ -31,7 +31,9 @@ export default function UpdateNotice() {
         const onPreloadError = () => void check(true);
         const onRejection = (e: PromiseRejectionEvent) => { if (isChunkLoadError(e.reason)) void check(true); };
 
-        const timer = window.setInterval(() => void check(), CHECK_EVERY_MS);
+        const timer = window.setInterval(() => {
+            if (document.visibilityState !== 'hidden') void check();
+        }, CHECK_EVERY_MS);
         document.addEventListener('visibilitychange', onVisible);
         window.addEventListener(STALE_ASSETS_EVENT, onStale);
         window.addEventListener('vite:preloadError', onPreloadError);

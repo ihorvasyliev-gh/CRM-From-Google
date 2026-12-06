@@ -6,7 +6,7 @@ import { IconButton } from './ui/Button';
 import Modal from './ui/Modal';
 import NetworkStatusIndicator from './ui/NetworkStatusIndicator';
 import ErrorBoundary from './ErrorBoundary';
-import BulkEmailModal from './BulkEmailModal';
+import BulkEmailModalHost from './BulkEmailModalHost';
 import StaffNameField from './StaffNameField';
 import { GlobalToaster } from './Toast';
 
@@ -190,7 +190,7 @@ export default function OutreachShell({ role, darkMode, toggleDarkMode, userEmai
                 </Modal>
             )}
 
-            <BulkEmailModal />
+            <BulkEmailModalHost />
             <GlobalToaster />
         </div>
     );

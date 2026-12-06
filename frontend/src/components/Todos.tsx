@@ -40,6 +40,7 @@ import {
 import {
     useAdminProfiles,
     useAdminTodos,
+    useBulkUpdateTodos,
     useClearCompletedTodos,
     useCreateTodo,
     useDeleteTodo,
@@ -218,10 +219,12 @@ export default function Todos({
 
     const createTodo = useCreateTodo();
     const updateTodo = useUpdateTodo();
+    const bulkUpdateTodos = useBulkUpdateTodos();
     const deleteTodo = useDeleteTodo();
     const clearCompleted = useClearCompletedTodos();
     const { mutateAsync: createTodoAsync } = createTodo;
     const { mutateAsync: updateTodoAsync } = updateTodo;
+    const { mutateAsync: bulkUpdateTodosAsync } = bulkUpdateTodos;
     const { mutateAsync: deleteTodoAsync } = deleteTodo;
     const { mutateAsync: clearCompletedAsync } = clearCompleted;
 
@@ -504,7 +507,7 @@ export default function Todos({
         if (selectedTodosList.length === 0 || bulkWorking) return;
         setBulkWorking(true);
         try {
-            await Promise.all(selectedTodosList.map(t => updateTodoAsync({ id: t.id, patch })));
+            await bulkUpdateTodosAsync({ ids: selectedTodosList.map(t => t.id), patch });
             toast.success(`${successLabel} (${selectedTodosList.length})`);
             setSelectedIds(new Set());
         } catch (err) {

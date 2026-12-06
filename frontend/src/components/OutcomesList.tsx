@@ -601,11 +601,31 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         const grad = graduates.find(g => g.student_id === person.id);
         if (!grad) return;
         callHistorySnapshotsRef.current.set(grad.student_id, { ...grad });
-        await saveGraduateOutcome(grad, values);
-        queryClient.invalidateQueries({ queryKey: ['analytics_employment_statuses_v1'] });
-        queryClient.invalidateQueries({ queryKey: ['outcomes_graduates'] });
-        showToast('Student status has been updated.', 'success');
-        await callSession.advanceAfterAction(grad.student_id, 'answered');
+        const previous = queryClient.getQueryData<GraduateRow[]>(['outcomes_graduates']);
+        const nowIso = new Date().toISOString();
+        queryClient.setQueryData<GraduateRow[]>(['outcomes_graduates'], old =>
+            old?.map(g => g.student_id === grad.student_id
+                ? {
+                    ...g,
+                    tracking_status: values.tracking_status,
+                    is_working: values.tracking_status === 'responded' ? values.is_working : null,
+                    started_month: values.tracking_status === 'responded' && values.is_working ? values.started_month : null,
+                    field_of_work: values.tracking_status === 'responded' && values.is_working ? values.field_of_work : null,
+                    employment_type: values.tracking_status === 'responded' && values.is_working ? values.employment_type : null,
+                    called_no_answer_at: values.tracking_status === 'responded' ? null : g.called_no_answer_at,
+                    notes: values.notes ?? null,
+                    status_updated_at: values.tracking_status === 'responded' ? nowIso : g.status_updated_at,
+                }
+                : g));
+        try {
+            await saveGraduateOutcome(grad, values);
+            queryClient.invalidateQueries({ queryKey: ['analytics_employment_statuses_v1'] });
+            showToast('Student status has been updated.', 'success');
+            await callSession.advanceAfterAction(grad.student_id, 'answered');
+        } catch (err) {
+            if (previous) queryClient.setQueryData(['outcomes_graduates'], previous);
+            throw err;
+        }
     }
 
     async function handleGoBackInCallMode() {
@@ -810,6 +830,10 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
     async function handleBulkClearNoAnswer() {
         const targets = selectedGraduates.filter(g => !!g.called_no_answer_at);
         if (targets.length === 0) return;
+        const targetIds = new Set(targets.map(g => g.student_id));
+        const previous = queryClient.getQueryData<GraduateRow[]>(['outcomes_graduates']);
+        queryClient.setQueryData<GraduateRow[]>(['outcomes_graduates'], old =>
+            old?.map(g => targetIds.has(g.student_id) ? { ...g, called_no_answer_at: null } : g));
         setBusyMode('clearing');
         try {
             const { error } = await supabase
@@ -817,10 +841,10 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                 .update({ called_no_answer_at: null })
                 .in('student_id', targets.map(g => g.student_id));
             if (error) throw error;
-            await fetchGraduates();
             showToast(`Cleared no-answer mark on ${targets.length} graduate${targets.length === 1 ? '' : 's'}`, 'success');
             setSelectedIds(new Set());
         } catch (err) {
+            if (previous) queryClient.setQueryData(['outcomes_graduates'], previous);
             console.error(err);
             showToast('Could not clear no-answer marks', 'error');
         } finally {
@@ -831,19 +855,35 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
     async function handleBulkResetNotContacted() {
         if (selectedGraduates.length === 0) return;
         setConfirmResetOpen(false);
+        const ids = selectedGraduates.map(g => g.student_id);
+        const idSet = new Set(ids);
+        const previous = queryClient.getQueryData<GraduateRow[]>(['outcomes_graduates']);
+        queryClient.setQueryData<GraduateRow[]>(['outcomes_graduates'], old =>
+            old?.map(g => idSet.has(g.student_id)
+                ? {
+                    ...g,
+                    tracking_status: 'not_contacted',
+                    is_working: null,
+                    started_month: null,
+                    field_of_work: null,
+                    employment_type: null,
+                    last_sent_at: null,
+                    status_updated_at: null,
+                    called_no_answer_at: null,
+                }
+                : g));
         setBusyMode('resetting');
         try {
-            const ids = selectedGraduates.map(g => g.student_id);
             const { error } = await supabase
                 .from('employment_status')
                 .delete()
                 .in('student_id', ids);
             if (error) throw error;
-            await fetchGraduates();
             queryClient.invalidateQueries({ queryKey: ['analytics_employment_statuses_v1'] });
             showToast(`Reset ${ids.length} graduate${ids.length === 1 ? '' : 's'} to Not Contacted`, 'success');
             setSelectedIds(new Set());
         } catch (err) {
+            if (previous) queryClient.setQueryData(['outcomes_graduates'], previous);
             console.error(err);
             showToast('Could not reset graduates', 'error');
         } finally {
@@ -885,6 +925,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
     async function moveSelectedToPending(openMailto: boolean) {
         if (selectedGraduates.length === 0) return;
         setBusyMode(openMailto ? 'sending' : 'marking');
+        let previousForRollback: GraduateRow[] | undefined;
 
         try {
             // Working, unsubscribed, and email-less graduates are skipped automatically
@@ -909,6 +950,13 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
 
             const snapshots = snapshotGraduatesForPending(allowed);
             const ids = allowed.map(g => g.student_id);
+            const idSet = new Set(ids);
+            previousForRollback = queryClient.getQueryData<GraduateRow[]>(['outcomes_graduates']);
+            const sentAt = new Date().toISOString();
+            queryClient.setQueryData<GraduateRow[]>(['outcomes_graduates'], old =>
+                old?.map(g => idSet.has(g.student_id)
+                    ? { ...g, tracking_status: 'pending', last_sent_at: sentAt }
+                    : g));
 
             const { error: rpcError } = await supabase.rpc('mark_students_outcomes_pending', {
                 p_student_ids: ids,
@@ -952,10 +1000,10 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                 );
             }
 
-            await fetchGraduates();
             queryClient.invalidateQueries({ queryKey: ['analytics_employment_statuses_v1'] });
             setSelectedIds(new Set());
         } catch (err) {
+            if (previousForRollback) queryClient.setQueryData(['outcomes_graduates'], previousForRollback);
             console.error(err);
             showToast(
                 openMailto ? 'Failed to send status requests.' : 'Failed to mark graduates as pending.',

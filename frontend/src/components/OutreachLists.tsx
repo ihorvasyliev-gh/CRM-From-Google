@@ -625,10 +625,31 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         const contact = contacts.find(c => c.id === person.id);
         if (!contact) return;
         callHistorySnapshotsRef.current.set(contact.id, { ...contact });
-        await saveContactOutcome(contact, values);
-        void refetchContacts();
-        showToast('Contact status has been updated.', 'success');
-        await callSession.advanceAfterAction(contact.id, 'answered');
+        const cacheKey = ['outreach_contacts', contact.list_id] as const;
+        const previous = queryClient.getQueryData<OutreachContact[]>(cacheKey);
+        const nowIso = new Date().toISOString();
+        queryClient.setQueryData<OutreachContact[]>(cacheKey, old =>
+            old?.map(c => c.id === contact.id
+                ? {
+                    ...c,
+                    status: values.tracking_status,
+                    is_working: values.tracking_status === 'responded' ? values.is_working : null,
+                    started_month: values.tracking_status === 'responded' && values.is_working ? values.started_month : null,
+                    field_of_work: values.tracking_status === 'responded' && values.is_working ? values.field_of_work : null,
+                    employment_type: values.tracking_status === 'responded' && values.is_working ? values.employment_type : null,
+                    called_no_answer_at: values.tracking_status === 'responded' ? null : c.called_no_answer_at,
+                    notes: values.notes ?? null,
+                    last_responded_at: values.tracking_status === 'responded' ? nowIso : c.last_responded_at,
+                }
+                : c));
+        try {
+            await saveContactOutcome(contact, values);
+            showToast('Contact status has been updated.', 'success');
+            await callSession.advanceAfterAction(contact.id, 'answered');
+        } catch (err) {
+            if (previous) queryClient.setQueryData(cacheKey, previous);
+            throw err;
+        }
     }
 
     async function handleGoBackInCallMode() {
@@ -708,6 +729,8 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         e.stopPropagation();
         if (!contact.email?.trim()) return;
         setCopyingCrmId(contact.id);
+        const cacheKey = ['outreach_contacts', contact.list_id] as const;
+        const previous = queryClient.getQueryData<OutreachContact[]>(cacheKey);
         try {
             const { data: es } = await supabase
                 .from('employment_status')
@@ -715,28 +738,31 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 .ilike('email', contact.email.trim())
                 .maybeSingle();
             const isWorking = es ? es.is_working : (contact.crm_is_working ?? null);
+            const patch = {
+                status: 'responded' as const,
+                is_working: isWorking,
+                started_month: es?.started_month ?? null,
+                field_of_work: es?.field_of_work ?? null,
+                employment_type: es?.employment_type ?? null,
+                last_responded_at: es?.last_responded_at ?? new Date().toISOString(),
+                called_no_answer_at: null,
+            };
+            queryClient.setQueryData<OutreachContact[]>(cacheKey, old =>
+                old?.map(c => c.id === contact.id ? { ...c, ...patch } : c));
             const { error } = await supabase
                 .from('outreach_contacts')
-                .update({
-                    status: 'responded',
-                    is_working: isWorking,
-                    started_month: es?.started_month ?? null,
-                    field_of_work: es?.field_of_work ?? null,
-                    employment_type: es?.employment_type ?? null,
-                    last_responded_at: es?.last_responded_at ?? new Date().toISOString(),
-                    called_no_answer_at: null,
-                })
+                .update(patch)
                 .eq('id', contact.id);
             if (error) throw error;
-            await refetchContacts();
             showToast('Copied CRM response into this list', 'success');
         } catch (err) {
+            if (previous) queryClient.setQueryData(cacheKey, previous);
             console.error(err);
             showToast('Could not copy CRM response', 'error');
         } finally {
             setCopyingCrmId(null);
         }
-    }, [refetchContacts]);
+    }, [queryClient]);
 
     const toggleSelect = useCallback((id: string, shiftKey = false) => {
         const anchor = lastClickedIdRef.current;
@@ -847,7 +873,12 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
 
     async function handleBulkClearNoAnswer() {
         const targets = selectedContacts.filter(c => !!c.called_no_answer_at);
-        if (targets.length === 0) return;
+        if (targets.length === 0 || !listId) return;
+        const cacheKey = ['outreach_contacts', listId] as const;
+        const targetIds = new Set(targets.map(c => c.id));
+        const previous = queryClient.getQueryData<OutreachContact[]>(cacheKey);
+        queryClient.setQueryData<OutreachContact[]>(cacheKey, old =>
+            old?.map(c => targetIds.has(c.id) ? { ...c, called_no_answer_at: null } : c));
         setBulkAction('clearing');
         try {
             const { error } = await supabase
@@ -855,10 +886,10 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 .update({ called_no_answer_at: null })
                 .in('id', targets.map(c => c.id));
             if (error) throw error;
-            await refetchContacts();
             showToast(`Cleared no-answer mark on ${targets.length} contact${targets.length === 1 ? '' : 's'}`, 'success');
             setSelectedIds(new Set());
         } catch (err) {
+            if (previous) queryClient.setQueryData(cacheKey, previous);
             console.error(err);
             showToast('Could not clear no-answer marks', 'error');
         } finally {
@@ -867,11 +898,28 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
     }
 
     async function handleBulkResetNotContacted() {
-        if (selectedContacts.length === 0) return;
+        if (selectedContacts.length === 0 || !listId) return;
         setConfirmBulkReset(false);
+        const cacheKey = ['outreach_contacts', listId] as const;
+        const ids = selectedContacts.map(c => c.id);
+        const idSet = new Set(ids);
+        const previous = queryClient.getQueryData<OutreachContact[]>(cacheKey);
+        queryClient.setQueryData<OutreachContact[]>(cacheKey, old =>
+            old?.map(c => idSet.has(c.id)
+                ? {
+                    ...c,
+                    status: 'not_contacted',
+                    is_working: null,
+                    started_month: null,
+                    field_of_work: null,
+                    employment_type: null,
+                    last_invited_at: null,
+                    last_responded_at: null,
+                    called_no_answer_at: null,
+                }
+                : c));
         setBulkAction('resetting');
         try {
-            const ids = selectedContacts.map(c => c.id);
             const { error } = await supabase
                 .from('outreach_contacts')
                 .update({
@@ -886,10 +934,10 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 })
                 .in('id', ids);
             if (error) throw error;
-            await refetchContacts();
             showToast(`Reset ${ids.length} contact${ids.length === 1 ? '' : 's'} to Not Contacted`, 'success');
             setSelectedIds(new Set());
         } catch (err) {
+            if (previous) queryClient.setQueryData(cacheKey, previous);
             console.error(err);
             showToast('Could not reset contacts', 'error');
         } finally {
@@ -898,17 +946,22 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
     }
 
     async function handleBulkRemoveFromList() {
-        if (selectedContacts.length === 0) return;
+        if (selectedContacts.length === 0 || !listId) return;
         setConfirmBulkRemove(false);
+        const cacheKey = ['outreach_contacts', listId] as const;
+        const ids = selectedContacts.map(c => c.id);
+        const idSet = new Set(ids);
+        const previous = queryClient.getQueryData<OutreachContact[]>(cacheKey);
+        queryClient.setQueryData<OutreachContact[]>(cacheKey, old =>
+            old?.filter(c => !idSet.has(c.id)));
         setBulkAction('removing');
         try {
-            const ids = selectedContacts.map(c => c.id);
             const { error } = await supabase.from('outreach_contacts').delete().in('id', ids);
             if (error) throw error;
-            await refetchContacts();
             showToast(`Removed ${ids.length} contact${ids.length === 1 ? '' : 's'} from the list`, 'success');
             setSelectedIds(new Set());
         } catch (err) {
+            if (previous) queryClient.setQueryData(cacheKey, previous);
             console.error(err);
             showToast('Could not remove selected contacts', 'error');
         } finally {
@@ -946,6 +999,8 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         if (selectedIds.size === 0 || !listId) return;
         setBulkAction(openEmail ? 'sending' : 'marking');
         const selectedAll = contacts.filter(c => selectedIds.has(c.id));
+        const cacheKey = ['outreach_contacts', listId] as const;
+        let previousForRollback: OutreachContact[] | undefined;
 
         try {
             // Skip people already working, unsubscribed, or missing an email address
@@ -967,6 +1022,12 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
             }
 
             const snapshots = snapshotOutreachForPending(allowed);
+            const allowedIds = new Set(allowed.map(c => c.id));
+            previousForRollback = queryClient.getQueryData<OutreachContact[]>(cacheKey);
+            const invitedAt = new Date().toISOString();
+            queryClient.setQueryData<OutreachContact[]>(cacheKey, old =>
+                old?.map(c => allowedIds.has(c.id) ? { ...c, status: 'pending', last_invited_at: invitedAt } : c));
+
             const { error: rpcError } = await supabase.rpc('mark_outreach_contacts_pending', {
                 p_ids: allowed.map(c => c.id),
             });
@@ -1009,10 +1070,10 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 );
             }
 
-            await refetchContacts();
             setSelectedIds(new Set());
             lastClickedIdRef.current = null;
         } catch (err) {
+            if (previousForRollback) queryClient.setQueryData(cacheKey, previousForRollback);
             console.error(err);
             showToast(openEmail ? 'Failed to send status requests.' : 'Failed to mark contacts as pending.', 'error');
         } finally {

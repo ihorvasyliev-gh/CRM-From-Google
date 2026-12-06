@@ -29,3 +29,10 @@ export function sameSession(a: Session | null, b: Session | null): boolean {
         && a.expires_at === b.expires_at
         && sameUser(a.user, b.user);
 }
+
+/** The signed-in person's name for {staffName} / shell header: the name set in Settings → Your name, or ''. */
+export function staffNameOf(user: { user_metadata?: Record<string, unknown> } | null | undefined): string {
+    const meta = user?.user_metadata ?? {};
+    const name = typeof meta.full_name === 'string' ? meta.full_name : typeof meta.name === 'string' ? meta.name : '';
+    return name.trim();
+}

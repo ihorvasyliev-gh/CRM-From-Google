@@ -3,6 +3,12 @@ import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { supabase } from './supabase';
 import { todayISO } from './dateUtils';
 import { sessionKey } from '../components/Dashboard/dashboardUtils';
+import {
+    fetchInviteDates,
+    INVITE_DATES_QUERY_KEY,
+    projectSentReminders,
+    type InviteDateRecord,
+} from './inviteDatesCache';
 
 export type ReminderKind = 'week' | 'dayBefore';
 
@@ -33,8 +39,8 @@ export async function fetchSentReminderKeys(kind: ReminderKind): Promise<string[
 }
 
 /**
- * Marks or unmarks an attendance reminder as sent on `invite_dates` and updates the shared cache
- * used by both Dashboard and EnrollmentBoard. Returns `{ ok, migration }`.
+ * Marks or unmarks an attendance reminder as sent on `invite_dates` and optimistically updates the
+ * unified `['invite_dates']` cache shared by Dashboard and EnrollmentBoard. Returns `{ ok, migration }`.
  */
 export async function setReminderSentStatus(
     queryClient: QueryClient,
@@ -45,46 +51,57 @@ export async function setReminderSentStatus(
 ): Promise<{ ok: boolean; migration: number }> {
     const kind: ReminderKind = dayBefore ? 'dayBefore' : 'week';
     const migration = dayBefore ? 76 : 70;
-    const key = sessionKey(courseId, date);
-    const queryKey = SENT_REMINDER_QUERY_KEYS[kind];
-    const previous = queryClient.getQueryData<string[]>(queryKey);
-
-    queryClient.setQueryData<string[]>(queryKey, (old = []) => {
-        if (sent) return old.includes(key) ? old : [...old, key];
-        return old.filter(k => k !== key);
-    });
-
     const column = SENT_REMINDER_COLUMNS[kind];
     const value = sent ? new Date().toISOString() : null;
+    const iso = date.slice(0, 10);
+
+    const previousRows = queryClient.getQueryData<InviteDateRecord[]>(INVITE_DATES_QUERY_KEY);
+    queryClient.setQueryData<InviteDateRecord[]>(INVITE_DATES_QUERY_KEY, (old = []) => {
+        const idx = old.findIndex(r => r.course_id === courseId && r.invite_date.slice(0, 10) === iso);
+        if (idx >= 0) {
+            return old.map((r, i) => (i === idx ? { ...r, [column]: value } : r));
+        }
+        return [...old, { course_id: courseId, invite_date: iso, [column]: value }];
+    });
+
+    // Also update legacy per-kind cache keys if any caller populated them directly
+    const legacyKey = SENT_REMINDER_QUERY_KEYS[kind];
+    const previousLegacy = queryClient.getQueryData<string[]>(legacyKey);
+    if (previousLegacy !== undefined) {
+        const key = sessionKey(courseId, date);
+        queryClient.setQueryData<string[]>(legacyKey, (old = []) =>
+            sent ? (old.includes(key) ? old : [...old, key]) : old.filter(k => k !== key),
+        );
+    }
+
     const { error } = await supabase
         .from('invite_dates')
         .upsert({ course_id: courseId, invite_date: date, [column]: value }, { onConflict: 'course_id,invite_date' });
 
     if (error) {
         console.error(`Failed to ${sent ? 'mark' : 'unmark'} reminder as sent:`, error);
-        if (previous !== undefined) {
-            queryClient.setQueryData(queryKey, previous);
+        if (previousRows !== undefined) {
+            queryClient.setQueryData(INVITE_DATES_QUERY_KEY, previousRows);
         } else {
-            queryClient.invalidateQueries({ queryKey });
+            void queryClient.invalidateQueries({ queryKey: INVITE_DATES_QUERY_KEY });
+        }
+        if (previousLegacy !== undefined) {
+            queryClient.setQueryData(legacyKey, previousLegacy);
         }
         return { ok: false, migration };
     }
     return { ok: true, migration };
 }
 
-/** Shared hook reading upcoming dates marked as reminded (7-day and day-before). */
+/** Shared hook reading upcoming dates marked as reminded (7-day and day-before) from the single `['invite_dates']` cache. */
 export function useSentReminders(enabled = true) {
-    const { data: weekKeys = [] } = useQuery({
-        queryKey: SENT_REMINDER_QUERY_KEYS.week,
-        queryFn: () => fetchSentReminderKeys('week'),
-        enabled,
-    });
-    const { data: dayBeforeKeys = [] } = useQuery({
-        queryKey: SENT_REMINDER_QUERY_KEYS.dayBefore,
-        queryFn: () => fetchSentReminderKeys('dayBefore'),
+    const { data } = useQuery({
+        queryKey: INVITE_DATES_QUERY_KEY,
+        queryFn: fetchInviteDates,
         enabled,
     });
 
+    const { weekKeys, dayBeforeKeys } = useMemo(() => projectSentReminders(data), [data]);
     const weekSet = useMemo(() => new Set(weekKeys), [weekKeys]);
     const dayBeforeSet = useMemo(() => new Set(dayBeforeKeys), [dayBeforeKeys]);
 

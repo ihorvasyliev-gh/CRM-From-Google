@@ -1,3 +1,4 @@
+import '@fontsource-variable/jetbrains-mono';
 import { memo, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense, useTransition, Activity, ViewTransition, type ReactNode } from 'react';
 import { lazyWithRetry } from './lib/lazyWithRetry';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
@@ -21,7 +22,7 @@ import { useTabPrefetch } from './hooks/useTabPrefetch';
 import { useNotificationBanner } from './hooks/useNotificationBanner';
 import { usePendingApprovalsCount } from './hooks/useApprovals';
 import type { NavigateFn, NavState } from './lib/navigation';
-import { staffNameOf } from './lib/documentUtils';
+import { staffNameOf } from './lib/authIdentity';
 import {
     AdminHeader,
     AdminSidebar,

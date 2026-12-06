@@ -7,10 +7,10 @@
 // Some sheets have no column names at all (a staff member's extract of an export, for
 // instance): their names are borrowed from the sheet of the same workbook they came from.
 
+import { loadChunk } from '../deployRecovery';
 import { parseDelimitedText } from '../contactImport';
 import { normalizeText, similarity } from './text';
 import type { NamesFrom, SheetData } from './types';
-import { readXlsxLite } from './xlsxLite';
 
 /** How many rows from the top to look at for the column names */
 const HEADER_SCAN_ROWS = 30;
@@ -262,7 +262,8 @@ function namesOfSheet(raw: RawSheet, hint: string[] = []): string[] {
 }
 
 /** Every sheet of an .xlsx; Excel's error values (#N/A, #REF!…) read as empty cells */
-function readXlsx(data: ArrayBuffer): RawSheet[] {
+async function readXlsx(data: ArrayBuffer): Promise<RawSheet[]> {
+    const { readXlsxLite } = await loadChunk(() => import('./xlsxLite'));
     try {
         return readXlsxLite(data).map(sheet => ({
             ...sheet,
@@ -298,7 +299,7 @@ export async function readWorkbook(file: File): Promise<Workbook> {
         if (isOleFile(bytes)) {
             throw new Error('This spreadsheet has a password. Open it in Excel, remove the password (File → Info → Protect Workbook → Encrypt with Password, then clear it), save it and choose it again.');
         }
-        sheets = readXlsx(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+        sheets = await readXlsx(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     } else if (name.endsWith('.csv') || name.endsWith('.tsv') || name.endsWith('.txt')) {
         sheets = [{ name: file.name, hidden: false, table: parseDelimitedText(decodeText(bytes)), hiddenRows: [] }];
     } else if (name.endsWith('.xls') || name.endsWith('.ods')) {

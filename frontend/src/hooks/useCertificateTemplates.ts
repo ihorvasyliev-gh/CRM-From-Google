@@ -1,20 +1,21 @@
 import { useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { templateTags } from '../lib/documentRender';
+import { loadChunk } from '../lib/deployRecovery';
 import {
     CERT_TEMPLATES_BUCKET, CERT_TEMPLATES_TABLE, isMissingTable, type CertificateLibrary, type CertificateTemplate,
 } from '../lib/certificates/library';
 
 // Settings → Certificates: the Word templates offered on /certificates (migration 89, admins).
 export const CERT_TEMPLATES_KEY = ['certificate_templates', 'admin'] as const;
+const CERT_TEMPLATE_SELECT = 'id, name, file_name, storage_path, tags, validity_months, is_active, sort_order, size_bytes, created_at, updated_at';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 /** Bigger than any certificate with a few pictures and fonts in it */
 export const MAX_TEMPLATE_BYTES = 15 * 1024 * 1024;
 
 export async function fetchCertificateTemplates(): Promise<CertificateLibrary> {
-    const { data, error } = await supabase.from(CERT_TEMPLATES_TABLE).select('*').order('sort_order').order('name');
+    const { data, error } = await supabase.from(CERT_TEMPLATES_TABLE).select(CERT_TEMPLATE_SELECT).order('sort_order').order('name');
     if (error) {
         if (isMissingTable(error)) return { templates: [], available: false };
         throw error;
@@ -22,8 +23,12 @@ export async function fetchCertificateTemplates(): Promise<CertificateLibrary> {
     return { templates: (data ?? []) as CertificateTemplate[], available: true };
 }
 
-export function useCertificateTemplates() {
-    return useQuery({ queryKey: CERT_TEMPLATES_KEY, queryFn: fetchCertificateTemplates });
+export function useCertificateTemplates(options?: { enabled?: boolean }) {
+    return useQuery({
+        queryKey: CERT_TEMPLATES_KEY,
+        queryFn: fetchCertificateTemplates,
+        enabled: options?.enabled ?? true,
+    });
 }
 
 /** "Manual Handling" from "Manual Handling Cert.docx" */
@@ -39,6 +44,7 @@ function validateTemplateFile(file: File): void {
 /** The file checked as a template: its placeholders, or an error saying what is wrong */
 async function readTemplate(file: File): Promise<{ tags: string[] }> {
     validateTemplateFile(file);
+    const { templateTags } = await loadChunk(() => import('../lib/documentRender'));
     return { tags: await templateTags(await file.arrayBuffer()) };
 }
 

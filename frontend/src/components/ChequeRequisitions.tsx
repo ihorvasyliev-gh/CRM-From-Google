@@ -58,7 +58,7 @@ import {
     type ChequeReqHistory,
 } from '../hooks/useChequeRequisitions';
 import { formatDisplayDate, todayISO } from '../lib/dateUtils';
-import { staffNameOf } from '../lib/documentUtils';
+import { staffNameOf } from '../lib/authIdentity';
 import { downloadBlob } from '../lib/download';
 import { toast } from '../lib/toast';
 import { chequeReqFileName, renderChequeReq } from '../lib/chequeReq/docx';

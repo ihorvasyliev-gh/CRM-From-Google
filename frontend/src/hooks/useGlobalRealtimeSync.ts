@@ -252,7 +252,7 @@ export function useGlobalRealtimeSync() {
                     () => {
                         queueInvalidation(
                             isAdmin
-                                ? ['course_sessions', 'reminders_sent', 'reminders_tomorrow_sent', 'viewer_upcoming_courses']
+                                ? ['invite_dates', 'course_sessions', 'reminders_sent', 'reminders_tomorrow_sent', 'viewer_upcoming_courses']
                                 : ['viewer_upcoming_courses', 'restricted_student_detail']
                         );
                     }

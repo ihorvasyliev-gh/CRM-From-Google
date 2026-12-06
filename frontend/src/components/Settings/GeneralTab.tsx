@@ -16,7 +16,7 @@ import {
     User,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { staffNameOf } from '../../lib/documentUtils';
+import { staffNameOf } from '../../lib/authIdentity';
 import {
     DEFAULT_ORGANIZER_EMAIL,
     DEFAULT_ORGANIZER_NAME,

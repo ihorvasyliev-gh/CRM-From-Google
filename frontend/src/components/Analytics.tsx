@@ -9,7 +9,6 @@ import { useEnrollmentList } from '../hooks/useEnrollments';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import type { EnrollmentWithRelations } from '../lib/documentUtils';
 import { cleanVariant, type EmploymentStatusRow, type Student } from '../lib/types';
-import StudentDetail from './StudentDetail';
 import { Button } from './ui/Button';
 import { Segmented, UnderlineTabs, type UnderlineTab } from './ui/Tabs';
 import { DateInput } from './ui/DatePicker';
@@ -29,6 +28,7 @@ import {
 // tool only needs to re-render when its data changes
 const MultiCourseCompletersTab = memo(lazyWithRetry(() => import('./Analytics/MultiCourseCompletersTab')));
 const SummaryReportModal = lazyWithRetry(() => import('./Analytics/SummaryReportModal'));
+const StudentDetail = lazyWithRetry(() => import('./StudentDetail'));
 
 const EMPTY_ENROLLMENTS: EnrollmentWithRelations[] = [];
 const EMPTY_STATUSES: EmploymentStatusRow[] = [];
@@ -412,12 +412,14 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
             )}
 
             {!onOpenStudentDetail && shownStudent && (
-                <StudentDetail
-                    open={!!selectedStudent}
-                    student={shownStudent}
-                    onClose={() => setSelectedStudent(null)}
-                    onStudentUpdated={setSelectedStudent}
-                />
+                <Suspense fallback={null}>
+                    <StudentDetail
+                        open={!!selectedStudent}
+                        student={shownStudent}
+                        onClose={() => setSelectedStudent(null)}
+                        onStudentUpdated={setSelectedStudent}
+                    />
+                </Suspense>
             )}
         </div>
     );

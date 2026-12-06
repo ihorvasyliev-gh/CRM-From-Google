@@ -1,5 +1,6 @@
-import { useEffect, useState, type ChangeEvent } from 'react';
+import { Suspense, useEffect, useState, type ChangeEvent } from 'react';
 import { CheckSquare, Download, FileInput, FileSpreadsheet, FileText, HelpCircle, Pencil, Plus, Trash2, Type, Wand2, X } from 'lucide-react';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import Card, { SectionHeader } from './ui/Card';
 import { Button, IconButton } from './ui/Button';
 import Badge from './ui/Badge';
@@ -16,12 +17,13 @@ import { readWorkbook, SHEET_ACCEPT, type Workbook } from '../lib/pdfForms/excel
 import { clearWinner, rankTemplatesForWorkbook, type TemplateFit } from '../lib/pdfForms/pick';
 import { templateColumns } from '../lib/pdfForms/plan';
 import type { PdfFormTemplate } from '../lib/pdfForms/types';
-import FillView from './PdfForms/FillView';
 import SavedScreen from './PdfForms/SavedScreen';
-import TemplateEditor from './PdfForms/TemplateEditor';
-import WordConverter from './PdfForms/WordConverter';
 import { usePersistentState } from '../hooks/usePersistentState';
 import type { NavigateFn } from '../lib/navigation';
+
+const FillView = lazyWithRetry(() => import('./PdfForms/FillView'));
+const TemplateEditor = lazyWithRetry(() => import('./PdfForms/TemplateEditor'));
+const WordConverter = lazyWithRetry(() => import('./PdfForms/WordConverter'));
 
 type View = { mode: 'list' } | { mode: 'fill'; id: string; workbook?: Workbook; sheetIndex?: number } | { mode: 'edit'; id: string | null } | { mode: 'saved'; id: string; first: boolean };
 
@@ -59,6 +61,11 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
     }, [error]);
     const [view, setView] = useState<View>({ mode: 'list' });
     const [tab, setTab] = usePersistentState<Tab>('pdf_forms_tab', 'sheet', { validate: (v): v is Tab => v === 'sheet' || v === 'word' });
+    const [wordVisited, setWordVisited] = useState<boolean>(() => tab === 'word');
+    const handleTabChange = (next: Tab) => {
+        if (next === 'word') setWordVisited(true);
+        setTab(next);
+    };
     const [confirmDelete, setConfirmDelete] = useState<PdfFormTemplate | null>(null);
     const [choice, setChoice] = useState<{ workbook: Workbook; fits: TemplateFit[] } | null>(null);
     const [reading, setReading] = useState(false);
@@ -110,12 +117,14 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
     if (view.mode === 'edit' && canManage) {
         const template = view.id ? templates.find(t => t.id === view.id) ?? null : null;
         return (
-            <TemplateEditor
-                key={view.id ?? 'new'}
-                template={template}
-                onBack={() => setView({ mode: 'list' })}
-                onSaved={saved => setView({ mode: 'saved', id: saved.id, first: !template })}
-            />
+            <Suspense fallback={<SkeletonRows rows={6} />}>
+                <TemplateEditor
+                    key={view.id ?? 'new'}
+                    template={template}
+                    onBack={() => setView({ mode: 'list' })}
+                    onSaved={saved => setView({ mode: 'saved', id: saved.id, first: !template })}
+                />
+            </Suspense>
         );
     }
     if (view.mode === 'saved') {
@@ -136,16 +145,18 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
         const template = templates.find(t => t.id === view.id);
         if (template) {
             return (
-                <FillView
-                    key={template.id}
-                    template={template}
-                    initialWorkbook={view.workbook ?? null}
-                    initialSheetIndex={view.sheetIndex}
-                    canManage={canManage}
-                    crmRole={crmRole}
-                    onBack={() => setView({ mode: 'list' })}
-                    onEdit={() => setView({ mode: 'edit', id: template.id })}
-                />
+                <Suspense fallback={<SkeletonRows rows={6} />}>
+                    <FillView
+                        key={template.id}
+                        template={template}
+                        initialWorkbook={view.workbook ?? null}
+                        initialSheetIndex={view.sheetIndex}
+                        canManage={canManage}
+                        crmRole={crmRole}
+                        onBack={() => setView({ mode: 'list' })}
+                        onEdit={() => setView({ mode: 'edit', id: template.id })}
+                    />
+                </Suspense>
             );
         }
     }
@@ -184,7 +195,7 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
             <Segmented
                 ariaLabel="PDF Forms"
                 value={tab}
-                onChange={setTab}
+                onChange={handleTabChange}
                 className="w-fit"
                 options={[
                     { value: 'sheet', label: 'Fill from a spreadsheet', icon: <FileSpreadsheet size={13} /> },
@@ -198,13 +209,17 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
                     : 'Fill in the same PDF form for many people, using a spreadsheet or a CRM course roster.'}
             </p>
 
-            {/* Both stay mounted, so a form being filled in survives a look at the other tab */}
-            <div className={tab === 'word' ? '' : 'hidden'}>
-                <WordConverter
-                    admin={admin}
-                    onOpenDocumentsTemplates={onNavigate ? () => onNavigate('documents', { docTab: 'templates' }) : undefined}
-                />
-            </div>
+            {/* Mount WordConverter lazily on first visit, then keep it mounted so drafts survive tab switches */}
+            {(wordVisited || tab === 'word') && (
+                <div className={tab === 'word' ? '' : 'hidden'}>
+                    <Suspense fallback={<SkeletonRows rows={6} />}>
+                        <WordConverter
+                            admin={admin}
+                            onOpenDocumentsTemplates={onNavigate ? () => onNavigate('documents', { docTab: 'templates' }) : undefined}
+                        />
+                    </Suspense>
+                </div>
+            )}
 
             <div className={tab === 'sheet' ? 'space-y-5' : 'hidden'}>
             {!guideHidden && (

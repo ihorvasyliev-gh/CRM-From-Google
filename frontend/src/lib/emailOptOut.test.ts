@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
 
 const inMock = vi.hoisted(() => vi.fn());
 const eqMock = vi.hoisted(() => vi.fn());
@@ -13,13 +14,26 @@ vi.mock('./supabase', () => ({
     },
 }));
 
-import { fetchOptedOutEmails, normalizeEmail, partitionByOptOut, skippedNote, updateEmailOptOutNote } from './emailOptOut';
+import {
+    configureEmailOptOutCache,
+    EMAIL_OPT_OUTS_KEY,
+    fetchOptedOutEmails,
+    normalizeEmail,
+    partitionByOptOut,
+    skippedNote,
+    updateEmailOptOutNote,
+} from './emailOptOut';
 
 describe('emailOptOut', () => {
     beforeEach(() => {
         inMock.mockReset();
         eqMock.mockReset();
         updateMock.mockClear();
+        configureEmailOptOutCache(null);
+    });
+
+    afterEach(() => {
+        configureEmailOptOutCache(null);
     });
 
     it('normalizes emails', () => {
@@ -51,6 +65,18 @@ describe('emailOptOut', () => {
         const result = await fetchOptedOutEmails(['A@x.com', 'a@x.com', 'b@x.com']);
         expect(inMock).toHaveBeenCalledWith('email', ['a@x.com', 'b@x.com']);
         expect(result).toEqual(new Set(['a@x.com']));
+    });
+
+    it('reuses a fresh React Query cache with zero Supabase requests', async () => {
+        const client = new QueryClient();
+        client.setQueryData(EMAIL_OPT_OUTS_KEY, [
+            { email: 'unsub@example.com', note: null, opted_out_at: '2026-01-01T00:00:00Z' },
+        ]);
+        configureEmailOptOutCache(client);
+
+        const result = await fetchOptedOutEmails(['UNSUB@example.com', 'active@example.com']);
+        expect(result).toEqual(new Set(['unsub@example.com']));
+        expect(inMock).not.toHaveBeenCalled();
     });
 
     it('treats a missing table (migration not applied) as an empty list', async () => {

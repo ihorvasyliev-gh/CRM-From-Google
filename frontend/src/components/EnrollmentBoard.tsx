@@ -1,8 +1,9 @@
-import { useState, useMemo, useEffect, useCallback, useRef, startTransition } from 'react';
+import { Suspense, useState, useMemo, useEffect, useCallback, useRef, startTransition } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, Calendar, Globe, GraduationCap, Mail, RotateCcw, X } from 'lucide-react';
 import { DndContext, DragEndEvent, DragStartEvent, DragOverlay, closestCenter, pointerWithin, rectIntersection, type CollisionDetection, KeyboardSensor, MouseSensor, useSensor, useSensors, MeasuringStrategy, defaultDropAnimationSideEffects } from '@dnd-kit/core';
 import { supabase } from '../lib/supabase';
+import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { usePersistentState } from '../hooks/usePersistentState';
 
 import { useEnrollments, type EnrollmentRow } from '../hooks/useEnrollments';
@@ -16,7 +17,6 @@ import { useSentReminders } from '../lib/reminders';
 import { triggerBoardUndo } from '../lib/statusUndo';
 import { useStudentFlags } from '../hooks/useStudentFlags';
 import { cleanVariant, fullName, getCoursePill, isEnrollmentStatus, PIPELINE_STATUSES, SECONDARY_STATUSES, Student, type EnrollmentStatus } from '../lib/types';
-import StudentDetail from './StudentDetail';
 import { formatDayDateShort, todayISO } from '../lib/dateUtils';
 import { STATUS_CONFIG } from '../lib/statusConfig';
 import { listEmailOptOutsSafe, normalizeEmail } from '../lib/emailOptOut';
@@ -29,8 +29,6 @@ import StatusColumn from './EnrollmentBoard/StatusColumn';
 import EnrollmentCard from './EnrollmentBoard/EnrollmentCard';
 import SecondaryPanel from './EnrollmentBoard/SecondaryPanel';
 import BulkActionBar from './EnrollmentBoard/BulkActionBar';
-import EnrollmentModal from './EnrollmentModal';
-import GenerateDocsModal from './EnrollmentBoard/GenerateDocsModal';
 import InviteDateModal from './EnrollmentBoard/InviteDateModal';
 import ConfirmDateModal from './EnrollmentBoard/ConfirmDateModal';
 import EditNoteModal from './EnrollmentBoard/EditNoteModal';
@@ -38,6 +36,10 @@ import StudentFlagModal from './EnrollmentBoard/StudentFlagModal';
 import SessionManagerModal from './EnrollmentBoard/SessionManagerModal';
 import ConfirmDialog from './ConfirmDialog';
 import Modal from './ui/Modal';
+
+const StudentDetail = lazyWithRetry(() => import('./StudentDetail'));
+const EnrollmentModal = lazyWithRetry(() => import('./EnrollmentModal'));
+const GenerateDocsModal = lazyWithRetry(() => import('./EnrollmentBoard/GenerateDocsModal'));
 import { Button } from './ui/Button';
 import { DateInput } from './ui/DatePicker';
 import { showToast } from '../lib/toast';
@@ -586,6 +588,8 @@ export default function EnrollmentBoard({
     const flagTarget = useLastPresent(flagModalTarget);
     // The others keep what they showed while they animate out
     const enrollModalMount = useDialogMount(enrollModalOpen);
+    const docsMount = useDialogMount(docsFor !== null);
+    const shownDocsFor = useLastPresent(docsFor);
     const secondaryPanelMount = useDialogMount(showSecondary);
     const sessionManagerMount = useDialogMount(!!sessionManagerTarget);
     const shownSessionManager = useLastPresent(sessionManagerTarget);
@@ -1164,24 +1168,26 @@ export default function EnrollmentBoard({
             />
 
             {enrollModalMount.mounted && (
-                <EnrollmentModal
-                    key={`enroll-${enrollModalMount.key}`}
-                    open={enrollModalOpen}
-                    preselectedStudentId={enrollStudentId}
-                    // "Add" on a board filtered to a course starts with that course (and language/date)
-                    preselectedCourseId={!enrollStudentId && selectedCourse !== 'all' ? selectedCourse : undefined}
-                    preselectedVariant={!enrollStudentId && selectedCourse !== 'all' && selectedVariant !== 'all' ? selectedVariant : undefined}
-                    preselectedCourseDate={!enrollStudentId && selectedCourseDate !== 'all' ? selectedCourseDate : undefined}
-                    onSave={() => {
-                        // The modal itself reads the new enrollment into the cached list
-                        showToast('Enrollment created', 'success');
-                        if (detailStudent) setDetailStudent({ ...detailStudent });
-                    }}
-                    onClose={() => {
-                        setEnrollModalOpen(false);
-                        setEnrollStudentId(undefined);
-                    }}
-                />
+                <Suspense fallback={null}>
+                    <EnrollmentModal
+                        key={`enroll-${enrollModalMount.key}`}
+                        open={enrollModalOpen}
+                        preselectedStudentId={enrollStudentId}
+                        // "Add" on a board filtered to a course starts with that course (and language/date)
+                        preselectedCourseId={!enrollStudentId && selectedCourse !== 'all' ? selectedCourse : undefined}
+                        preselectedVariant={!enrollStudentId && selectedCourse !== 'all' && selectedVariant !== 'all' ? selectedVariant : undefined}
+                        preselectedCourseDate={!enrollStudentId && selectedCourseDate !== 'all' ? selectedCourseDate : undefined}
+                        onSave={() => {
+                            // The modal itself reads the new enrollment into the cached list
+                            showToast('Enrollment created', 'success');
+                            if (detailStudent) setDetailStudent({ ...detailStudent });
+                        }}
+                        onClose={() => {
+                            setEnrollModalOpen(false);
+                            setEnrollStudentId(undefined);
+                        }}
+                    />
+                </Suspense>
             )}
 
             {sessionManagerMount.mounted && (
@@ -1296,31 +1302,36 @@ export default function EnrollmentBoard({
                 onCancel={() => setDeleteTarget(null)}
             />
 
-            <GenerateDocsModal
-                open={docsFor !== null}
-                selected={docsFor ?? []}
-                onClose={done => {
-                    setDocsFor(null);
-                    if (done) bulkActions.clearSelection();
-                }}
-                onOpenStudio={onNavigate ? () => {
-                    const list = docsFor ?? [];
-                    const courseIds = [...new Set(list.map(e => e.course_id).filter(Boolean))];
-                    const singleCourseId = courseIds.length === 1 ? courseIds[0] : undefined;
-                    const dates = [...new Set(
-                        list.map(e => (e.completed_date || e.confirmed_date || e.invited_date || '').slice(0, 10)).filter(Boolean),
-                    )];
-                    const singleDate = dates.length === 1 ? dates[0] : undefined;
-                    const allCompleted = list.length > 0 && list.every(e => e.status === 'completed');
-                    setDocsFor(null);
-                    onNavigate('documents', {
-                        courseId: singleCourseId,
-                        courseDate: singleDate,
-                        status: allCompleted ? 'completed' : 'confirmed',
-                        docTab: 'generate',
-                    });
-                } : undefined}
-            />
+            {docsMount.mounted && (
+                <Suspense fallback={null}>
+                    <GenerateDocsModal
+                        key={`docs-${docsMount.key}`}
+                        open={docsFor !== null}
+                        selected={shownDocsFor ?? []}
+                        onClose={done => {
+                            setDocsFor(null);
+                            if (done) bulkActions.clearSelection();
+                        }}
+                        onOpenStudio={onNavigate ? () => {
+                            const list = docsFor ?? [];
+                            const courseIds = [...new Set(list.map(e => e.course_id).filter(Boolean))];
+                            const singleCourseId = courseIds.length === 1 ? courseIds[0] : undefined;
+                            const dates = [...new Set(
+                                list.map(e => (e.completed_date || e.confirmed_date || e.invited_date || '').slice(0, 10)).filter(Boolean),
+                            )];
+                            const singleDate = dates.length === 1 ? dates[0] : undefined;
+                            const allCompleted = list.length > 0 && list.every(e => e.status === 'completed');
+                            setDocsFor(null);
+                            onNavigate('documents', {
+                                courseId: singleCourseId,
+                                courseDate: singleDate,
+                                status: allCompleted ? 'completed' : 'confirmed',
+                                docTab: 'generate',
+                            });
+                        } : undefined}
+                    />
+                </Suspense>
+            )}
             <ConfirmDialog
                 open={bulkDeleteOpen}
                 title="Delete Selected Enrollments"
@@ -1375,14 +1386,16 @@ export default function EnrollmentBoard({
 
             {/* Student Detail Drawer (standalone fallback; App mounts a single URL-driven drawer) */}
             {!onOpenStudentDetail && shownDetail && (
-                <StudentDetail
-                    open={!!detailStudent}
-                    student={shownDetail}
-                    onClose={() => setDetailStudent(null)}
-                    onEnroll={openEnrollFromDetail}
-                    onStudentUpdated={setDetailStudent}
-                    onNavigate={handleStudentDetailNavigate}
-                />
+                <Suspense fallback={null}>
+                    <StudentDetail
+                        open={!!detailStudent}
+                        student={shownDetail}
+                        onClose={() => setDetailStudent(null)}
+                        onEnroll={openEnrollFromDetail}
+                        onStudentUpdated={setDetailStudent}
+                        onNavigate={handleStudentDetailNavigate}
+                    />
+                </Suspense>
             )}
         </div>
     );

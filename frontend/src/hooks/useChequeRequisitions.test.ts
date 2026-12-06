@@ -4,6 +4,7 @@ import { renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
     CHEQUE_REQ_KEY,
+    CHEQUE_SUPPLIERS_SUMMARY_KEY,
     fetchChequeReqHistory,
     fetchChequeSuppliersSummary,
     useResetSupplierMemory,
@@ -391,7 +392,13 @@ describe('useUpdateChequeReqStatus', () => {
             notes: 'Initial note',
         });
         expect(eq).toHaveBeenCalledWith('id', 'req-42');
-        expect(invalidate).toHaveBeenCalledWith({ queryKey: CHEQUE_REQ_KEY });
+        expect(queryClient.getQueryData<ChequeReqHistory>(CHEQUE_REQ_KEY)?.rows[0]).toMatchObject({
+            id: 'req-42',
+            status: 'paid',
+            cheque_number: 'CHQ-420',
+        });
+        expect(invalidate).not.toHaveBeenCalledWith({ queryKey: CHEQUE_REQ_KEY });
+        expect(invalidate).toHaveBeenCalledWith({ queryKey: CHEQUE_SUPPLIERS_SUMMARY_KEY });
     });
 
     it('fetches existing meta on cold cache and falls back to meta-only update before migration 95', async () => {

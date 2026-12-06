@@ -8,13 +8,14 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { AuthProvider } from './contexts/AuthContext'
 import { lazyWithRetry } from './lib/lazyWithRetry'
 import { configureEnrollmentCache } from './lib/enrollmentCache'
+import { configureEmailOptOutCache } from './lib/emailOptOut'
 import { shouldRetryQuery } from './lib/queryRetry'
 import ErrorBoundary from './components/ErrorBoundary'
 import UpdateNotice from './components/UpdateNotice'
 import { PublicPageFallback, AppFallback } from './components/ui/PageFallbacks'
-// Self-hosted variable fonts (bundled under /assets, no third-party request or preload)
+// Self-hosted variable font (bundled under /assets, no third-party request or preload)
+// JetBrains Mono is loaded inside App.tsx only for signed-in staff shells, keeping public routes lean.
 import '@fontsource-variable/inter'
-import '@fontsource-variable/jetbrains-mono'
 import './index.css'
 
 // Code-split routes so public confirmation pages don't download heavy admin bundles
@@ -39,6 +40,7 @@ const queryClient = new QueryClient({
 })
 
 configureEnrollmentCache(queryClient)
+configureEmailOptOutCache(queryClient)
 
 // Opt-in runtime telemetry (?perf=1 or localStorage.crm_perf === '1'): zero cost in normal sessions
 try {
