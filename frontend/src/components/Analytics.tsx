@@ -137,22 +137,32 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
         return presetPeriod(preset);
     }, [preset, custom, counted]);
 
-    // The figures render from deferred copies: the period buttons respond at once while the
-    // page re-counts in the background
-    const deferredCounted = useDeferredValue(counted);
-    const deferredAllReportable = useDeferredValue(allReportable);
-    const deferredPeriod = useDeferredValue(period);
-    const isStale = deferredCounted !== counted || deferredPeriod !== period;
+    // The figures render from a single deferred bundle so changing preset/compareMode/period
+    // never runs buildInsights twice in a row.
+    const reportInputs = useMemo(
+        () => ({ counted, allReportable, scoped, period, preset, compareMode }),
+        [counted, allReportable, scoped, period, preset, compareMode],
+    );
+    const deferredInputs = useDeferredValue(reportInputs);
+    const {
+        counted: deferredCounted,
+        allReportable: deferredAllReportable,
+        scoped: deferredScoped,
+        period: deferredPeriod,
+        preset: deferredPreset,
+        compareMode: deferredCompareMode,
+    } = deferredInputs;
+    const isStale = deferredInputs !== reportInputs;
 
     const insights = useMemo(
         () => buildInsights(deferredCounted, employmentStatuses, deferredPeriod, {
-            compare: preset !== 'all',
-            compareMode,
+            compare: deferredPreset !== 'all',
+            compareMode: deferredCompareMode,
         }),
-        [deferredCounted, employmentStatuses, deferredPeriod, preset, compareMode],
+        [deferredCounted, employmentStatuses, deferredPeriod, deferredPreset, deferredCompareMode],
     );
     const narrative = useMemo(() => buildNarrative(insights), [insights]);
-    const runs = useMemo(() => listCourseRuns(scoped, e => completedIn(e, deferredPeriod)), [scoped, deferredPeriod]);
+    const runs = useMemo(() => listCourseRuns(deferredScoped, e => completedIn(e, deferredPeriod)), [deferredScoped, deferredPeriod]);
     const inPeriod = useMemo(
         () => deferredCounted.filter(e => registeredIn(e, deferredPeriod) || completedIn(e, deferredPeriod)),
         [deferredCounted, deferredPeriod],
@@ -190,6 +200,16 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     const handleDrillDown = useCallback((title: string, data: EnrollmentWithRelations[], runKey?: string) => {
         setDrillDown({ isOpen: true, title, data, runKey });
     }, []);
+    const handleCloseDrillDown = useCallback(() => {
+        setDrillDown(prev => ({ ...prev, isOpen: false }));
+    }, []);
+    const handleOpenStudent = useCallback((student: Student) => {
+        if (onOpenStudentDetail) {
+            onOpenStudentDetail(student.id);
+        } else {
+            setSelectedStudent(student);
+        }
+    }, [onOpenStudentDetail]);
 
     // A whole course run (all its enrollments, whatever the filters) in or out of reports
     const queryClient = useQueryClient();
@@ -340,13 +360,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
                             allEnrollments={deferredAllReportable}
                             filteredEnrollments={inPeriodAllCourses}
                             employmentStatuses={employmentStatuses}
-                            onOpenStudent={student => {
-                                if (onOpenStudentDetail) {
-                                    onOpenStudentDetail(student.id);
-                                } else {
-                                    setSelectedStudent(student);
-                                }
-                            }}
+                            onOpenStudent={handleOpenStudent}
                         />
                     </Suspense>
                 )}
@@ -366,7 +380,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
 
             <DrillDownModal
                 isOpen={drillDown.isOpen}
-                onClose={() => setDrillDown(prev => ({ ...prev, isOpen: false }))}
+                onClose={handleCloseDrillDown}
                 title={drillDown.title}
                 data={drillDown.data}
                 employmentStatuses={employmentStatuses}

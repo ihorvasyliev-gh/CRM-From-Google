@@ -168,17 +168,22 @@ export async function fetchAdminStudentsRpcPage({
 const ALL_CHUNK = 1000;
 
 
-/** Every student matching the search, for the filtered list (read 1000 at a time) */
-export async function fetchAllStudents(search: string): Promise<Student[]> {
+/** Every student matching the search, optionally capped at `maxRows` (read up to 1000 at a time). */
+export async function fetchAllStudents(search: string, maxRows?: number): Promise<Student[]> {
+    const limit = maxRows && maxRows > 0 ? maxRows : Infinity;
     const all: Student[] = [];
-    for (let from = 0; ; from += ALL_CHUNK) {
+    for (let from = 0; all.length < limit; from += ALL_CHUNK) {
+        const remaining = limit - all.length;
+        const pageSize = Number.isFinite(remaining) ? Math.min(ALL_CHUNK, remaining) : ALL_CHUNK;
         let query = supabase.from('students').select('*').order('created_at', { ascending: false }).order('id');
         if (search) buildStudentSearchFilters(search).forEach(filter => { query = query.or(filter); });
-        const { data, error } = await query.range(from, from + ALL_CHUNK - 1);
+        const { data, error } = await query.range(from, from + pageSize - 1);
         if (error) throw error;
-        all.push(...((data || []) as Student[]));
-        if (!data || data.length < ALL_CHUNK) return all;
+        const batch = (data || []) as Student[];
+        all.push(...batch);
+        if (batch.length < pageSize) return all;
     }
+    return all;
 }
 
 // ─── Eircode and phone hints for the student form ──────────────────────

@@ -593,7 +593,6 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         if (!grad) return;
         callHistorySnapshotsRef.current.set(grad.student_id, { ...grad });
         await saveGraduateOutcome(grad, values);
-        void fetchGraduates();
         queryClient.invalidateQueries({ queryKey: ['analytics_employment_statuses_v1'] });
         queryClient.invalidateQueries({ queryKey: ['outcomes_graduates'] });
         showToast('Student status has been updated.', 'success');
@@ -1778,7 +1777,6 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                     }}
                     onSaved={() => {
                         callSession.releaseOnComplete(shownGrad.student_id);
-                        fetchGraduates();
                         queryClient.invalidateQueries({ queryKey: ['analytics_employment_statuses_v1'] });
                         queryClient.invalidateQueries({ queryKey: ['outcomes_graduates'] });
                         showToast('Student status has been updated.', 'success');

@@ -8,6 +8,7 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { AuthProvider } from './contexts/AuthContext'
 import { lazyWithRetry } from './lib/lazyWithRetry'
 import { configureEnrollmentCache } from './lib/enrollmentCache'
+import { shouldRetryQuery } from './lib/queryRetry'
 import ErrorBoundary from './components/ErrorBoundary'
 import UpdateNotice from './components/UpdateNotice'
 import { PublicPageFallback, AppFallback } from './components/ui/PageFallbacks'
@@ -31,17 +32,24 @@ const queryClient = new QueryClient({
             staleTime: 1000 * 60 * 5, // 5 minutes fresh cache for instant tab switches
             gcTime: 1000 * 60 * 30, // 30 minutes cache persistence across navigation
             refetchOnWindowFocus: false, // Prevent lag spikes/CPU drain when switching windows
-            retry: (failureCount, error: unknown) => {
-                // Don't hammer the API on permission / validation errors — only retry transient failures
-                const status = (error as { status?: number; code?: string } | null)?.status;
-                if (status && status >= 400 && status < 500) return false;
-                return failureCount < 2;
-            },
+            refetchOnReconnect: false, // useGlobalRealtimeSync coordinates reconnect catch-up
+            retry: shouldRetryQuery,
         },
     },
 })
 
 configureEnrollmentCache(queryClient)
+
+// Opt-in runtime telemetry (?perf=1 or localStorage.crm_perf === '1'): zero cost in normal sessions
+try {
+    const perfParam = new URLSearchParams(window.location.search).get('perf')
+    const perfEnabled = perfParam === '1' || (perfParam !== '0' && window.localStorage.getItem('crm_perf') === '1')
+    if (perfEnabled) {
+        void import('./lib/perfTelemetry').then(m => m.installPerfTelemetry(queryClient))
+    }
+} catch {
+    // Ignore storage/URL errors in restricted contexts
+}
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>

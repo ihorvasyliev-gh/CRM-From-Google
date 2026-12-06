@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import type { EnrollmentRow } from './useEnrollments';
@@ -411,7 +411,7 @@ export function useBulkActions({
         }
     }, [showToast]);
 
-    return {
+    return useMemo(() => ({
         selectedIds,
         /** A bulk status change, priority change or delete is being saved */
         busy,
@@ -433,5 +433,26 @@ export function useBulkActions({
         handleCopySelectedEmails,
         handleCopySelectedPhones,
         handleExportRosterXlsx,
-    };
+    }), [
+        selectedIds,
+        busy,
+        toggleSelect,
+        deselect,
+        selectMany,
+        replaceSelection,
+        keepOnly,
+        selectAllInList,
+        clearSelection,
+        bulkUpdateStatus,
+        bulkSetPriority,
+        bulkAddNote,
+        bulkRestoreIds,
+        bulkCompleteIds,
+        bulkDeleteIds,
+        handleBulkDelete,
+        handleCopyEmails,
+        handleCopySelectedEmails,
+        handleCopySelectedPhones,
+        handleExportRosterXlsx,
+    ]);
 }

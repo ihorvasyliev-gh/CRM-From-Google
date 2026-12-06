@@ -440,10 +440,12 @@ function App() {
         toggleDensity,
     });
 
-    const openGlobalAddStudent = () => {
+    const openApprovals = useCallback(() => setApprovalsModalOpen(true), []);
+    const openGlobalEnrollModal = useCallback(() => setGlobalEnrollModalOpen(true), []);
+    const openGlobalAddStudent = useCallback(() => {
         setGlobalEditStudent(null);
         setGlobalAddStudentOpen(true);
-    };
+    }, []);
 
     const openGlobalEditStudent = (student: Student) => {
         setGlobalEditStudent({
@@ -962,10 +964,10 @@ function App() {
                                             onNavigate={navigate}
                                             onOpenStudentDetail={handleOpenStudentDetail}
                                             pendingApprovalsCount={pendingApprovalsCount}
-                                            onOpenApprovals={() => setApprovalsModalOpen(true)}
-                                            onAddStudent={() => openGlobalAddStudent()}
-                                            onAddEnrollment={() => setGlobalEnrollModalOpen(true)}
-                                            onQuickTodo={seed => openQuickTodo(seed)}
+                                            onOpenApprovals={openApprovals}
+                                            onAddStudent={openGlobalAddStudent}
+                                            onAddEnrollment={openGlobalEnrollModal}
+                                            onQuickTodo={openQuickTodo}
                                         />
                                     )}
                                     {tab === 'students' && (
@@ -983,10 +985,10 @@ function App() {
                                             initialInviteFilter={activeTab === 'enrollments' ? navState?.inviteFilter : undefined}
                                             initialStatus={activeTab === 'enrollments' ? navState?.status : undefined}
                                             navKey={activeTab === 'enrollments' ? location.key : undefined}
-                                            onOpenApprovals={() => setApprovalsModalOpen(true)}
+                                            onOpenApprovals={openApprovals}
                                             onNavigate={navigate}
                                             onOpenStudentDetail={handleOpenStudentDetail}
-                                            onQuickTodo={seed => openQuickTodo(seed)}
+                                            onQuickTodo={openQuickTodo}
                                         />
                                     )}
                                     {tab === 'todos' && (

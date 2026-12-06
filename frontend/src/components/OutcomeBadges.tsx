@@ -1,11 +1,12 @@
 // Shared by the Outcomes graduates table and the External lists (OutreachLists).
-import { useState, useEffect, type MouseEvent } from 'react';
+import { memo, useState, useEffect, type MouseEvent } from 'react';
 import { AlertCircle, Briefcase, CheckCircle, Loader2, Mail, MailX, Phone, PhoneMissed, PhoneOutgoing, Send, X } from 'lucide-react';
 import { formatDisplayDate } from '../lib/dateUtils';
 import { employmentTypeLabel, type OutcomeTrackingStatus } from '../lib/employmentTypes';
 import { formatPhoneDisplay, formatPhoneForCall } from '../lib/contactUtils';
 import { formatClaimAge, formatClaimerShortName, type OutcomeCallClaim } from '../lib/callClaims';
 import { useIsMobile } from '../hooks/useScreenSize';
+import { useNowMinute } from '../hooks/useNow';
 
 const pillCls = 'inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full';
 
@@ -195,7 +196,7 @@ export function PhoneLink({
  * Live presence pill shown on a row while someone is actively calling that person.
  * Own claim includes an inline release (×) button; colleague claim shows who & since when.
  */
-export function CallClaimBadge({
+export const CallClaimBadge = memo(function CallClaimBadge({
     claim,
     isMine,
     nowMs,
@@ -208,8 +209,10 @@ export function CallClaimBadge({
     onRelease?: () => void;
     onTakeOver?: () => void;
 }) {
+    const tickNow = useNowMinute(true);
+    const effectiveNow = nowMs !== undefined ? Math.max(tickNow, nowMs) : tickNow;
     const shortName = formatClaimerShortName(claim.claimer_name);
-    const age = formatClaimAge(claim.claimed_at, nowMs);
+    const age = formatClaimAge(claim.claimed_at, effectiveNow);
 
     if (isMine) {
         return (
@@ -263,7 +266,7 @@ export function CallClaimBadge({
             <span>Calling · {shortName}</span>
         </span>
     );
-}
+});
 
 /**
  * Compact desktop action button so someone reading a number off-screen to dial on a desk phone

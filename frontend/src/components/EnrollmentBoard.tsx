@@ -46,6 +46,7 @@ import { computeQueuePositions } from '../lib/queuePositions';
 import { useBoardFilters } from './EnrollmentBoard/useBoardFilters';
 
 const EMPTY_FLAGS: import('../lib/types').StudentFlag[] = [];
+const EMPTY_ITEMS: EnrollmentRow[] = [];
 const isPipelineList = (v: unknown): v is EnrollmentStatus[] =>
     Array.isArray(v) && v.every(item => (PIPELINE_STATUSES as readonly unknown[]).includes(item));
 const EMPTY_COMPLETED_COURSES: Array<{id: string, name: string}> = [];
@@ -517,9 +518,24 @@ export default function EnrollmentBoard({
         void inviteFlowRef.current?.handleSendFollowUp(items.map(e => e.id));
     }, []);
 
+    const {
+        selectedIds,
+        busy: bulkBusy,
+        clearSelection,
+        bulkCompleteIds,
+        bulkUpdateStatus: bulkUpdateStatusAction,
+        bulkSetPriority,
+        bulkAddNote,
+        handleCopySelectedEmails,
+        handleCopySelectedPhones,
+        handleExportRosterXlsx,
+        toggleSelect,
+        deselect,
+    } = bulkActions;
+
     const handleCohortComplete = useCallback((items: EnrollmentRow[]) => {
-        bulkActions.bulkCompleteIds(items.map(e => e.id));
-    }, [bulkActions]);
+        bulkCompleteIds(items.map(e => e.id));
+    }, [bulkCompleteIds]);
 
     const handleCohortCopyLink = useCallback((courseId: string, date: string) => {
         void inviteFlowRef.current?.handleCopyCohortConfirmLink(courseId, [date]);
@@ -553,7 +569,7 @@ export default function EnrollmentBoard({
         setDeleteTarget(null);
         if (await enrollmentsHook.deleteEnrollment(id)) {
             // Drop it from the selection if it was selected (toggleSelect would *add* unselected ids)
-            bulkActions.deselect(id);
+            deselect(id);
         }
     }
 
@@ -567,9 +583,7 @@ export default function EnrollmentBoard({
     const shownBulkMove = useLastPresent(bulkConfirmMoveTarget);
 
     // Escape clears the bulk selection when nothing else is open
-    const selectedIds = bulkActions.selectedIds;
     const hasSelection = selectedIds.size > 0;
-    const clearSelection = bulkActions.clearSelection;
     useEffect(() => {
         if (!hasSelection) return;
         const onKeyDown = (e: KeyboardEvent) => {
@@ -604,7 +618,7 @@ export default function EnrollmentBoard({
     const sensors = useSensors(mouseSensor, keyboardSensor);
 
     const handleBulkUpdateStatus = useCallback((newStatus: EnrollmentStatus) => {
-        const selected = enrollments.filter(e => bulkActions.selectedIds.has(e.id));
+        const selected = enrollments.filter(e => selectedIds.has(e.id));
         const confirmedCount = selected.filter(e => e.status === 'confirmed').length;
 
         if (confirmedCount > 0 && newStatus !== 'confirmed' && newStatus !== 'completed' && newStatus !== 'rejected') {
@@ -616,8 +630,8 @@ export default function EnrollmentBoard({
             return;
         }
 
-        bulkActions.bulkUpdateStatus(newStatus);
-    }, [enrollments, bulkActions]);
+        bulkUpdateStatusAction(newStatus);
+    }, [enrollments, selectedIds, bulkUpdateStatusAction]);
 
     const handleDragEnd = useCallback((event: DragEndEvent) => {
         const { active, over } = event;
@@ -682,8 +696,8 @@ export default function EnrollmentBoard({
         if (!bulkConfirmMoveTarget) return;
         const { newStatus } = bulkConfirmMoveTarget;
         setBulkConfirmMoveTarget(null);
-        bulkActions.bulkUpdateStatus(newStatus);
-    }, [bulkConfirmMoveTarget, bulkActions]);
+        bulkUpdateStatusAction(newStatus);
+    }, [bulkConfirmMoveTarget, bulkUpdateStatusAction]);
 
     const handleDragStart = useCallback((event: DragStartEvent) => {
         setActiveId(event.active.id as string);
@@ -694,7 +708,8 @@ export default function EnrollmentBoard({
     }, []);
 
     const bulkActionBar = useMemo(() => {
-        const selectedEnrollments = enrollments.filter(e => bulkActions.selectedIds.has(e.id));
+        if (selectedIds.size === 0) return null;
+        const selectedEnrollments = enrollments.filter(e => selectedIds.has(e.id));
         const firstCourseId = selectedEnrollments[0]?.course_id;
         const singleCourse = Boolean(firstCourseId && selectedEnrollments.every(e => e.course_id === firstCourseId));
         const sharedDate = singleCourse
@@ -702,17 +717,17 @@ export default function EnrollmentBoard({
             : undefined;
         return (
             <BulkActionBar
-                selectedCount={bulkActions.selectedIds.size}
+                selectedCount={selectedIds.size}
                 selectedEnrollments={selectedEnrollments}
-                busy={bulkActions.busy}
+                busy={bulkBusy}
                 reminding={inviteFlow.reminding}
                 followingUp={inviteFlow.followingUp}
-                handleCopySelectedEmails={() => bulkActions.handleCopySelectedEmails(filteredEnrollments)}
-                handleCopySelectedPhones={() => bulkActions.handleCopySelectedPhones(filteredEnrollments)}
+                handleCopySelectedEmails={() => handleCopySelectedEmails(filteredEnrollments)}
+                handleCopySelectedPhones={() => handleCopySelectedPhones(filteredEnrollments)}
                 bulkUpdateStatus={handleBulkUpdateStatus}
-                bulkSetPriority={bulkActions.bulkSetPriority}
-                bulkAddNote={bulkActions.bulkAddNote}
-                handleExportRoster={() => void bulkActions.handleExportRosterXlsx(selectedEnrollments)}
+                bulkSetPriority={bulkSetPriority}
+                bulkAddNote={bulkAddNote}
+                handleExportRoster={() => void handleExportRosterXlsx(selectedEnrollments)}
                 onAddTodo={onQuickTodo ? () => {
                     const courseName = selectedEnrollments[0]?.courses?.name;
                     onQuickTodo({
@@ -731,14 +746,30 @@ export default function EnrollmentBoard({
                     });
                 } : undefined}
                 handleGenerateDocuments={() => setDocsFor(selectedEnrollments)}
-                sendReminder={() => inviteFlow.handleSendReminder(Array.from(bulkActions.selectedIds))}
-                sendFollowUp={() => inviteFlow.handleSendFollowUp(Array.from(bulkActions.selectedIds))}
+                sendReminder={() => inviteFlowRef.current?.handleSendReminder(Array.from(selectedIds))}
+                sendFollowUp={() => inviteFlowRef.current?.handleSendFollowUp(Array.from(selectedIds))}
                 setBulkDeleteOpen={setBulkDeleteOpen}
-                clearSelection={bulkActions.clearSelection}
-                toggleSelect={bulkActions.toggleSelect}
+                clearSelection={clearSelection}
+                toggleSelect={toggleSelect}
             />
         );
-    }, [enrollments, filteredEnrollments, bulkActions, handleBulkUpdateStatus, inviteFlow, onQuickTodo]);
+    }, [
+        selectedIds,
+        bulkBusy,
+        enrollments,
+        filteredEnrollments,
+        inviteFlow.reminding,
+        inviteFlow.followingUp,
+        handleCopySelectedEmails,
+        handleCopySelectedPhones,
+        handleBulkUpdateStatus,
+        bulkSetPriority,
+        bulkAddNote,
+        handleExportRosterXlsx,
+        onQuickTodo,
+        clearSelection,
+        toggleSelect,
+    ]);
 
     const boardContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -798,6 +829,11 @@ export default function EnrollmentBoard({
         handleStatusBadgeClick(initialStatus);
     }, [initialStatus, handleStatusBadgeClick, setCollapsedColumns]);
 
+    const handleSetEnrollModalOpen = useCallback((open: boolean) => {
+        if (open) setEnrollStudentId(undefined);
+        setEnrollModalOpen(open);
+    }, []);
+
     const expandedCount = PIPELINE_STATUSES.length - collapsedSet.size;
 
     return (
@@ -809,10 +845,7 @@ export default function EnrollmentBoard({
                 filteredCount={filteredEnrollments.length}
                 searchQuery={searchQuery}
                 setSearchQuery={setSearchQuery}
-                setEnrollModalOpen={(open) => {
-                    if (open) setEnrollStudentId(undefined);
-                    setEnrollModalOpen(open);
-                }}
+                setEnrollModalOpen={handleSetEnrollModalOpen}
                 selectedCourse={selectedCourse}
                 setSelectedCourse={setSelectedCourse}
                 uniqueCourses={uniqueCourses}
@@ -981,11 +1014,11 @@ export default function EnrollmentBoard({
                                 >
                                     <StatusColumn
                                         status={status}
-                                        items={byStatus[status] || []}
-                                        selectedIds={bulkActions.selectedIds}
+                                        items={byStatus[status] || EMPTY_ITEMS}
+                                        selectedIds={selectedIds}
                                         selectAllInList={bulkActions.selectAllInList}
                                         handleCopyEmails={bulkActions.handleCopyEmails}
-                                        toggleSelect={bulkActions.toggleSelect}
+                                        toggleSelect={toggleSelect}
                                         selectMany={bulkActions.selectMany}
                                         onSelectTopN={status === 'requested' ? bulkActions.replaceSelection : undefined}
                                         togglePriority={enrollmentsHook.togglePriority}
@@ -1022,7 +1055,7 @@ export default function EnrollmentBoard({
                                         suggestedTopN={status === 'requested' ? selectedCourseMaxCapacity : null}
                                         collapsed={isCollapsed}
                                         canCollapse={expandedCount > 1 || isCollapsed}
-                                        onToggleCollapse={() => toggleCollapseColumn(status)}
+                                        onToggleCollapse={toggleCollapseColumn}
                                         hasSelection={hasSelection}
                                         remindedWeekKeys={status === 'confirmed' ? remindedWeekKeys : undefined}
                                         remindedDayBeforeKeys={status === 'confirmed' ? remindedDayBeforeKeys : undefined}

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, type ReactNode } from 'react';
+import { useState, useMemo, useEffect, useDeferredValue, type ReactNode } from 'react';
 import { Download, FileSpreadsheet, Mail, User, Users, ExternalLink, Check, MapPin } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { Button, IconButton } from '../ui/Button';
@@ -45,6 +45,7 @@ function outcomeSummary(es: EmploymentStatusRow | undefined): { label: string; t
 
 export default function DrillDownModal({ isOpen, onClose, title, data, employmentStatuses, onSelectStudent, actions }: DrillDownModalProps) {
     const [searchQuery, setSearchQuery] = useState('');
+    const deferredSearchQuery = useDeferredValue(searchQuery);
     const [statusFilter, setStatusFilter] = useState<'all' | EnrollmentStatus>('all');
     const [currentPage, setCurrentPage] = useState(1);
     const [copiedCount, setCopiedCount] = useState<number | null>(null);
@@ -83,8 +84,8 @@ export default function DrillDownModal({ isOpen, onClose, title, data, employmen
     // Filter by status + search query
     const filteredData = useMemo(() => {
         const byStatus = statusFilter === 'all' ? data : data.filter(e => e.status === statusFilter);
-        if (!searchQuery.trim()) return byStatus;
-        const q = searchQuery.toLowerCase().trim();
+        const q = deferredSearchQuery.toLowerCase().trim();
+        if (!q) return byStatus;
         return byStatus.filter(e => {
             const name = `${e.students?.first_name || ''} ${e.students?.last_name || ''}`.toLowerCase();
             const email = (e.students?.email || '').toLowerCase();
@@ -93,13 +94,16 @@ export default function DrillDownModal({ isOpen, onClose, title, data, employmen
             const eircode = (e.students?.eircode || '').toLowerCase();
             const course = (e.courses?.name || '').toLowerCase();
             const status = (e.status || '').toLowerCase();
+            if (
+                name.includes(q) || email.includes(q) || phone.includes(q) ||
+                addr.includes(q) || eircode.includes(q) || course.includes(q) || status.includes(q)
+            ) {
+                return true;
+            }
             const norm = normalizeCorkAddress(e.students?.address || null, e.students?.eircode || null);
-            const district = norm.microDistrict.toLowerCase();
-            const macro = norm.macroRegion.toLowerCase();
-
-            return name.includes(q) || email.includes(q) || phone.includes(q) || addr.includes(q) || eircode.includes(q) || course.includes(q) || status.includes(q) || district.includes(q) || macro.includes(q);
+            return norm.microDistrict.toLowerCase().includes(q) || norm.macroRegion.toLowerCase().includes(q);
         });
-    }, [data, statusFilter, searchQuery]);
+    }, [data, statusFilter, deferredSearchQuery]);
 
     const totalPages = Math.ceil(filteredData.length / itemsPerPage) || 1;
     const safePage = Math.min(currentPage, totalPages);

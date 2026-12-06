@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip } from 'recharts';
 import {
@@ -30,6 +30,8 @@ const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'Jul
 
 const REGISTERED = CHART.brand;
 const COMPLETED = CHART.emerald;
+const BAR_CHART_MARGIN = { top: 8, right: 4, left: -22, bottom: 0 };
+const BAR_RADIUS: [number, number, number, number] = [3, 3, 0, 0];
 
 const FATE_RANK: Record<EnrollmentStatus, number> = { withdrawn: 0, rejected: 0, requested: 1, invited: 2, confirmed: 3, completed: 4 };
 const AREA_NAMES: Record<string, string> = {
@@ -72,7 +74,7 @@ function rateDelta(before: number | null | undefined, now: number | null): strin
     return ` · ${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)}pp`;
 }
 
-export default function Overview({
+const Overview = memo(function Overview({
     insights, narrative, enrollments, employmentStatuses = [], runs, everyGraduate, loading, onDrillDown, onSetRunIgnored,
 }: OverviewProps) {
     const { summary, previous, previousOutcomes, outcomes, period } = insights;
@@ -190,7 +192,9 @@ export default function Overview({
             <ExternalListsSummaryCard />
         </div>
     );
-}
+});
+
+export default Overview;
 
 // ── By month ───────────────────────────────────────────────────────
 
@@ -236,7 +240,7 @@ function MonthsCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps, 
                 <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                         data={data}
-                        margin={{ top: 8, right: 4, left: -22, bottom: 0 }}
+                        margin={BAR_CHART_MARGIN}
                         barGap={2}
                         barCategoryGap="22%"
                         onClick={state => {
@@ -248,8 +252,8 @@ function MonthsCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps, 
                         <XAxis dataKey="name" {...axisProps} dy={6} minTickGap={8} />
                         <YAxis {...axisProps} allowDecimals={false} />
                         <RechartsTooltip content={<ChartTooltip />} cursor={tooltipCursor} />
-                        <Bar dataKey="Registered" fill={REGISTERED} radius={[3, 3, 0, 0]} maxBarSize={18} className="cursor-pointer" />
-                        <Bar dataKey="Completed" fill={COMPLETED} radius={[3, 3, 0, 0]} maxBarSize={18} className="cursor-pointer" />
+                        <Bar dataKey="Registered" fill={REGISTERED} radius={BAR_RADIUS} maxBarSize={18} className="cursor-pointer" />
+                        <Bar dataKey="Completed" fill={COMPLETED} radius={BAR_RADIUS} maxBarSize={18} className="cursor-pointer" />
                     </BarChart>
                 </ResponsiveContainer>
             </div>

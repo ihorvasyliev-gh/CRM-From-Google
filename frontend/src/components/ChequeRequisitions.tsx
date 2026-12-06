@@ -268,12 +268,16 @@ export default function ChequeRequisitions({ navState, navKey }: ChequeRequisiti
     const [confirmDelete, setConfirmDelete] = useState<SavedChequeReq | null>(null);
     const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-    // Safe cleanup of any loaded PDF/image invoice resources on unmount
+    // Keep loaded PDF/image invoice handles alive across React <Activity> hide/show transitions
+    // (effect cleanups run whenever a kept tab is hidden, which would destroy the open editor's PDF/ObjectURL).
+    // Resources are released explicitly via replaceQueue() and when the page unloads.
     useEffect(() => {
-        return () => {
+        const handlePageHide = () => {
             queueRef.current?.forEach(s => closeInvoice(s.invoice));
             queueRef.current = null;
         };
+        window.addEventListener('pagehide', handlePageHide);
+        return () => window.removeEventListener('pagehide', handlePageHide);
     }, []);
 
     const registerNavigate = useCallback((fn: (tab: ChequeTabKey) => void) => {

@@ -1,4 +1,4 @@
-import { Children, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Children, isValidElement, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Archive, ChevronLeft, ChevronRight, Link2, Search, X, UserPlus, Globe, SlidersHorizontal, ArrowDownUp, Calendar, GraduationCap, Timer, Star, AlertTriangle, Clock, Pencil, MailX } from 'lucide-react';
 import { formatDayDateShort, formatShortDate } from '../../lib/dateUtils';
 import DateCalendarPicker from './DateCalendarPicker';
@@ -103,6 +103,7 @@ const CHIP_IDLE: Record<ChipTone, string> = {
  */
 function ChipScroller({ label, className = '', children }: { label: string; className?: string; children: ReactNode }) {
     const ref = useRef<HTMLDivElement>(null);
+    const scrollRafRef = useRef<number | null>(null);
     const [edges, setEdges] = useState({ left: false, right: false });
 
     const measure = useCallback(() => {
@@ -113,17 +114,38 @@ function ChipScroller({ label, className = '', children }: { label: string; clas
         setEdges(prev => (prev.left === left && prev.right === right ? prev : { left, right }));
     }, []);
 
-    // Chips come and go with the data, and the row's width follows the window
+    const handleScroll = useCallback(() => {
+        if (scrollRafRef.current !== null) return;
+        scrollRafRef.current = requestAnimationFrame(() => {
+            scrollRafRef.current = null;
+            measure();
+        });
+    }, [measure]);
+
+    const childArray = Children.toArray(children);
+    const chipCount = childArray.length;
+
+    // Observe container width once on mount (re-creating ResizeObserver on every render caused layout thrash)
     useEffect(() => {
-        measure();
         const el = ref.current;
         if (!el || typeof ResizeObserver === 'undefined') return;
         const observer = new ResizeObserver(measure);
         observer.observe(el);
-        return () => observer.disconnect();
-    });
+        return () => {
+            observer.disconnect();
+            if (scrollRafRef.current !== null) {
+                cancelAnimationFrame(scrollRafRef.current);
+                scrollRafRef.current = null;
+            }
+        };
+    }, [measure]);
 
-    const active = Children.toArray(children).findIndex(c => isValidElement<{ active?: boolean }>(c) && c.props.active);
+    // Re-measure scroll edges when chips are added or removed
+    useEffect(() => {
+        measure();
+    }, [measure, chipCount]);
+
+    const active = childArray.findIndex(c => isValidElement<{ active?: boolean }>(c) && c.props.active);
     useEffect(() => {
         const chip = ref.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
         chip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -137,7 +159,7 @@ function ChipScroller({ label, className = '', children }: { label: string; clas
 
     return (
         <div className={`relative min-w-0 ${className}`}>
-            <div ref={ref} role="group" aria-label={label} onScroll={measure} className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+            <div ref={ref} role="group" aria-label={label} onScroll={handleScroll} className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
                 {children}
             </div>
             {edges.left && (
@@ -285,7 +307,7 @@ function formatRange(from: string, to: string) {
     return `${from ? formatShortDate(from.split('T')[0]) : '…'} – ${to ? formatShortDate(to.split('T')[0]) : '…'}`;
 }
 
-export default function FilterBar({
+function FilterBar({
     enrollments,
     enrollmentCount,
     countLoading = false,
@@ -901,3 +923,5 @@ export default function FilterBar({
         </div>
     );
 }
+
+export default memo(FilterBar);

@@ -87,7 +87,7 @@ interface StatusColumnProps {
     /** Desktop column collapse state */
     collapsed?: boolean;
     canCollapse?: boolean;
-    onToggleCollapse?: () => void;
+    onToggleCollapse?: (status: EnrollmentStatus) => void;
     /** True when the floating bulk action bar is open (adds bottom clearance so last cards stay reachable) */
     hasSelection?: boolean;
     /** Upcoming course dates (`courseId|YYYY-MM-DD`) whose 7-day / day-before attendance reminder was sent */
@@ -339,7 +339,7 @@ const StatusColumn = function StatusColumn({
                 <div className={`h-[3px] w-full bg-linear-to-r ${cfg.gradient} shrink-0`} />
                 <button
                     type="button"
-                    onClick={onToggleCollapse}
+                    onClick={() => onToggleCollapse?.(status as EnrollmentStatus)}
                     aria-label={`Expand ${cfg.label} column (${items.length})`}
                     title={`Expand ${cfg.label} (${items.length})`}
                     className="flex-1 w-full flex flex-col items-center py-3 gap-2.5 text-muted hover:text-primary hover:bg-surface-elevated/60 transition-colors cursor-pointer"
@@ -810,7 +810,7 @@ const StatusColumn = function StatusColumn({
                                 <CustomTooltip content={`Collapse ${cfg.label} column`}>
                                     <button
                                         type="button"
-                                        onClick={onToggleCollapse}
+                                        onClick={() => onToggleCollapse(status as EnrollmentStatus)}
                                         aria-label={`Collapse ${cfg.label} column`}
                                         className="hidden xl:inline-flex items-center justify-center p-1 text-muted hover:text-primary hover:bg-surface rounded-lg transition-colors"
                                     >
@@ -909,6 +909,7 @@ export default memo(StatusColumn, (prev, next) => {
     if (prev.onCohortComplete !== next.onCohortComplete) return false;
     if (prev.onCohortCopyLink !== next.onCohortCopyLink) return false;
     if (prev.onCohortAddTodo !== next.onCohortAddTodo) return false;
+    if (prev.onCohortOpenDocuments !== next.onCohortOpenDocuments) return false;
 
     if (prev.items === next.items &&
         prev.selectedIds === next.selectedIds &&

@@ -8,6 +8,19 @@ const POPOVER_WIDTH = 288;
 /** Gap between the field and the calendar, and the least room kept to the window's edges */
 const GAP = 6;
 const EDGE = 8;
+const EMPTY_DATE_COUNTS: Record<string, number> = {};
+const EMPTY_CALENDAR_DAYS: Array<{
+    day: number;
+    month: number;
+    year: number;
+    isCurrentMonth: boolean;
+    isToday: boolean;
+    dateKey: string;
+    isDisabled: boolean;
+    isSelected: boolean;
+    hasEnrollments: boolean;
+    enrollmentCount: number;
+}> = [];
 
 interface DateCalendarPickerProps {
     label: string;
@@ -105,7 +118,7 @@ export default function DateCalendarPicker({
         };
         document.addEventListener('mousedown', onDown);
         document.addEventListener('keydown', onKey, true);
-        window.addEventListener('scroll', onScroll, true);
+        window.addEventListener('scroll', onScroll, { capture: true, passive: true });
         window.addEventListener('resize', place);
         return () => {
             document.removeEventListener('mousedown', onDown);
@@ -124,8 +137,9 @@ export default function DateCalendarPicker({
         return `${day}/${month}/${year}`;
     }, [selectedDate]);
 
-    // Compute enrollment distribution map for highlights
+    // Compute enrollment distribution map for highlights only while the calendar popover is open
     const enrollmentCountsByDate = useMemo(() => {
+        if (!isOpen) return EMPTY_DATE_COUNTS;
         const counts: Record<string, number> = {};
         enrollments.forEach((e) => {
             // Check course filter matches
@@ -147,10 +161,11 @@ export default function DateCalendarPicker({
             counts[key] = (counts[key] || 0) + 1;
         });
         return counts;
-    }, [enrollments, selectedCourse, dateField]);
+    }, [isOpen, enrollments, selectedCourse, dateField]);
 
-    // Calendar grid calculations
+    // Calendar grid calculations (skipped while closed)
     const calendarDays = useMemo(() => {
+        if (!isOpen) return EMPTY_CALENDAR_DAYS;
         // First day of current view month
         const firstDayOfMonth = new Date(currentYear, currentMonth, 1);
         // Weekday index (0 = Sunday, 1 = Monday, etc.) -> Adjust so Monday is 0
@@ -256,7 +271,7 @@ export default function DateCalendarPicker({
         }
 
         return list;
-    }, [currentYear, currentMonth, selectedDate, enrollmentCountsByDate, limitDate, isEndDate]);
+    }, [isOpen, currentYear, currentMonth, selectedDate, enrollmentCountsByDate, limitDate, isEndDate]);
 
     // Handle day selection
     const handleSelectDay = (dayObj: typeof calendarDays[0]) => {

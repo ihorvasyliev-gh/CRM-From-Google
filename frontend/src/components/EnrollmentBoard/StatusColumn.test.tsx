@@ -182,5 +182,30 @@ describe('StatusColumn: date groups, Top N, and collapse rail', () => {
         const expandBtn = screen.getByRole('button', { name: 'Expand Completed column (2)' });
         fireEvent.click(expandBtn);
         expect(onToggleCollapse).toHaveBeenCalledTimes(1);
+        expect(onToggleCollapse).toHaveBeenCalledWith('completed');
+    });
+
+    it('skips re-rendering via React.memo when props are stable and updates when onCohortOpenDocuments changes', () => {
+        const items = [row(1), row(2)];
+        const onToggleCollapse = vi.fn();
+        const onCohortOpenDocuments = vi.fn();
+        const stableProps = {
+            ...baseProps,
+            status: 'completed' as const,
+            items,
+            canCollapse: true,
+            onToggleCollapse,
+            onCohortOpenDocuments,
+        };
+
+        const compare = (StatusColumn as unknown as {
+            compare?: (prev: typeof stableProps, next: typeof stableProps) => boolean;
+        }).compare;
+        expect(typeof compare).toBe('function');
+
+        // Stable props including stable onToggleCollapse -> memo bails out (returns true)
+        expect(compare!(stableProps, { ...stableProps })).toBe(true);
+        // Changing onCohortOpenDocuments -> memo does NOT bail out (returns false)
+        expect(compare!(stableProps, { ...stableProps, onCohortOpenDocuments: vi.fn() })).toBe(false);
     });
 });

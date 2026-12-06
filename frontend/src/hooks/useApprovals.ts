@@ -3,9 +3,11 @@ import { supabase } from '../lib/supabase';
 import { PendingCompletionRequest } from '../lib/types';
 import { refreshCachedEnrollments } from '../lib/enrollmentCache';
 
+export const PENDING_COMPLETIONS_KEY = ['pending_completions'] as const;
+
 export function usePendingApprovalsList(enabled: boolean = true) {
     return useQuery<PendingCompletionRequest[]>({
-        queryKey: ['pending_completions'],
+        queryKey: PENDING_COMPLETIONS_KEY,
         queryFn: async () => {
             const { data, error } = await supabase.rpc('get_pending_completions');
             if (error) {
@@ -47,7 +49,7 @@ export function useRequestCompletion() {
             return data;
         },
         onSuccess: (_data, { enrollmentIds }) => {
-            queryClient.invalidateQueries({ queryKey: ['pending_completions'] });
+            queryClient.invalidateQueries({ queryKey: PENDING_COMPLETIONS_KEY });
             queryClient.invalidateQueries({ queryKey: ['viewer_courses'] });
             queryClient.invalidateQueries({ queryKey: ['viewer_course_roster'] });
             queryClient.invalidateQueries({ queryKey: ['restricted_student_detail'] });
@@ -68,7 +70,7 @@ export function useApproveCompletion() {
             return data;
         },
         onSuccess: (_data, { enrollmentIds }) => {
-            queryClient.invalidateQueries({ queryKey: ['pending_completions'] });
+            queryClient.invalidateQueries({ queryKey: PENDING_COMPLETIONS_KEY });
             void refreshCachedEnrollments(queryClient, enrollmentIds);
             queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
             queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });
@@ -94,7 +96,7 @@ export function useRejectCompletion() {
             return data;
         },
         onSuccess: (_data, { enrollmentIds }) => {
-            queryClient.invalidateQueries({ queryKey: ['pending_completions'] });
+            queryClient.invalidateQueries({ queryKey: PENDING_COMPLETIONS_KEY });
             void refreshCachedEnrollments(queryClient, enrollmentIds);
             queryClient.invalidateQueries({ queryKey: ['viewer_courses'] });
             queryClient.invalidateQueries({ queryKey: ['viewer_course_roster'] });

@@ -43,6 +43,7 @@ export interface SyncHealthEvaluation {
 export const SYNC_STALE_THRESHOLD_MS = 3 * 60 * 60 * 1000; // 3 hours
 
 export const SYNC_RUNS_QUERY_KEY = ['sync_runs'] as const;
+export const SYNC_RUNS_DEFAULT_LIMIT = 40;
 
 export const SYNC_JOB_LABELS: Record<SyncJobName, string> = {
     onFormSubmit: 'Google Form Submit',
@@ -62,7 +63,7 @@ function isMissingSyncTable(error: { code?: string; message?: string } | null | 
  * Gracefully returns `{ runs: [], available: false }` when migration 107 is not yet applied
  * or when running under partial test mocks.
  */
-export async function fetchRecentSyncRuns(limit = 30): Promise<SyncRunsResult> {
+export async function fetchRecentSyncRuns(limit = SYNC_RUNS_DEFAULT_LIMIT): Promise<SyncRunsResult> {
     try {
         const fromFn = (supabase as { from?: unknown })?.from;
         if (typeof fromFn !== 'function') return { runs: [], available: false };

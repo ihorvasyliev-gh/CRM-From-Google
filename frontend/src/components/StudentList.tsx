@@ -408,8 +408,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                 const res = await fetchAdminStudentsRpcPage({ pageParam: 0, search: debouncedSearch, filters, sort, pageSize: 500 });
                 matching = res?.data ?? shownStudents;
             } else {
-                const all = await fetchAllStudents(debouncedSearch);
-                matching = all.slice(0, 500);
+                matching = await fetchAllStudents(debouncedSearch, 500);
             }
             setSelected(new Map(matching.map(s => [s.id, s])));
             notify({ message: `Selected ${matching.length} matching student${matching.length === 1 ? '' : 's'}`, type: 'success' });

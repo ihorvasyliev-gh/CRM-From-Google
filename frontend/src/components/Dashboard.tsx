@@ -193,7 +193,7 @@ export default function Dashboard({
     const [syncNowMs, setSyncNowMs] = useState(() => Date.now());
     const { data: syncRunsData, dataUpdatedAt: syncRunsUpdatedAt } = useQuery({
         queryKey: SYNC_RUNS_QUERY_KEY,
-        queryFn: () => fetchRecentSyncRuns(10),
+        queryFn: () => fetchRecentSyncRuns(),
         staleTime: 60_000,
     });
     useEffect(() => {
