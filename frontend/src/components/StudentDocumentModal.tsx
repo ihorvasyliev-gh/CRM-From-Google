@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, ExternalLink, FileText, FileType2, Loader2 } from 'lucide-react';
+import { Download, ExternalLink, FileText, Loader2 } from 'lucide-react';
 import Modal from './ui/Modal';
 import Badge from './ui/Badge';
 import { Button } from './ui/Button';
@@ -15,7 +15,6 @@ import {
     variablesForArchive,
     type EnrollmentWithRelations,
 } from '../lib/documentUtils';
-import { docxBufferToPdfBytes, type DocumentOutputFormat } from '../lib/documentPdf';
 import { downloadBlob } from '../lib/download';
 import { errorMessage } from '../lib/errors';
 import { notify } from '../lib/toast';
@@ -23,7 +22,6 @@ import { fullName, templateLabel, type Course, type DocumentTemplate, type Enrol
 import { formatDisplayDate } from '../lib/dateUtils';
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-const PDF_MIME = 'application/pdf';
 
 export interface StudentDocEnrollment {
     id: string;
@@ -54,11 +52,11 @@ interface Props {
 
 /**
  * Quick 1-click document generator for a single student enrollment from StudentDetail.
- * Renders any active Word template directly to .docx or .pdf without leaving the drawer.
+ * Renders any active Word template directly to .docx without leaving the drawer.
  */
 export default function StudentDocumentModal({ open, student, enrollment, onClose, onOpenStudio }: Props) {
     const queryClient = useQueryClient();
-    const [busyKey, setBusyKey] = useState<string | null>(null);
+    const [busyId, setBusyId] = useState<string | null>(null);
 
     const { data: templates = [], isLoading: templatesLoading } = useQuery({
         queryKey: ['doc_templates'],
@@ -90,10 +88,9 @@ export default function StudentDocumentModal({ open, student, enrollment, onClos
 
     const courseDate = (enrollment.completed_date || enrollment.confirmed_date || enrollment.invited_date || '').slice(0, 10) || undefined;
 
-    const handleDownload = async (tpl: DocumentTemplate, format: DocumentOutputFormat) => {
-        const key = `${tpl.id}:${format}`;
-        if (busyKey) return;
-        setBusyKey(key);
+    const handleDownload = async (tpl: DocumentTemplate) => {
+        if (busyId) return;
+        setBusyId(tpl.id);
         try {
             const enrollmentWithRel: EnrollmentWithRelations = {
                 id: enrollment.id,
@@ -134,20 +131,13 @@ export default function StudentDocumentModal({ open, student, enrollment, onClos
                 customVariables,
                 dateVariables,
             });
-            if (format === 'pdf') {
-                const pdfBytes = await docxBufferToPdfBytes(rendered.buffer, templateLabel(tpl));
-                const pdfName = rendered.fileName.replace(/\.docx$/i, '.pdf');
-                downloadBlob(new Blob([pdfBytes as BlobPart], { type: PDF_MIME }), pdfName);
-                notify({ message: `Downloaded ${pdfName}`, type: 'success' });
-            } else {
-                downloadBlob(new Blob([rendered.buffer], { type: DOCX_MIME }), rendered.fileName);
-                notify({ message: `Downloaded ${rendered.fileName}`, type: 'success' });
-            }
+            downloadBlob(new Blob([rendered.buffer], { type: DOCX_MIME }), rendered.fileName);
+            notify({ message: `Downloaded ${rendered.fileName}`, type: 'success' });
         } catch (err) {
             console.error('Single student document generation failed:', err);
             notify({ message: errorMessage(err, 'Could not generate document'), type: 'error' });
         } finally {
-            setBusyKey(null);
+            setBusyId(null);
         }
     };
 
@@ -156,8 +146,8 @@ export default function StudentDocumentModal({ open, student, enrollment, onClos
     return (
         <Modal
             open={open}
-            onClose={() => !busyKey && onClose()}
-            dismissible={!busyKey}
+            onClose={() => !busyId && onClose()}
+            dismissible={!busyId}
             title="Generate single document"
             subtitle={`${fullName(student)} · ${enrollment.courses?.name || 'Course'}${courseDate ? ` (${formatDisplayDate(courseDate)})` : ''}`}
             icon={FileText}
@@ -169,7 +159,7 @@ export default function StudentDocumentModal({ open, student, enrollment, onClos
                     {onOpenStudio && (
                         <Button
                             variant="ghost"
-                            disabled={!!busyKey}
+                            disabled={!!busyId}
                             onClick={() => {
                                 onClose();
                                 onOpenStudio(enrollment.course_id, courseDate, studioStatus);
@@ -180,7 +170,7 @@ export default function StudentDocumentModal({ open, student, enrollment, onClos
                             Open Documents Studio
                         </Button>
                     )}
-                    <Button variant="secondary" disabled={!!busyKey} onClick={onClose}>Close</Button>
+                    <Button variant="secondary" disabled={!!busyId} onClick={onClose}>Close</Button>
                 </>
             }
         >
@@ -198,8 +188,7 @@ export default function StudentDocumentModal({ open, student, enrollment, onClos
                     {orderedTemplates.map(tpl => {
                         const label = templateLabel(tpl);
                         const isPreset = presetIds.has(tpl.id);
-                        const docxBusy = busyKey === `${tpl.id}:docx`;
-                        const pdfBusy = busyKey === `${tpl.id}:pdf`;
+                        const isBusy = busyId === tpl.id;
                         return (
                             <div
                                 key={tpl.id}
@@ -216,24 +205,14 @@ export default function StudentDocumentModal({ open, student, enrollment, onClos
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                     <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        disabled={!!busyKey}
-                                        onClick={() => void handleDownload(tpl, 'docx')}
-                                        title={`Download ${label} as Word (.docx)`}
-                                    >
-                                        {docxBusy ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-                                        .docx
-                                    </Button>
-                                    <Button
                                         variant="brand-soft"
                                         size="sm"
-                                        disabled={!!busyKey}
-                                        onClick={() => void handleDownload(tpl, 'pdf')}
-                                        title={`Download ${label} as PDF (.pdf)`}
+                                        disabled={!!busyId}
+                                        onClick={() => void handleDownload(tpl)}
+                                        title={`Download ${label} as Word (.docx)`}
                                     >
-                                        {pdfBusy ? <Loader2 size={12} className="animate-spin" /> : <FileType2 size={12} />}
-                                        .pdf
+                                        {isBusy ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                                        .docx
                                     </Button>
                                 </div>
                             </div>

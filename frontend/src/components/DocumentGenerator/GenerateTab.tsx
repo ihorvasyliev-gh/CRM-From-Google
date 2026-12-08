@@ -15,7 +15,6 @@ import {
     FileArchive,
     FileSpreadsheet,
     FileText,
-    FileType2,
     FlaskConical,
     FolderTree,
     History,
@@ -63,7 +62,6 @@ import {
     planArchivePaths,
     sortBySurname,
     summarizeGeneration,
-    type DocumentOutputFormat,
     type EnrollmentWithRelations,
     type GenerationStatus,
 } from '../../lib/documentUtils';
@@ -142,10 +140,6 @@ export default function GenerateTab({
     const [includeSicap, setIncludeSicap] = useState(true);
     const [includeExcel, setIncludeExcel] = useState(true);
     const [combined, setCombined] = usePersistentState('doc_gen_combined', false, { storage: 'local' });
-    const [outputFormat, setOutputFormat] = usePersistentState<DocumentOutputFormat>('doc_gen_format', 'docx', {
-        storage: 'local',
-        validate: (v): v is DocumentOutputFormat => v === 'docx' || v === 'pdf',
-    });
 
     // Right studio pane state
     const [studioTab, setStudioTab] = useState<StudioRightTab>('preview');
@@ -352,7 +346,6 @@ export default function GenerateTab({
             includeExcel: effectiveExcel,
             excelColumnCount: excelColumns.length,
             context: docContext,
-            outputFormat,
         }),
         [
             selected,
@@ -364,13 +357,12 @@ export default function GenerateTab({
             effectiveExcel,
             excelColumns.length,
             docContext,
-            outputFormat,
         ],
     );
 
     const plannedArchiveName = useMemo(
-        () => (selected.length > 0 ? archiveFileName(selected, outputFormat === 'pdf' ? 'PDF ' : '') : `${course?.name || 'Documents'}.zip`),
-        [selected, course?.name, outputFormat],
+        () => (selected.length > 0 ? archiveFileName(selected) : `${course?.name || 'Documents'}.zip`),
+        [selected, course?.name],
     );
 
     // ─── Available Live Preview targets ─────────────────────
@@ -442,7 +434,6 @@ export default function GenerateTab({
         archiveVariables,
         excelColumns: effectiveExcelColumns,
         combined: effectiveCombined,
-        outputFormat,
         onLogGeneration: setup.logGeneration.mutate,
         showToast,
     });
@@ -1008,31 +999,6 @@ export default function GenerateTab({
                                     })}
                                 </div>
 
-                                {/* Output format (Word vs PDF) */}
-                                <div className="rounded-xl border border-border-subtle bg-surface-elevated/30 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                                    <div className="min-w-0">
-                                        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-primary">
-                                            <FileType2 size={13} />
-                                            Document format
-                                        </p>
-                                        <p className="text-[11px] text-muted mt-0.5">
-                                            {outputFormat === 'pdf'
-                                                ? 'Converts Word files to print-ready PDFs inside the ZIP (takes a few extra seconds).'
-                                                : 'Editable Word .docx files (fastest; ready for Microsoft Word or LibreOffice).'}
-                                        </p>
-                                    </div>
-                                    <Segmented<DocumentOutputFormat>
-                                        size="sm"
-                                        ariaLabel="Document output format"
-                                        value={outputFormat}
-                                        onChange={next => { if (!generating) setOutputFormat(next); }}
-                                        options={[
-                                            { value: 'docx', label: 'Word (.docx)' },
-                                            { value: 'pdf', label: 'PDF (.pdf)' },
-                                        ]}
-                                    />
-                                </div>
-
                                 {/* Combined per-student file toggle */}
                                 <div className="rounded-xl border border-border-subtle bg-surface-elevated/30 px-3 py-2.5">
                                     <Switch
@@ -1046,9 +1012,7 @@ export default function GenerateTab({
                                                 Also one combined file per student
                                             </span>
                                         }
-                                        description={outputFormat === 'pdf'
-                                            ? 'All templates for each person in a single .pdf, one after another on new pages — for printing. Saved in the Combined folder of the ZIP.'
-                                            : 'All templates for each person in a single .docx, one after another on new pages — for printing. Saved in the Combined folder of the ZIP.'}
+                                        description="All templates for each person in a single .docx, one after another on new pages — for printing. Saved in the Combined folder of the ZIP."
                                     />
                                 </div>
                             </div>
@@ -1186,7 +1150,6 @@ export default function GenerateTab({
                             includeExcel={effectiveExcel}
                             excelColumnCount={excelColumns.length}
                             context={docContext}
-                            outputFormat={outputFormat}
                         />
                     ) : previewOptions.length === 0 ? (
                         <EmptyState

@@ -34,7 +34,6 @@ export interface ArchiveTreePreviewProps {
     includeExcel: boolean;
     excelColumnCount: number;
     context?: DocContext;
-    outputFormat?: 'docx' | 'pdf';
 }
 
 const PREVIEW_FILE_LIMIT = 6;
@@ -79,7 +78,6 @@ export default function ArchiveTreePreview({
     includeExcel,
     excelColumnCount,
     context,
-    outputFormat = 'docx',
 }: ArchiveTreePreviewProps) {
     const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
     const [expandedLimits, setExpandedLimits] = useState<Set<string>>(() => new Set());
@@ -96,7 +94,6 @@ export default function ArchiveTreePreview({
                 includeExcel,
                 excelColumnCount,
                 context,
-                outputFormat,
             }),
         [
             enrollments,
@@ -108,7 +105,6 @@ export default function ArchiveTreePreview({
             includeExcel,
             excelColumnCount,
             context,
-            outputFormat,
         ],
     );
 

@@ -1653,7 +1653,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                                 type="button"
                                                 onClick={() => setDocTargetEnrollment(en)}
                                                 className="flex items-center justify-center gap-1 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-500/10 hover:border-brand-500/25 transition-all cursor-pointer"
-                                                title="Generate a document (.docx / .pdf) for this enrollment"
+                                                title="Generate a Word document (.docx) for this enrollment"
                                                 aria-label={`Generate document for ${en.courses?.name || 'course'}`}
                                             >
                                                 <FileText size={12} /> Doc

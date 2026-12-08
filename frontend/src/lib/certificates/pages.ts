@@ -290,17 +290,13 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     });
 }
 
-async function loadSvgImage(svg: string): Promise<HTMLImageElement> {
-    // Prefer Blob URL (CSP allows img-src blob:) to avoid 3–4× RAM spike from encodeURIComponent(multiMbSvg)
-    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
-        const blobUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
-        try {
-            return await loadImage(blobUrl);
-        } finally {
-            URL.revokeObjectURL(blobUrl);
-        }
-    }
-    return loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+/**
+ * Encode an SVG containing `<foreignObject>` as a `data:` URL.
+ * Must NOT use `URL.createObjectURL(new Blob(...))`: in Chromium/WebKit, drawing a `blob:`
+ * SVG with `<foreignObject>` onto a `<canvas>` taints the canvas and causes `toBlob()` to throw.
+ */
+export function svgDataUrl(svg: string): string {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 /**
@@ -337,7 +333,7 @@ export async function drawDocxPages(bytes: ArrayBuffer, dpi = 200): Promise<Page
             const cssW = Math.round(width * PX_PER_PT);
             const cssH = Math.round(height * PX_PER_PT);
             const svg = pageSvg(page, styles, cssW, cssH);
-            const img = await loadSvgImage(svg);
+            const img = await loadImage(svgDataUrl(svg));
             const scale = dpi / 96;
             const canvas = document.createElement('canvas');
             canvas.width = Math.round(cssW * scale);

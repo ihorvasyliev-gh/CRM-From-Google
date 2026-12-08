@@ -86,14 +86,14 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 ### 👥 Students & data quality
 - Instant search by name, email, phone, Eircode or notes, plus data-hygiene filters (`No email`, `No phone`, `No Eircode`, `No DOB`, `Has flags`)
 - Duplicate finder (email, phone, fuzzy and swapped names) with a safe **merge tool** and remembered "Not a duplicate" choices
-- Full profile drawer (`J`/`K` Prev/Next, flags, enrollment notes, opt-out badge, linked To-Dos, inline `/c/:token` copy, 1-click `.docx`/`.pdf` document generation)
+- Full profile drawer (`J`/`K` Prev/Next, flags, enrollment notes, opt-out badge, linked To-Dos, inline `/c/:token` copy, 1-click `.docx` document generation)
 - Bulk copy emails/phones and merge 2 selected; international phone formatting (`+353…`, `+44…`, `+380…`) and shared unsubscribe list
 
 </td>
 <td valign="top">
 
 ### 📄 Documents
-- Letters and certificates from `.docx` templates in **Word (`.docx`) or PDF (`.pdf`)**, plus attendance sheets and address labels
+- Letters and certificates from `.docx` templates, plus attendance sheets and address labels
 - Multi-file template upload with tag checks, live `.docx` preview, Archive Tree manifest and clickable Recent Runs restore
 - Optional single file per template, copyable per-course presets, custom variables (fixed text or date math like `{expire}`), and shared Excel columns
 - 1-click bridges from Enrollment Board, Courses and Student Detail, plus opening participants straight in `/certificates`
@@ -452,7 +452,7 @@ CRM-From-Google/
 │       │   ├── ChequeRequisitions/ requisition editor, history, invoice preview
 │       │   ├── ConfirmationPage/  public /c/:token session confirmation
 │       │   ├── Dashboard/         KPIs, activity feed, reminders, sync health alerts
-│       │   ├── DocumentGenerator/ templates, presets, .docx/.pdf output, report
+│       │   ├── DocumentGenerator/ templates, presets, live preview, report
 │       │   ├── EmailEditor/       TipTap editor for email templates
 │       │   ├── EnrollmentBoard/   columns, cards, filters, bulk bar, sessions, invites
 │       │   ├── PdfForms/          form editor, fill view (Excel & CRM roster), PDF → Word

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import PizZip from 'pizzip';
-import { defaultStyleRuns, embeddedFonts, readAnchors } from './pages';
+import { defaultStyleRuns, embeddedFonts, readAnchors, svgDataUrl } from './pages';
 
 const NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"';
 
@@ -51,5 +51,14 @@ describe('embeddedFonts', () => {
         zip.file('word/fontTable.xml', `<?xml version="1.0"?><w:fonts ${NS} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:font w:name="Arial"/><w:font w:name="Monotype Corsiva"><w:embedRegular r:id="rId1" w:fontKey="{00000000-0000-0000-0000-000000000000}"/></w:font><w:font w:name="Calisto MT"><w:embedBold r:id="rId2"/></w:font></w:fonts>`);
         expect(await embeddedFonts(zip.generate({ type: 'arraybuffer' }))).toEqual(['Monotype Corsiva', 'Calisto MT']);
         expect(await embeddedFonts(new PizZip().generate({ type: 'arraybuffer' }))).toEqual([]);
+    });
+});
+
+describe('svgDataUrl', () => {
+    it('encodes foreignObject SVG as a data: URL so drawing to canvas does not taint it', () => {
+        const svg = '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div style="color:#000">Hi</div></foreignObject></svg>';
+        const url = svgDataUrl(svg);
+        expect(url.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
+        expect(decodeURIComponent(url.slice('data:image/svg+xml;charset=utf-8,'.length))).toBe(svg);
     });
 });
