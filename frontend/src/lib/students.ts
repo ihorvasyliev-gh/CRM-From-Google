@@ -32,25 +32,61 @@ export async function fetchStudentByEmail(email: string): Promise<Student | null
     return (data?.[0] as Student | undefined) ?? null;
 }
 
+function isMissingIrisColumnError(error: PostgrestError): boolean {
+    if (error.code !== '42703' && error.code !== 'PGRST204') return false;
+    return /iris_id|iris_url/i.test(error.message ?? '');
+}
+
+function stripEmptyIrisFields<T extends Record<string, unknown>>(fields: T): Record<string, unknown> | null {
+    if (!('iris_id' in fields) && !('iris_url' in fields)) return null;
+    if (fields.iris_id || fields.iris_url) return null;
+    const { iris_id: _irisId, iris_url: _irisUrl, ...rest } = fields;
+    return rest;
+}
+
 /** Adds a student; throws a readable error (e.g. for a duplicate). */
 export async function createStudent(payload: StudentPayload): Promise<Student | null> {
     const { id: _id, ...fields } = payload;
     const { data, error } = await supabase.from('students').insert(fields).select().maybeSingle();
-    if (error) throw writeError(error);
+    if (error) {
+        const fallback = isMissingIrisColumnError(error) ? stripEmptyIrisFields(fields) : null;
+        if (fallback) {
+            const retry = await supabase.from('students').insert(fallback).select().maybeSingle();
+            if (retry.error) throw writeError(retry.error);
+            return retry.data as Student | null;
+        }
+        throw writeError(error);
+    }
     return data as Student | null;
 }
 
 /** Saves changes to a student; resolves to the stored row (null if it can't be read back). */
 export async function updateStudent(id: string, fields: Omit<StudentPayload, 'id'>): Promise<Student | null> {
     const { data, error } = await supabase.from('students').update(fields).eq('id', id).select().maybeSingle();
-    if (error) throw writeError(error);
+    if (error) {
+        const fallback = isMissingIrisColumnError(error) ? stripEmptyIrisFields(fields) : null;
+        if (fallback) {
+            const retry = await supabase.from('students').update(fallback).eq('id', id).select().maybeSingle();
+            if (retry.error) throw writeError(retry.error);
+            return retry.data as Student | null;
+        }
+        throw writeError(error);
+    }
     return data as Student | null;
 }
 
 /** Updates a subset of fields on a student (inline edits); resolves to the stored row. */
 export async function patchStudent(id: string, fields: Partial<Omit<StudentPayload, 'id'>>): Promise<Student | null> {
     const { data, error } = await supabase.from('students').update(fields).eq('id', id).select().maybeSingle();
-    if (error) throw writeError(error);
+    if (error) {
+        const fallback = isMissingIrisColumnError(error) ? stripEmptyIrisFields(fields) : null;
+        if (fallback && Object.keys(fallback).length > 0) {
+            const retry = await supabase.from('students').update(fallback).eq('id', id).select().maybeSingle();
+            if (retry.error) throw writeError(retry.error);
+            return retry.data as Student | null;
+        }
+        throw writeError(error);
+    }
     return data as Student | null;
 }
 

@@ -62,6 +62,25 @@ export function formatGoogleMapsUrl(query: string | null | undefined): string | 
 }
 
 /**
+ * Validates and returns a safe IRIS (Dynamics 365) HTTPS record link, or null.
+ * Only permits https://*.dynamics.com URLs so untrusted/non-IRIS links are never rendered.
+ */
+export function safeIrisUrl(url: string | null | undefined): string | null {
+    if (!url) return null;
+    const trimmed = url.trim();
+    if (!trimmed || trimmed.length > 500) return null;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:') return null;
+        const host = parsed.hostname.toLowerCase();
+        if (host !== 'dynamics.com' && !host.endsWith('.dynamics.com')) return null;
+        return parsed.toString();
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Formats a clean student contact summary block ready for clipboard copying.
  */
 export function formatStudentContactSummary(student: {
@@ -72,6 +91,7 @@ export function formatStudentContactSummary(student: {
     address?: string | null;
     eircode?: string | null;
     dob?: string | null;
+    iris_id?: string | null;
 }): string {
     const fullName = `${student.first_name || ''} ${student.last_name || ''}`.trim();
     const lines = [
@@ -81,6 +101,7 @@ export function formatStudentContactSummary(student: {
         student.address ? `Address: ${student.address}` : null,
         student.eircode ? `Eircode: ${student.eircode}` : null,
         student.dob ? `Date of Birth: ${new Date(student.dob).toLocaleDateString('en-IE')}` : null,
+        student.iris_id ? `IRIS ID: ${student.iris_id}` : null,
     ].filter(Boolean);
 
     return lines.join('\n');

@@ -109,6 +109,7 @@ export interface SearchableFields {
     notes?: string | null;
     eircode?: string | null;
     address?: string | null;
+    irisId?: string | null;
     course?: string | null;
     variant?: string | null;
 }
@@ -124,6 +125,7 @@ export function matchesPreparedSearch(fields: SearchableFields, prepared: Prepar
     const email = fields.email ? fields.email.toLowerCase() : '';
     const notes = fields.notes ? fields.notes.toLowerCase() : '';
     const address = fields.address ? fields.address.toLowerCase() : '';
+    const irisId = fields.irisId ? fields.irisId.toLowerCase() : '';
     const course = fields.course ? fields.course.toLowerCase() : '';
     const variant = fields.variant ? fields.variant.toLowerCase() : '';
     const eircodeClean = fields.eircode ? fields.eircode.toUpperCase().replace(WS_RE, '') : '';
@@ -136,6 +138,7 @@ export function matchesPreparedSearch(fields: SearchableFields, prepared: Prepar
             || (email && email.includes(lower))
             || (notes && notes.includes(lower))
             || (address && address.includes(lower))
+            || (irisId && irisId.includes(lower))
             || (course && course.includes(lower))
             || (variant && variant.includes(lower))
             || matchesPreparedPhone(fields.phone, w)
@@ -154,7 +157,7 @@ export function matchesPreparedSearch(fields: SearchableFields, prepared: Prepar
  * Multi-word queries: ALL words must match at least one field each.
  * Single-word queries: the word must match at least one field via substring.
  *
- * Searchable fields: firstName, lastName, full name, email, phone, notes.
+ * Searchable fields: firstName, lastName, full name, email, phone, notes, irisId.
  */
 export function matchesSearch(fields: SearchableFields, query: string): boolean {
     return matchesPreparedSearch(fields, prepareSearchQuery(query));
@@ -174,10 +177,10 @@ export function sanitizeFilterTerm(term: string): string {
 
 /**
  * Builds one PostgREST `or` filter string per search word for the `students` table.
- * Every word must match at least one of: first/last name, email, phone, eircode.
+ * Every word must match at least one of: first/last name, email, phone, eircode, iris_id.
  * Phone-like words also match without their leading zero ("087…" → "+35387…").
  */
-export function buildStudentSearchFilters(query: string): string[] {
+export function buildStudentSearchFilters(query: string, { includeIrisId = true }: { includeIrisId?: boolean } = {}): string[] {
     const words = sanitizeFilterTerm(query).split(/\s+/).filter(Boolean);
     return words.map(word => {
         const eircode = word.replace(/\s+/g, '').toUpperCase();
@@ -188,6 +191,9 @@ export function buildStudentSearchFilters(query: string): string[] {
             `phone.ilike.%${word}%`,
             `normalized_eircode.ilike.%${eircode}%`,
         ];
+        if (includeIrisId) {
+            conditions.push(`iris_id.ilike.%${word}%`);
+        }
         if (/^0\d{3,}$/.test(word)) {
             conditions.push(`phone.ilike.%${word.substring(1)}%`);
         }

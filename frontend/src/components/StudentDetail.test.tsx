@@ -364,6 +364,22 @@ describe('StudentDetail Component', () => {
         await waitFor(() => expect(mockDb.deleteCalls).toEqual([{ table: 'enrollments', column: 'id', value: 'en-9' }]));
     });
 
+    it('shows In IRIS header badge, IRIS ID field, and clickable Open in IRIS link when linked', () => {
+        const irisStudent = {
+            ...mockStudent,
+            iris_id: '26/17-1/00987',
+            iris_url: 'https://sicap.crm4.dynamics.com/main.aspx?appid=app-1&pagetype=entityrecord&etn=contact&id=stu-1',
+        };
+        renderWithQueryClient(<StudentDetail student={irisStudent} onClose={mockOnClose} />);
+
+        expect(screen.getByText('26/17-1/00987')).toBeInTheDocument();
+        const headerBadge = screen.getByRole('link', { name: /^In IRIS$/i });
+        expect(headerBadge).toHaveAttribute('href', irisStudent.iris_url);
+        const openBtn = screen.getByRole('link', { name: /Open in IRIS/i });
+        expect(openBtn).toHaveAttribute('href', irisStudent.iris_url);
+        expect(openBtn).toHaveAttribute('target', '_blank');
+    });
+
     it('labels its close button', () => {
         renderWithQueryClient(<StudentDetail student={mockStudent} onClose={mockOnClose} />);
         fireEvent.click(screen.getByRole('button', { name: 'Close student details' }));

@@ -37,7 +37,7 @@ interface DuplicateMatch {
 
 const hintCls = 'mt-1.5 text-xs text-muted';
 
-const EMPTY_FORM: StudentFormData = { first_name: '', last_name: '', email: '', phone: '', address: '', eircode: '', dob: '' };
+const EMPTY_FORM: StudentFormData = { first_name: '', last_name: '', email: '', phone: '', address: '', eircode: '', dob: '', iris_id: '', iris_url: '' };
 
 const INPUT_CLASS = fieldCls;
 const LABEL_CLASS = labelCls;
@@ -63,7 +63,10 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
     const { errors, check, formProps, fieldProps } = useFieldErrors();
     const [confirmDiscard, setConfirmDiscard] = useState(false);
 
-    const initialForm = useMemo(() => student || EMPTY_FORM, [student]);
+    const initialForm = useMemo<StudentFormData>(
+        () => (student ? { ...EMPTY_FORM, ...student, iris_id: student.iris_id ?? '', iris_url: student.iris_url ?? '' } : EMPTY_FORM),
+        [student],
+    );
 
     useEffect(() => {
         if (open) {
@@ -416,6 +419,31 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
                         />
                         <p id="student-eircode-hint" className={eircodeLooksOff ? 'mt-1.5 text-xs text-status-requested' : hintCls}>
                             {eircodeLooksOff ? 'Eircodes have 7 letters and numbers, like T12 AB34. Check it before saving.' : '7 letters and numbers, like T12 AB34'}
+                        </p>
+                    </div>
+
+                    <div>
+                        <label htmlFor="student-iris-id" className={LABEL_CLASS}>IRIS ID</label>
+                        <input
+                            id="student-iris-id"
+                            type="text"
+                            autoComplete="off"
+                            placeholder="e.g. 26/17-1/00987"
+                            className={`${INPUT_CLASS} font-mono`}
+                            value={form.iris_id ?? ''}
+                            onChange={e => {
+                                const nextId = e.target.value;
+                                const initialId = (initialForm.iris_id ?? '').trim();
+                                setForm(prev => ({
+                                    ...prev,
+                                    iris_id: nextId,
+                                    iris_url: nextId.trim() && nextId.trim() === initialId ? (initialForm.iris_url ?? '') : '',
+                                }));
+                            }}
+                            aria-describedby="student-iris-id-hint"
+                        />
+                        <p id="student-iris-id-hint" className={hintCls}>
+                            Auto-filled by the CRM → IRIS browser extension once saved in IRIS
                         </p>
                     </div>
 

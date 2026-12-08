@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isPhoneMatch, matchesSearch } from './searchUtils';
+import { buildStudentSearchFilters, isPhoneMatch, matchesSearch } from './searchUtils';
 
 describe('isPhoneMatch', () => {
     it('matches phone digits when query looks like a phone number', () => {
@@ -148,6 +148,35 @@ describe('matchesSearch', () => {
             expect(matchesSearch(studentWithAddress, 'glen view')).toBe(true);
             expect(matchesSearch(studentWithAddress, 'Commons road')).toBe(true);
         });
+    });
+
+    describe('IRIS ID search matching', () => {
+        const studentWithIris = {
+            firstName: 'Olena',
+            lastName: 'Kovalenko',
+            email: 'olena@example.com',
+            phone: '0871234567',
+            irisId: '26/17-1/00987',
+        };
+
+        it('matches full and partial IRIS ID case-insensitively', () => {
+            expect(matchesSearch(studentWithIris, '26/17-1/00987')).toBe(true);
+            expect(matchesSearch(studentWithIris, '00987')).toBe(true);
+            expect(matchesSearch(studentWithIris, 'olena 00987')).toBe(true);
+            expect(matchesSearch(studentWithIris, '99999')).toBe(false);
+        });
+    });
+});
+
+describe('buildStudentSearchFilters', () => {
+    it('includes iris_id.ilike by default and omits it when includeIrisId is false', () => {
+        const withIris = buildStudentSearchFilters('26/17-1/00987');
+        expect(withIris).toHaveLength(1);
+        expect(withIris[0]).toContain('iris_id.ilike.%26/17-1/00987%');
+
+        const withoutIris = buildStudentSearchFilters('26/17-1/00987', { includeIrisId: false });
+        expect(withoutIris).toHaveLength(1);
+        expect(withoutIris[0]).not.toContain('iris_id.ilike');
     });
 });
 

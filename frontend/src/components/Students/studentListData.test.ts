@@ -40,20 +40,29 @@ describe('matchesFilters', () => {
         expect(matchesFilters(undefined, f)).toBe(true);
         expect(matchesFilters(list, f)).toBe(false);
     });
+    it('filters by IRIS status (in_iris / not_in_iris)', () => {
+        const linked = student('linked', { iris_id: '26/17-1/00987' });
+        const unlinked = student('unlinked', { iris_id: null });
+        expect(matchesFilters(list, { ...NO_FILTERS, irisStatus: 'in_iris' }, linked)).toBe(true);
+        expect(matchesFilters(list, { ...NO_FILTERS, irisStatus: 'in_iris' }, unlinked)).toBe(false);
+        expect(matchesFilters(list, { ...NO_FILTERS, irisStatus: 'not_in_iris' }, unlinked)).toBe(true);
+        expect(matchesFilters(list, { ...NO_FILTERS, irisStatus: 'not_in_iris' }, linked)).toBe(false);
+    });
 });
 
 describe('needsAllStudents', () => {
     it('loads page by page unless filtering or sorting by courses', () => {
         expect(needsAllStudents(NO_FILTERS, DEFAULT_LIST_SORT)).toBe(false);
         expect(needsAllStudents({ ...NO_FILTERS, status: 'invited' }, DEFAULT_LIST_SORT)).toBe(true);
+        expect(needsAllStudents({ ...NO_FILTERS, irisStatus: 'in_iris' }, DEFAULT_LIST_SORT)).toBe(true);
         expect(needsAllStudents(NO_FILTERS, { key: 'courses', dir: 'desc' })).toBe(true);
     });
 });
 
 describe('sortStudents', () => {
-    const a = student('a', { first_name: 'Aoife', phone: '+353871000000', created_at: '2026-03-01T00:00:00Z' });
-    const b = student('b', { first_name: 'Brian', phone: '', created_at: '2026-02-01T00:00:00Z' });
-    const c = student('c', { first_name: 'Cian', phone: '+353851000000', created_at: '2026-01-01T00:00:00Z' });
+    const a = student('a', { first_name: 'Aoife', phone: '+353871000000', iris_id: '26/17-1/00200', created_at: '2026-03-01T00:00:00Z' });
+    const b = student('b', { first_name: 'Brian', phone: '', iris_id: null, created_at: '2026-02-01T00:00:00Z' });
+    const c = student('c', { first_name: 'Cian', phone: '+353851000000', iris_id: '26/17-1/00100', created_at: '2026-01-01T00:00:00Z' });
     const counts: Record<string, number> = { a: 1, b: 3, c: 0 };
     const ids = (list: Student[]) => list.map(s => s.id);
 
@@ -62,9 +71,11 @@ describe('sortStudents', () => {
         expect(ids(sortStudents([c, a, b], { key: 'created_at', dir: 'desc' }, id => counts[id]))).toEqual(['a', 'b', 'c']);
         expect(ids(sortStudents([c, a, b], { key: 'courses', dir: 'desc' }, id => counts[id]))).toEqual(['b', 'a', 'c']);
     });
-    it('puts students without a phone last either way', () => {
+    it('puts students without a phone or IRIS ID last either way', () => {
         expect(ids(sortStudents([a, b, c], { key: 'phone', dir: 'asc' }, () => 0))).toEqual(['c', 'a', 'b']);
         expect(ids(sortStudents([a, b, c], { key: 'phone', dir: 'desc' }, () => 0))).toEqual(['a', 'c', 'b']);
+        expect(ids(sortStudents([a, b, c], { key: 'iris_id', dir: 'asc' }, () => 0))).toEqual(['c', 'a', 'b']);
+        expect(ids(sortStudents([a, b, c], { key: 'iris_id', dir: 'desc' }, () => 0))).toEqual(['a', 'c', 'b']);
     });
 });
 
@@ -97,12 +108,12 @@ describe('deleteStudentMessage', () => {
 });
 
 describe('studentExportRows', () => {
-    it('writes one row per student with their courses and statuses', () => {
+    it('writes one row per student with their IRIS ID, courses and statuses', () => {
         const rows = studentExportRows(
-            [student('a', { first_name: 'Aoife', phone: '+353871234567', dob: '1990-05-04' })],
+            [student('a', { first_name: 'Aoife', phone: '+353871234567', dob: '1990-05-04', iris_id: '26/17-1/00987' })],
             () => [en('x', 'confirmed', 'ECDL')],
         );
-        expect(rows[0]).toEqual(['Aoife', 'Murphy', 'a@example.ie', '087 123 4567', '', '', '04/05/1990', '01/01/2026', 'ECDL – Confirmed']);
+        expect(rows[0]).toEqual(['Aoife', 'Murphy', 'a@example.ie', '087 123 4567', '', '', '04/05/1990', '26/17-1/00987', '01/01/2026', 'ECDL – Confirmed']);
     });
 });
 

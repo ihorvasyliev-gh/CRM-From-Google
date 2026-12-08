@@ -14,6 +14,8 @@ const mockStudents: Student[] = [
         address: '10 Rabbit Hole Way',
         eircode: 'D01AB12',
         dob: '1998-04-12',
+        iris_id: '26/17-1/00987',
+        iris_url: 'https://sicap.crm4.dynamics.com/main.aspx?appid=app-1&pagetype=entityrecord&etn=contact&id=stu-1',
         created_at: '2026-05-10T12:00:00Z',
     },
     {
@@ -87,6 +89,12 @@ describe('StudentList Responsive Mobile Cards & Desktop Table', () => {
         const waLinks = screen.getAllByLabelText('Chat on WhatsApp');
         expect(waLinks).toHaveLength(2);
         expect(waLinks[0].getAttribute('href')).toContain('wa.me/353871112233');
+
+        // IRIS column shows "In IRIS" badge and clickable link for Alice
+        expect(screen.getByRole('columnheader', { name: /^IRIS/ })).toBeInTheDocument();
+        const irisLink = screen.getByRole('link', { name: /26\/17-1\/00987/ });
+        expect(irisLink).toHaveAttribute('href', 'https://sicap.crm4.dynamics.com/main.aspx?appid=app-1&pagetype=entityrecord&etn=contact&id=stu-1');
+        expect(irisLink).toHaveAttribute('target', '_blank');
     });
 
     it('renders students with contact links and metadata in cards on mobile viewports', async () => {
@@ -113,6 +121,10 @@ describe('StudentList Responsive Mobile Cards & Desktop Table', () => {
         // Check Eircode badges
         const eircodes = screen.getAllByText('D01AB12');
         expect(eircodes).toHaveLength(1);
+
+        // Check mobile IRIS badge link
+        const irisLink = screen.getByRole('link', { name: /In IRIS.*26\/17-1\/00987/ });
+        expect(irisLink).toHaveAttribute('href', 'https://sicap.crm4.dynamics.com/main.aspx?appid=app-1&pagetype=entityrecord&etn=contact&id=stu-1');
     });
 
     it('renders Enroll button on mobile card to quickly enroll student', async () => {

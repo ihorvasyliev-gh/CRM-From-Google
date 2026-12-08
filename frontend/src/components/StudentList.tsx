@@ -1,6 +1,6 @@
 import { memo, Suspense, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, keepPreviousData, type InfiniteData } from '@tanstack/react-query';
-import { Plus, Edit2, Trash2, ChevronRight, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Users, Phone, MessageSquare, X, Copy } from 'lucide-react';
+import { Plus, Edit2, Trash2, ChevronRight, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Users, Phone, MessageSquare, X, Copy, Check, ExternalLink } from 'lucide-react';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import StudentModal from './StudentModal';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
@@ -22,7 +22,7 @@ import { Toolbar } from './ui/Card';
 import { Button, IconButton } from './ui/Button';
 import { EmptyState, SkeletonRows } from './ui/States';
 import { tableCls, theadCls, thCls, tbodyCls, tdCls } from './ui/styles';
-import { formatPhoneForWhatsApp, formatPhoneForCall, formatPhoneDisplay } from '../lib/contactUtils';
+import { formatPhoneForWhatsApp, formatPhoneForCall, formatPhoneDisplay, safeIrisUrl } from '../lib/contactUtils';
 import { fetchOptedOutEmails, partitionByOptOut, skippedNote } from '../lib/emailOptOut';
 import { formatDisplayDate } from '../lib/dateUtils';
 import { fetchCourses, type StudentsPage } from '../lib/queries';
@@ -59,6 +59,7 @@ function SkeletonRow() {
             </td>
             <td className={tdCls}><div className="h-3.5 w-28 rounded-sm bg-muted/15" /></td>
             <td className={tdCls}><div className="h-3.5 w-32 rounded-sm bg-muted/10" /></td>
+            <td className={tdCls}><div className="h-5 w-24 rounded-sm bg-muted/15" /></td>
             <td className={`${tdCls} hidden lg:table-cell`}><div className="h-5 w-16 rounded-sm bg-muted/15" /></td>
             <td className={`${tdCls} hidden xl:table-cell`}><div className="h-3.5 w-20 rounded-sm bg-muted/10" /></td>
             <td className={tdCls}><div className="h-3.5 w-16 rounded-sm bg-muted/10 ml-auto" /></td>
@@ -138,7 +139,7 @@ const mapStudentPages = (update: (students: Student[]) => Student[]) =>
 
 const isListSort = (v: unknown): v is ListSort =>
     !!v && typeof v === 'object' && 'key' in v && 'dir' in v
-    && ['created_at', 'name', 'phone', 'courses', 'eircode'].includes((v as ListSort).key)
+    && ['created_at', 'name', 'phone', 'courses', 'eircode', 'iris_id'].includes((v as ListSort).key)
     && ((v as ListSort).dir === 'asc' || (v as ListSort).dir === 'desc');
 
 const isStudentFilters = (v: unknown): v is StudentFilters =>
@@ -208,6 +209,7 @@ const StudentMobileCard = memo(function StudentMobileCard({
     const telUrl = student.phone ? formatPhoneForCall(student.phone) : null;
     const waUrl = student.phone ? formatPhoneForWhatsApp(student.phone) : null;
     const displayPhone = student.phone ? formatPhoneDisplay(student.phone) : '';
+    const irisUrl = safeIrisUrl(student.iris_url);
     const name = fullName(student);
 
     return (
@@ -270,7 +272,7 @@ const StudentMobileCard = memo(function StudentMobileCard({
                         <StudentCourses enrollments={enrollments} loading={enrollmentsLoading} />
                     </div>
 
-                    {(student.phone || student.dob || student.eircode) && (
+                    {(student.phone || student.dob || student.eircode || student.iris_id) && (
                         // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested contact link clicks from opening the student card
                         <div className="flex flex-wrap items-center gap-1.5 pl-[52px] text-xs" onClick={e => e.stopPropagation()}>
                             {student.phone && (
@@ -296,6 +298,26 @@ const StudentMobileCard = memo(function StudentMobileCard({
                                         </CustomTooltip>
                                     )}
                                 </>
+                            )}
+                            {student.iris_id && (
+                                irisUrl ? (
+                                    <a
+                                        href={irisUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title={`Open ${student.iris_id} in IRIS`}
+                                        className="inline-flex items-center gap-1 h-5 px-2 text-xs font-semibold rounded-md border bg-success/10 text-status-confirmed border-success/25 hover:bg-success/20 transition-colors"
+                                    >
+                                        <Check size={10} aria-hidden />
+                                        <span>In IRIS</span>
+                                        <span className="font-mono">{student.iris_id}</span>
+                                        <ExternalLink size={10} aria-hidden className="opacity-75" />
+                                    </a>
+                                ) : (
+                                    <Badge tone="success" icon={<Check size={10} aria-hidden />}>
+                                        In IRIS · <span className="font-mono">{student.iris_id}</span>
+                                    </Badge>
+                                )
                             )}
                             {student.eircode && <Badge className="font-mono">{student.eircode}</Badge>}
                             {student.dob && <Badge>DOB: {formatDisplayDate(student.dob)}</Badge>}
@@ -329,6 +351,7 @@ const StudentDesktopRow = memo(function StudentDesktopRow({
     const telUrl = student.phone ? formatPhoneForCall(student.phone) : null;
     const waUrl = student.phone ? formatPhoneForWhatsApp(student.phone) : null;
     const displayPhone = student.phone ? formatPhoneDisplay(student.phone) : '';
+    const irisUrl = safeIrisUrl(student.iris_url);
     const name = fullName(student);
 
     return (
@@ -409,6 +432,41 @@ const StudentDesktopRow = memo(function StudentDesktopRow({
             </td>
             <td className={`${tdCls} max-w-72`}>
                 <StudentCourses enrollments={enrollments} loading={enrollmentsLoading} />
+            </td>
+            <td className={tdCls}>
+                {student.iris_id ? (
+                    // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- prevents nested IRIS link/copy clicks from opening the student row
+                    <div className="flex flex-col items-start gap-1" onClick={e => e.stopPropagation()}>
+                        <Badge tone="success" shape="pill" icon={<Check size={10} aria-hidden />}>In IRIS</Badge>
+                        <div className="flex items-center gap-1 group/iris">
+                            {irisUrl ? (
+                                <a
+                                    href={irisUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title={`Open ${student.iris_id} in IRIS`}
+                                    className="inline-flex items-center gap-1 font-mono text-xs text-brand-600 dark:text-brand-400 hover:underline whitespace-nowrap"
+                                >
+                                    <span>{student.iris_id}</span>
+                                    <ExternalLink size={11} aria-hidden className="shrink-0 opacity-75" />
+                                </a>
+                            ) : (
+                                <span className="font-mono text-xs text-primary whitespace-nowrap">{student.iris_id}</span>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => handlers.onCopyCell(student.iris_id!, 'IRIS ID')}
+                                aria-label={`Copy IRIS ID for ${name}`}
+                                title="Copy IRIS ID"
+                                className="opacity-0 group-hover/iris:opacity-100 group-hover:opacity-70 hover:opacity-100! focus-visible:opacity-100 p-0.5 text-muted hover:text-brand-500 rounded-sm transition-opacity shrink-0"
+                            >
+                                <Copy size={11} />
+                            </button>
+                        </div>
+                    </div>
+                ) : (
+                    <span className="text-muted">—</span>
+                )}
             </td>
             <td className={`${tdCls} hidden lg:table-cell`}>
                 {student.eircode ? (
@@ -539,6 +597,7 @@ const StudentListContent = memo(function StudentListContent({
                         <SortHeader label="Student" column="name" sort={sort} onSort={onSort} />
                         <SortHeader label="Phone" column="phone" sort={sort} onSort={onSort} />
                         <SortHeader label="Courses" column="courses" sort={sort} onSort={onSort} />
+                        <SortHeader label="IRIS" column="iris_id" sort={sort} onSort={onSort} />
                         <SortHeader label="Eircode" column="eircode" sort={sort} onSort={onSort} className="hidden lg:table-cell" />
                         <SortHeader label="Added" column="created_at" sort={sort} onSort={onSort} className="hidden xl:table-cell" />
                         <th className={`${thCls} w-36`}><span className="sr-only">Actions</span></th>
@@ -546,7 +605,7 @@ const StudentListContent = memo(function StudentListContent({
                 </thead>
                 <tbody className={tbodyCls}>
                     {virtualized && paddingTop > 0 && (
-                        <tr aria-hidden="true"><td colSpan={7} style={{ height: paddingTop, padding: 0, border: 0 }} /></tr>
+                        <tr aria-hidden="true"><td colSpan={8} style={{ height: paddingTop, padding: 0, border: 0 }} /></tr>
                     )}
                     {virtualized
                         ? virtualItems.map(vItem => {
@@ -578,7 +637,7 @@ const StudentListContent = memo(function StudentListContent({
                             />
                         ))}
                     {virtualized && paddingBottom > 0 && (
-                        <tr aria-hidden="true"><td colSpan={7} style={{ height: paddingBottom, padding: 0, border: 0 }} /></tr>
+                        <tr aria-hidden="true"><td colSpan={8} style={{ height: paddingBottom, padding: 0, border: 0 }} /></tr>
                     )}
                 </tbody>
             </table>
@@ -655,9 +714,9 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
         placeholderData: keepPreviousData,
     });
 
-    // Server-side filtered & sorted pagination (migrations 101 & 106); returns null if RPC not yet applied
+    // Server-side filtered & sorted pagination (migrations 101, 106, 110 & 112); returns null if RPC not yet applied
     const rpcFilteredQuery = useInfiniteQuery({
-        queryKey: ['students', 'rpc_filtered', debouncedSearch, filters.courseId, filters.status, filters.noCourses, filters.missingField ?? null, !!filters.hasFlags, sort.key, sort.dir],
+        queryKey: ['students', 'rpc_filtered', debouncedSearch, filters.courseId, filters.status, filters.noCourses, filters.missingField ?? null, !!filters.hasFlags, filters.irisStatus ?? null, sort.key, sort.dir],
         queryFn: ({ pageParam = 0 }) => fetchAdminStudentsRpcPage({ pageParam, search: debouncedSearch, filters, sort }),
         getNextPageParam: (lastPage) => lastPage?.nextPage,
         initialPageParam: 0,
@@ -979,6 +1038,8 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
             address: student.address || '',
             eircode: student.eircode || '',
             dob: student.dob || '',
+            iris_id: student.iris_id || '',
+            iris_url: student.iris_url || '',
         });
         setStudentModalOpen(true);
     }, []);
@@ -1036,7 +1097,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                 <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
                     <SearchInput
                         wrapperClassName="flex-1 sm:w-80"
-                        placeholder="Name, email, phone, eircode…"
+                        placeholder="Name, email, phone, eircode, IRIS ID…"
                         value={search}
                         onChange={setSearch}
                         loading={searchPending}
@@ -1065,6 +1126,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                                         <th className={thCls}>Student</th>
                                         <th className={thCls}>Phone</th>
                                         <th className={thCls}>Courses</th>
+                                        <th className={thCls}>IRIS</th>
                                         <th className={`${thCls} hidden lg:table-cell`}>Eircode</th>
                                         <th className={`${thCls} hidden xl:table-cell`}>Added</th>
                                         <th className={`${thCls} w-36`}><span className="sr-only">Actions</span></th>

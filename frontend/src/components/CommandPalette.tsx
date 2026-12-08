@@ -523,6 +523,7 @@ export default function CommandPalette({
                 phone: s.phone,
                 eircode: s.eircode,
                 address: s.address,
+                irisId: s.iris_id,
             }, q);
         });
 
@@ -532,6 +533,7 @@ export default function CommandPalette({
                 id: `student-${s.id}`,
                 title: fullName,
                 subtitle: s.email || s.phone || (s.eircode ? `Eircode: ${s.eircode}` : 'Student record'),
+                badge: s.iris_id ? `IRIS ${s.iris_id}` : undefined,
                 category: 'Students',
                 icon: (
                     <span className={`w-5 h-5 rounded-full bg-linear-to-br ${getAvatarGradient(s.id)} flex items-center justify-center text-[10px] text-white font-bold`}>

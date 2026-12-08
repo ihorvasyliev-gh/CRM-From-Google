@@ -5,7 +5,7 @@ import { cleanVariant, type Student } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 
-export const STUDENT_EXPORT_HEADERS = ['First name', 'Last name', 'Email', 'Phone', 'Address', 'Eircode', 'Date of birth', 'Added', 'Courses'];
+export const STUDENT_EXPORT_HEADERS = ['First name', 'Last name', 'Email', 'Phone', 'Address', 'Eircode', 'Date of birth', 'IRIS ID', 'Added', 'Courses'];
 
 /** "ECDL (Ukrainian) – Confirmed; Barista – Requested" */
 function coursesText(enrollments: EnrollmentRow[] | undefined): string {
@@ -27,6 +27,7 @@ export function studentExportRows(students: Student[], enrollmentsOf: (id: strin
         s.address || '',
         s.eircode || '',
         s.dob ? formatDateDMY(s.dob) : '',
+        s.iris_id || '',
         s.created_at ? formatDateDMY(s.created_at) : '',
         coursesText(enrollmentsOf(s.id)),
     ]);

@@ -22,6 +22,7 @@ const MERGE_FIELDS: [label: string, field: keyof Student][] = [
     ['Address', 'address'],
     ['Eircode', 'eircode'],
     ['Date of birth', 'dob'],
+    ['IRIS ID', 'iris_id'],
 ];
 
 interface Props {
@@ -241,6 +242,20 @@ export default function MergeModal({ open, student: sourceStudent, initialTarget
             for (const [, field] of MERGE_FIELDS) {
                 if (effectiveChanges[field] === undefined && isAutoFilled(field)) {
                     (effectiveChanges as Record<string, unknown>)[field] = duplicateStudent[field];
+                }
+            }
+            if (effectiveChanges.iris_id !== undefined) {
+                const chosen = String(effectiveChanges.iris_id ?? '').trim();
+                const dupIris = String(duplicateStudent.iris_id ?? '').trim();
+                const primIris = String(primaryStudent.iris_id ?? '').trim();
+                if (!chosen) {
+                    effectiveChanges.iris_url = null;
+                } else if (chosen === dupIris && duplicateStudent.iris_url) {
+                    effectiveChanges.iris_url = duplicateStudent.iris_url;
+                } else if (chosen === primIris && primaryStudent.iris_url) {
+                    effectiveChanges.iris_url = primaryStudent.iris_url;
+                } else {
+                    effectiveChanges.iris_url = null;
                 }
             }
 

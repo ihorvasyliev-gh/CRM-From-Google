@@ -1,16 +1,21 @@
-import { AlertTriangle, ArrowDownUp, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownUp, Check, X } from 'lucide-react';
 import { ALL_STATUSES, isEnrollmentStatus, type Course } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
-import { firstDirection, hasFilters, NO_FILTERS, type ListSort, type MissingFieldFilter, type StudentFilters } from './studentListData';
+import { firstDirection, hasFilters, NO_FILTERS, type IrisStatusFilter, type ListSort, type MissingFieldFilter, type StudentFilters } from './studentListData';
 
 const selectCls = 'h-9 min-w-0 text-sm bg-surface border border-border-subtle rounded-xl pl-2.5 pr-7 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-400';
-const SORT_KEYS: ListSort['key'][] = ['created_at', 'name', 'phone', 'courses', 'eircode'];
+const SORT_KEYS: ListSort['key'][] = ['created_at', 'name', 'phone', 'courses', 'iris_id', 'eircode'];
 
 const MISSING_FIELD_CHIPS: { value: MissingFieldFilter; label: string }[] = [
     { value: 'email', label: 'No email' },
     { value: 'phone', label: 'No phone' },
     { value: 'eircode', label: 'No eircode' },
     { value: 'dob', label: 'No DOB' },
+];
+
+const IRIS_STATUS_CHIPS: { value: IrisStatusFilter; label: string }[] = [
+    { value: 'in_iris', label: 'In IRIS' },
+    { value: 'not_in_iris', label: 'Not in IRIS' },
 ];
 
 interface Props {
@@ -40,7 +45,7 @@ function FilterChip({ label, value, onRemove }: { label: string; value: string; 
 }
 
 /**
- * Course, status, "not on any course", and data-hygiene filters for the Students page,
+ * Course, status, "not on any course", IRIS sync, and data-hygiene filters for the Students page,
  * plus active removable chips with Reset and mobile sort selector.
  */
 export default function StudentFilterBar({ filters, onChange, courses, sort, onSort }: Props) {
@@ -98,6 +103,7 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                                 name: ['Name A–Z', 'Name Z–A'],
                                 phone: ['Phone 0–9', 'Phone 9–0'],
                                 courses: ['Most courses', 'Fewest courses'],
+                                iris_id: ['IRIS ID A–Z', 'IRIS ID Z–A'],
                                 eircode: ['Eircode A–Z', 'Eircode Z–A'],
                             };
                             return [
@@ -109,8 +115,31 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                 </label>
             </div>
 
-            {/* Hygiene filter chips */}
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Profile hygiene filters">
+            {/* IRIS & hygiene filter chips */}
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Profile hygiene and IRIS filters">
+                {IRIS_STATUS_CHIPS.map(chip => {
+                    const active = filters.irisStatus === chip.value;
+                    const activeCls = chip.value === 'in_iris'
+                        ? 'bg-emerald-600 border-emerald-600 text-white'
+                        : 'bg-slate-600 border-slate-600 text-white';
+                    return (
+                        <button
+                            key={chip.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChange({ ...filters, irisStatus: active ? null : chip.value })}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                                active
+                                    ? activeCls
+                                    : 'bg-surface-elevated/60 border-border-subtle text-muted hover:text-primary hover:border-border-strong'
+                            }`}
+                        >
+                            {chip.value === 'in_iris' && <Check size={11} aria-hidden />}
+                            {chip.label}
+                        </button>
+                    );
+                })}
+                <span className="h-3.5 w-px bg-border-subtle mx-0.5 hidden sm:inline-block" aria-hidden />
                 {MISSING_FIELD_CHIPS.map(chip => {
                     const active = filters.missingField === chip.value;
                     return (
@@ -148,6 +177,13 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                     {filters.courseId && <FilterChip label="Course" value={courseName} onRemove={() => onChange({ ...filters, courseId: null })} />}
                     {filters.status && <FilterChip label="Status" value={STATUS_CONFIG[filters.status]?.label ?? filters.status} onRemove={() => onChange({ ...filters, status: null })} />}
                     {filters.noCourses && <FilterChip label="Courses" value="None" onRemove={() => onChange({ ...filters, noCourses: false })} />}
+                    {filters.irisStatus && (
+                        <FilterChip
+                            label="IRIS"
+                            value={filters.irisStatus === 'in_iris' ? 'In IRIS' : 'Not in IRIS'}
+                            onRemove={() => onChange({ ...filters, irisStatus: null })}
+                        />
+                    )}
                     {filters.missingField && (
                         <FilterChip
                             label="Missing"

@@ -1,9 +1,9 @@
 -- ============================================================
--- schema.sql — Reference baseline database schema (migrations 01–111)
+-- schema.sql — Reference baseline database schema (migrations 01–112)
 --
 -- Reflects all public.* tables, columns, primary keys, foreign keys,
--- CHECK/UNIQUE constraints, and key indexes as of migration 111
--- (supabase/111_perf_triggers_and_batch_rpcs.sql).
+-- CHECK/UNIQUE constraints, and key indexes as of migration 112
+-- (supabase/112_student_iris_id.sql).
 --
 -- RPCs, triggers, views, storage policies, and role-based RLS policies
 -- (including is_app_admin() and viewer/outreach/forms restrictions) are
@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS students (
     eircode            TEXT,
     normalized_eircode TEXT        GENERATED ALWAYS AS (upper(replace(eircode, ' '::text, ''::text))) STORED, -- migration 28
     phone_digits       TEXT        GENERATED ALWAYS AS (regexp_replace(COALESCE(phone, ''), '\D', '', 'g')) STORED, -- migration 109
+    iris_id            TEXT        CONSTRAINT students_iris_id_length CHECK (iris_id IS NULL OR char_length(btrim(iris_id)) <= 100), -- migration 112
+    iris_url           TEXT        CONSTRAINT students_iris_url_valid CHECK (iris_url IS NULL OR (char_length(iris_url) <= 500 AND iris_url ~ '^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.dynamics\.com(/|$)')), -- migration 112
     search_text        TEXT        GENERATED ALWAYS AS (
         lower(
             COALESCE(first_name, '') || ' ' ||
@@ -43,9 +45,10 @@ CREATE TABLE IF NOT EXISTS students (
             COALESCE(eircode, '') || ' ' ||
             replace(COALESCE(eircode, ''), ' ', '') || ' ' ||
             COALESCE(phone, '') || ' ' ||
-            regexp_replace(COALESCE(phone, ''), '\D', '', 'g')
+            regexp_replace(COALESCE(phone, ''), '\D', '', 'g') || ' ' ||
+            COALESCE(iris_id, '')
         )
-    ) STORED, -- migration 109
+    ) STORED, -- migrations 109, 112
     dob                DATE,
     last_synced_at     TIMESTAMPTZ DEFAULT now(),
     created_at         TIMESTAMPTZ DEFAULT now(),
@@ -435,6 +438,7 @@ CREATE INDEX IF NOT EXISTS idx_students_created_at_id      ON students (created_
 CREATE INDEX IF NOT EXISTS idx_students_updated_at         ON students (updated_at);         -- migration 99
 CREATE INDEX IF NOT EXISTS idx_students_search_text_trgm   ON students USING gin (search_text gin_trgm_ops); -- migration 109
 CREATE INDEX IF NOT EXISTS idx_students_phone_digits_trgm  ON students USING gin (phone_digits gin_trgm_ops); -- migration 109
+CREATE INDEX IF NOT EXISTS idx_students_iris_id            ON students (lower(btrim(iris_id))) WHERE iris_id IS NOT NULL AND btrim(iris_id) <> ''; -- migration 112
 
 -- Courses (unique index on name enforces uniqueness; duplicate idx_courses_name dropped in migration 109)
 CREATE INDEX IF NOT EXISTS idx_courses_active              ON courses (name) WHERE archived_at IS NULL; -- migration 100

@@ -1,4 +1,4 @@
-import { normalizePhone } from './contactUtils';
+import { normalizePhone, safeIrisUrl } from './contactUtils';
 import type { SessionDay } from './courseSessions';
 
 // ─── Shared Type Definitions ─────────────────────────────────
@@ -13,6 +13,10 @@ export interface Student {
     address: string | null;
     eircode: string | null;
     dob: string | null;
+    /** IRIS (SICAP) Individual ID, e.g. "26/17-1/00987" (migration 112). */
+    iris_id?: string | null;
+    /** Direct HTTPS link to this person's Dynamics 365 IRIS record (migration 112). */
+    iris_url?: string | null;
     created_at: string;
 }
 
@@ -142,6 +146,8 @@ export interface StudentFormData {
     address: string;
     eircode: string;
     dob: string;
+    iris_id?: string;
+    iris_url?: string;
 }
 
 /** Cleaned student data ready to be written to the database (empty optional fields → null). */
@@ -154,12 +160,16 @@ export interface StudentPayload {
     address: string | null;
     eircode: string | null;
     dob: string | null;
+    iris_id?: string | null;
+    iris_url?: string | null;
 }
 
 /** Converts raw form input into a clean DB payload. */
 export function toStudentPayload(form: StudentFormData): StudentPayload {
     const email = form.email.trim().toLowerCase();
     const phone = normalizePhone(form.phone);
+    const irisId = form.iris_id !== undefined ? (form.iris_id.trim() || null) : undefined;
+    const irisUrl = form.iris_url !== undefined ? (irisId ? safeIrisUrl(form.iris_url) : null) : undefined;
     return {
         ...(form.id ? { id: form.id } : {}),
         first_name: form.first_name.trim(),
@@ -169,6 +179,8 @@ export function toStudentPayload(form: StudentFormData): StudentPayload {
         address: form.address.trim() || null,
         eircode: form.eircode.trim().toUpperCase() || null,
         dob: form.dob || null,
+        ...(irisId !== undefined ? { iris_id: irisId } : {}),
+        ...(irisUrl !== undefined ? { iris_url: irisUrl } : {}),
     };
 }
 

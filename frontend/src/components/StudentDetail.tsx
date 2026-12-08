@@ -3,10 +3,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { useApproveCompletion, useRejectCompletion } from '../hooks/useApprovals';
-import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus, FileText } from 'lucide-react';
+import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus, FileText, Hash } from 'lucide-react';
 import { Student, getAvatarGradient, cleanVariant, fullName, type EnrollmentStatus, type EmploymentStatusRow } from '../lib/types';
 import { changeEnrollmentStatus, restoreEnrollments } from '../lib/enrollmentStatus';
-import { formatPhoneForWhatsApp, formatPhoneForCall, formatGoogleMapsUrl, formatStudentContactSummary, normalizePhone, formatEircode } from '../lib/contactUtils';
+import { formatPhoneForWhatsApp, formatPhoneForCall, formatGoogleMapsUrl, formatStudentContactSummary, normalizePhone, formatEircode, safeIrisUrl } from '../lib/contactUtils';
 import { emailProblem } from '../lib/emailValidation';
 import { formatDateLongWithWeekday, todayISO, formatDisplayDate, formatLocalDate, formatShortDate } from '../lib/dateUtils';
 import { useCourseSessions } from '../hooks/useCourseSessions';
@@ -39,7 +39,7 @@ import type { AdminTodo } from '../lib/todos';
 const EMPTY_OUTCOME = { is_working: null, employment_type: null, field_of_work: null };
 
 /** How the saved-field toast names each field */
-const FIELD_LABELS: Record<string, string> = { email: 'Email', phone: 'Phone', address: 'Address', eircode: 'Eircode', dob: 'Date of birth' };
+const FIELD_LABELS: Record<string, string> = { email: 'Email', phone: 'Phone', address: 'Address', eircode: 'Eircode', dob: 'Date of birth', iris_id: 'IRIS ID' };
 
 function formatStartedMonth(value: string): string {
     const d = new Date(`${value}-01T12:00:00`);
@@ -175,7 +175,10 @@ function InlineEditField({
         }
 
         try {
-            const row = await patchStudent(studentId, { [field]: cleanValue || null });
+            const patch = field === 'iris_id'
+                ? { iris_id: cleanValue || null, iris_url: null }
+                : { [field]: cleanValue || null };
+            const row = await patchStudent(studentId, patch);
             onSaved(field, cleanValue, row, value);
             setEditing(false);
         } catch (err) {
@@ -780,8 +783,12 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
     function handleFieldSaved(field: string, value: string, row: Student | null, previousValue: string) {
         // The card, the board and every list show the new value; built on the record as it is
         // now, not as the card was opened, so a second edit in a row keeps the first one
-        const updated = applyStudentChange(queryClient, row ?? { id: student.id, [field]: value || null })
-            ?? ({ ...student, ...row, [field]: row ? row[field as keyof Student] : value || null } as Student);
+        const previousIrisUrl = field === 'iris_id' ? (student.iris_url ?? null) : undefined;
+        const fallbackPatch = field === 'iris_id'
+            ? { id: student.id, iris_id: value || null, iris_url: null }
+            : { id: student.id, [field]: value || null };
+        const updated = applyStudentChange(queryClient, row ?? fallbackPatch)
+            ?? ({ ...student, ...fallbackPatch, ...row } as Student);
         onStudentUpdated?.(updated);
         const label = FIELD_LABELS[field] ?? 'Change';
         showToast(value ? `${label} saved` : `${label} cleared`, 'success', {
@@ -790,9 +797,12 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                 label: 'Undo',
                 kind: 'undo',
                 onClick: () => {
-                    void patchStudent(student.id, { [field]: previousValue || null }).then(revertedRow => {
-                        const reverted = applyStudentChange(queryClient, revertedRow ?? { id: student.id, [field]: previousValue || null })
-                            ?? ({ ...updated, ...revertedRow, [field]: previousValue || null } as Student);
+                    const undoPatch = field === 'iris_id'
+                        ? { iris_id: previousValue || null, iris_url: previousIrisUrl ?? null }
+                        : { [field]: previousValue || null };
+                    void patchStudent(student.id, undoPatch).then(revertedRow => {
+                        const reverted = applyStudentChange(queryClient, revertedRow ?? { id: student.id, ...undoPatch })
+                            ?? ({ ...updated, ...undoPatch, ...revertedRow } as Student);
                         onStudentUpdated?.(reverted);
                         notify({ message: `${label} restored`, type: 'info' });
                     }).catch(() => {
@@ -955,7 +965,31 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                         </button>
                                     </div>
                                 )}
-                                <p className="text-xs text-muted">{enrollments.length} enrollment{enrollments.length !== 1 ? 's' : ''}</p>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                    <p className="text-xs text-muted">{enrollments.length} enrollment{enrollments.length !== 1 ? 's' : ''}</p>
+                                    {student.iris_id && (() => {
+                                        const irisLink = safeIrisUrl(student.iris_url);
+                                        const pillCls = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/12 text-status-confirmed border border-emerald-500/25';
+                                        return irisLink ? (
+                                            <a
+                                                href={irisLink}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                title={`Open ${student.iris_id} in IRIS`}
+                                                className={`${pillCls} hover:bg-emerald-500/20 transition-colors`}
+                                            >
+                                                <Check size={10} aria-hidden />
+                                                <span>In IRIS</span>
+                                                <ExternalLink size={10} aria-hidden className="opacity-75" />
+                                            </a>
+                                        ) : (
+                                            <span className={pillCls} title={`IRIS ID: ${student.iris_id}`}>
+                                                <Check size={10} aria-hidden />
+                                                <span>In IRIS</span>
+                                            </span>
+                                        );
+                                    })()}
+                                </div>
                             </div>
                         </div>
                         <div className="flex items-center gap-0.5 shrink-0">
@@ -1213,6 +1247,30 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                 onSaved={handleFieldSaved}
                                 onCopy={handleCopyField}
                                 onError={message => notify({ message, type: 'error' })}
+                            />
+                            <InlineEditField
+                                icon={<Hash size={14} />}
+                                label="IRIS ID"
+                                value={student.iris_id || ''}
+                                field="iris_id"
+                                studentId={student.id}
+                                onSaved={handleFieldSaved}
+                                onCopy={handleCopyField}
+                                onError={message => notify({ message, type: 'error' })}
+                                extraActions={
+                                    student.iris_id && safeIrisUrl(student.iris_url) ? (
+                                        <a
+                                            href={safeIrisUrl(student.iris_url)!}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 h-[28px] px-2 text-xs font-semibold text-status-confirmed bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 rounded-lg transition-all whitespace-nowrap"
+                                            title="Open record in IRIS"
+                                        >
+                                            <span>Open in IRIS</span>
+                                            <ExternalLink size={12} aria-hidden />
+                                        </a>
+                                    ) : undefined
+                                }
                             />
                         </div>
                     </div>

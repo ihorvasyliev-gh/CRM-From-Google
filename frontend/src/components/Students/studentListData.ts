@@ -23,6 +23,7 @@ export function firstDirection(key: ListSort['key']): ListSort['dir'] {
 }
 
 export type MissingFieldFilter = 'email' | 'phone' | 'eircode' | 'dob';
+export type IrisStatusFilter = 'in_iris' | 'not_in_iris';
 
 export interface StudentFilters {
     /** On this course (any status unless `status` is set too) */
@@ -35,12 +36,14 @@ export interface StudentFilters {
     missingField?: MissingFieldFilter | null;
     /** Hygiene filter: students with at least one flag */
     hasFlags?: boolean;
+    /** IRIS sync filter: students already linked in IRIS vs not yet in IRIS */
+    irisStatus?: IrisStatusFilter | null;
 }
 
-export const NO_FILTERS: StudentFilters = { courseId: null, status: null, noCourses: false, missingField: null, hasFlags: false };
+export const NO_FILTERS: StudentFilters = { courseId: null, status: null, noCourses: false, missingField: null, hasFlags: false, irisStatus: null };
 
 export function hasFilters(f: StudentFilters): boolean {
-    return !!f.courseId || !!f.status || f.noCourses || !!f.missingField || !!f.hasFlags;
+    return !!f.courseId || !!f.status || f.noCourses || !!f.missingField || !!f.hasFlags || !!f.irisStatus;
 }
 
 /** Does a student with these enrollments pass the filters? */
@@ -57,6 +60,11 @@ export function matchesFilters(
     if (f.hasFlags && student && flaggedStudentIds) {
         if (!flaggedStudentIds.has(student.id)) return false;
     }
+    if (f.irisStatus && student) {
+        const inIris = Boolean(student.iris_id && student.iris_id.trim() !== '');
+        if (f.irisStatus === 'in_iris' && !inIris) return false;
+        if (f.irisStatus === 'not_in_iris' && inIris) return false;
+    }
     const list = enrollments ?? [];
     if (f.noCourses) return list.length === 0;
     if (!f.courseId && !f.status) return true;
@@ -71,7 +79,7 @@ export function needsAllStudents(filters: StudentFilters, sort: ListSort): boole
 const text = (v: string | null | undefined) => (v ?? '').trim().toLowerCase();
 const cmpText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Sorts loaded students the way the server would; empty phones / Eircodes always go last. */
+/** Sorts loaded students the way the server would; empty phones / Eircodes / IRIS IDs always go last. */
 export function sortStudents(students: Student[], sort: ListSort, courseCount: (id: string) => number): Student[] {
     const len = students.length;
     if (len <= 1) return [...students];
@@ -99,7 +107,7 @@ export function sortStudents(students: Student[], sort: ListSort, courseCount: (
         return keyed.map(k => k.s);
     }
 
-    if (key === 'phone' || key === 'eircode') {
+    if (key === 'phone' || key === 'eircode' || key === 'iris_id') {
         const keyed = new Array<{ s: Student; val: string; createdAt: string }>(len);
         for (let i = 0; i < len; i++) {
             const s = students[i];
@@ -127,6 +135,11 @@ export function sortStudents(students: Student[], sort: ListSort, courseCount: (
     return keyed.map(k => k.s);
 }
 
+function isMissingColumnErr(error: { code?: string; message?: string } | null | undefined): boolean {
+    if (!error) return false;
+    return error.code === '42703' || error.code === 'PGRST204';
+}
+
 /**
  * One page of the list for ['students', search] or ['students', search, sortKey, sortDir].
  * The sorts the shared loader knows go through it (so the sidebar's prefetch is reused);
@@ -138,11 +151,17 @@ export async function fetchStudentsListPage(context: { pageParam?: number; query
     const search = queryKey[1] as string;
     const ascending = queryKey[3] === 'asc';
     const from = pageParam * STUDENTS_PAGE_SIZE;
-    let query = supabase.from('students').select('*', pageParam === 0 ? { count: 'exact' } : undefined)
-        .order('phone', { ascending, nullsFirst: false })
-        .order('id');
-    if (search) buildStudentSearchFilters(search).forEach(filter => { query = query.or(filter); });
-    const { data, count, error } = await query.range(from, from + STUDENTS_PAGE_SIZE - 1);
+    const run = async (includeIris: boolean) => {
+        let query = supabase.from('students').select('*', pageParam === 0 ? { count: 'exact' } : undefined)
+            .order('phone', { ascending, nullsFirst: false })
+            .order('id');
+        if (search) buildStudentSearchFilters(search, { includeIrisId: includeIris }).forEach(filter => { query = query.or(filter); });
+        return query.range(from, from + STUDENTS_PAGE_SIZE - 1);
+    };
+    let { data, count, error } = await run(true);
+    if (error && search && isMissingColumnErr(error)) {
+        ({ data, count, error } = await run(false));
+    }
     if (error) throw error;
     return {
         data: (data || []) as Student[],
@@ -152,7 +171,7 @@ export async function fetchStudentsListPage(context: { pageParam?: number; query
 }
 
 /**
- * Server-paginated filtered/sorted student list via get_admin_students_page (migrations 101 & 106).
+ * Server-paginated filtered/sorted student list via get_admin_students_page (migrations 101, 106, 110 & 112).
  * Returns null if the RPC is not yet installed (PGRST202 / 42883), letting StudentList fall back
  * to client-side filtering without breaking pre-migration environments.
  */
@@ -181,9 +200,12 @@ export async function fetchAdminStudentsRpcPage({
         p_offset: pageParam * pageSize,
     };
     const needsHygiene = !!filters.missingField || !!filters.hasFlags;
-    const rpcArgs = needsHygiene
-        ? { ...baseArgs, p_missing_field: filters.missingField ?? null, p_has_flags: filters.hasFlags ? true : null }
-        : baseArgs;
+    const needsIris = !!filters.irisStatus;
+    const rpcArgs = {
+        ...baseArgs,
+        ...(needsHygiene ? { p_missing_field: filters.missingField ?? null, p_has_flags: filters.hasFlags ? true : null } : {}),
+        ...(needsIris ? { p_iris_status: filters.irisStatus } : {}),
+    };
     const { data, error } = await supabase.rpc('get_admin_students_page', rpcArgs);
     if (error) {
         if (error.code === 'PGRST202' || error.code === '42883') return null;
@@ -206,12 +228,20 @@ const ALL_CHUNK = 1000;
 export async function fetchAllStudents(search: string, maxRows?: number): Promise<Student[]> {
     const limit = maxRows && maxRows > 0 ? maxRows : Infinity;
     const all: Student[] = [];
+    let includeIris = true;
     for (let from = 0; all.length < limit; from += ALL_CHUNK) {
         const remaining = limit - all.length;
         const pageSize = Number.isFinite(remaining) ? Math.min(ALL_CHUNK, remaining) : ALL_CHUNK;
-        let query = supabase.from('students').select('*').order('created_at', { ascending: false }).order('id');
-        if (search) buildStudentSearchFilters(search).forEach(filter => { query = query.or(filter); });
-        const { data, error } = await query.range(from, from + pageSize - 1);
+        const run = async (withIris: boolean) => {
+            let query = supabase.from('students').select('*').order('created_at', { ascending: false }).order('id');
+            if (search) buildStudentSearchFilters(search, { includeIrisId: withIris }).forEach(filter => { query = query.or(filter); });
+            return query.range(from, from + pageSize - 1);
+        };
+        let { data, error } = await run(includeIris);
+        if (error && search && includeIris && isMissingColumnErr(error)) {
+            includeIris = false;
+            ({ data, error } = await run(false));
+        }
         if (error) throw error;
         const batch = (data || []) as Student[];
         all.push(...batch);

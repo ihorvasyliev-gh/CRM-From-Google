@@ -149,6 +149,32 @@ describe('fetchAdminStudentsRpcPage', () => {
         ).resolves.toBeNull();
     });
 
+    it('passes p_iris_status when irisStatus filter is set', async () => {
+        mockRpc.mockResolvedValueOnce({
+            data: [{ ...makeRpcRow('s1', 1), iris_id: '26/17-1/00987', iris_url: 'https://sicap.crm4.dynamics.com/main.aspx?id=1' }],
+            error: null,
+        } as never);
+
+        const result = await fetchAdminStudentsRpcPage({
+            search: '',
+            filters: { ...NO_FILTERS, irisStatus: 'in_iris' },
+            sort: { key: 'iris_id', dir: 'asc' },
+        });
+
+        expect(mockRpc).toHaveBeenCalledWith('get_admin_students_page', {
+            p_search: '',
+            p_course_id: null,
+            p_status: null,
+            p_no_courses: false,
+            p_sort_key: 'iris_id',
+            p_sort_dir: 'asc',
+            p_limit: 30,
+            p_offset: 0,
+            p_iris_status: 'in_iris',
+        });
+        expect(result?.data[0].iris_id).toBe('26/17-1/00987');
+    });
+
     it('throws real database errors such as 42501 permission denied', async () => {
         const permError = { code: '42501', message: 'Only admins can list students' };
         mockRpc.mockResolvedValueOnce({ data: null, error: permError } as never);

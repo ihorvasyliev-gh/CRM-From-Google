@@ -171,7 +171,7 @@ export interface StudentsPage {
 
 /** The Students list's order: a column, up or down */
 export interface StudentSort {
-    key: 'name' | 'eircode' | 'created_at';
+    key: 'name' | 'eircode' | 'iris_id' | 'created_at';
     dir: 'asc' | 'desc';
 }
 /** Newest first; the list's key leaves it out, so ['students', search] stays the usual key */
@@ -184,22 +184,29 @@ export async function fetchStudentsPage({ pageParam = 0, queryKey }: { pageParam
     const ascending = (queryKey[3] ?? DEFAULT_STUDENT_SORT.dir) === 'asc';
     const from = pageParam * STUDENTS_PAGE_SIZE;
 
-    // id breaks ties, so infinite scroll never repeats or skips a student between pages.
-    // Only the first page is counted (the total shown comes from it): an exact count runs the whole
-    // search again, and did so for every page scrolled in.
-    let query = supabase.from('students').select('*', pageParam === 0 ? { count: 'exact' } : undefined);
-    if (sortKey === 'name') query = query.order('first_name', { ascending }).order('last_name', { ascending });
-    // Students without an Eircode go last either way
-    else if (sortKey === 'eircode') query = query.order('eircode', { ascending, nullsFirst: false });
-    else query = query.order('created_at', { ascending });
-    query = query.order('id');
-    if (search) {
-        buildStudentSearchFilters(search).forEach(filter => {
-            query = query.or(filter);
-        });
-    }
+    const run = async (includeIris: boolean) => {
+        // id breaks ties, so infinite scroll never repeats or skips a student between pages.
+        // Only the first page is counted (the total shown comes from it): an exact count runs the whole
+        // search again, and did so for every page scrolled in.
+        let query = supabase.from('students').select('*', pageParam === 0 ? { count: 'exact' } : undefined);
+        if (sortKey === 'name') query = query.order('first_name', { ascending }).order('last_name', { ascending });
+        // Students without an Eircode or IRIS ID go last either way
+        else if (sortKey === 'eircode') query = query.order('eircode', { ascending, nullsFirst: false });
+        else if (sortKey === 'iris_id' && includeIris) query = query.order('iris_id', { ascending, nullsFirst: false });
+        else query = query.order('created_at', { ascending });
+        query = query.order('id');
+        if (search) {
+            buildStudentSearchFilters(search, { includeIrisId: includeIris }).forEach(filter => {
+                query = query.or(filter);
+            });
+        }
+        return query.range(from, from + STUDENTS_PAGE_SIZE - 1);
+    };
 
-    const { data, count, error } = await query.range(from, from + STUDENTS_PAGE_SIZE - 1);
+    let { data, count, error } = await run(true);
+    if (error && (search || sortKey === 'iris_id') && isMissingColumnError(error)) {
+        ({ data, count, error } = await run(false));
+    }
     if (error) throw error;
 
     return {

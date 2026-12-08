@@ -127,6 +127,8 @@ const GlobalModalsHost = memo(function GlobalModalsHost({
             address: student.address || '',
             eircode: student.eircode || '',
             dob: student.dob || '',
+            iris_id: student.iris_id || '',
+            iris_url: student.iris_url || '',
         });
         setGlobalAddStudentOpen(true);
     }, []);

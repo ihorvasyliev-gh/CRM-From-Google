@@ -4,7 +4,8 @@ import {
     formatPhoneForWhatsApp,
     formatPhoneForCall,
     formatGoogleMapsUrl,
-    formatStudentContactSummary
+    formatStudentContactSummary,
+    safeIrisUrl,
 } from './contactUtils';
 
 describe('contactUtils', () => {
@@ -54,6 +55,18 @@ describe('contactUtils', () => {
         });
     });
 
+    describe('safeIrisUrl', () => {
+        it('permits only https://*.dynamics.com URLs', () => {
+            expect(safeIrisUrl('https://sicap.crm4.dynamics.com/main.aspx?pagetype=entityrecord&etn=contact&id=123'))
+                .toBe('https://sicap.crm4.dynamics.com/main.aspx?pagetype=entityrecord&etn=contact&id=123');
+            expect(safeIrisUrl('http://sicap.crm4.dynamics.com/main.aspx')).toBeNull();
+            expect(safeIrisUrl('javascript:alert(1)')).toBeNull();
+            expect(safeIrisUrl('https://dynamics.com.evil.com/main.aspx')).toBeNull();
+            expect(safeIrisUrl('')).toBeNull();
+            expect(safeIrisUrl(null)).toBeNull();
+        });
+    });
+
     describe('formatStudentContactSummary', () => {
         it('formats student contact card properly', () => {
             const summary = formatStudentContactSummary({
@@ -63,7 +76,8 @@ describe('contactUtils', () => {
                 phone: '+353871234567',
                 address: '12 Main St, Cork',
                 eircode: 'T12 X4Y2',
-                dob: '1995-05-15'
+                dob: '1995-05-15',
+                iris_id: '26/17-1/00987',
             });
 
             expect(summary).toContain('John Doe');
@@ -71,6 +85,7 @@ describe('contactUtils', () => {
             expect(summary).toContain('Phone: +353871234567');
             expect(summary).toContain('Address: 12 Main St, Cork');
             expect(summary).toContain('Eircode: T12 X4Y2');
+            expect(summary).toContain('IRIS ID: 26/17-1/00987');
         });
     });
 

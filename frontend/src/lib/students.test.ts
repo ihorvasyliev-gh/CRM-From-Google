@@ -52,4 +52,20 @@ describe('students', () => {
         expect(found).toMatchObject({ id: 's1' });
         expect(b.ilike).toHaveBeenCalledWith('email', 'a\\_b@example.ie');
     });
+
+    it('retries without empty iris_id/iris_url before migration 112, but errors if iris_id is non-empty', async () => {
+        const missingCol = { data: null, error: { code: 'PGRST204', message: "Could not find the 'iris_id' column of 'students' in the schema cache" } };
+        const first = builder(missingCol);
+        const second = builder({ data: { id: 's2' }, error: null });
+        vi.mocked(supabase.from).mockReturnValueOnce(first as never).mockReturnValueOnce(second as never);
+
+        const created = await createStudent({ ...payload, iris_id: null, iris_url: null });
+        expect(created).toMatchObject({ id: 's2' });
+        const { id: _id, ...baseFields } = payload;
+        expect(second.insert).toHaveBeenCalledWith(baseFields);
+
+        vi.mocked(supabase.from).mockReturnValueOnce(builder(missingCol) as never);
+        await expect(createStudent({ ...payload, iris_id: '26/17-1/00987', iris_url: null }))
+            .rejects.toThrow("Could not find the 'iris_id' column");
+    });
 });
