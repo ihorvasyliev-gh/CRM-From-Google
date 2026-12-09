@@ -3,6 +3,7 @@ import {
     computeAvailableCourseDates,
     computeColumnGroups,
     computeCourseActiveCounts,
+    computeCourseActivePeopleCounts,
     matchesAttributeFilters,
     pickTopN,
 } from './boardFilters';
@@ -109,6 +110,19 @@ describe('computeCourseActiveCounts', () => {
         const counts = computeCourseActiveCounts(rows);
         expect(counts.get('c-1')).toBe(3);
         expect(counts.get('c-2')).toBe(1);
+    });
+
+    it('computeCourseActivePeopleCounts deduplicates students queued in multiple languages of the same course', () => {
+        const rows = [
+            makeRow('1', { student_id: 'st-a', course_id: 'c-1', status: 'requested', course_variant: 'Ukrainian' }),
+            makeRow('2', { student_id: 'st-a', course_id: 'c-1', status: 'requested', course_variant: 'English' }),
+            makeRow('3', { student_id: 'st-b', course_id: 'c-1', status: 'requested', course_variant: 'English' }),
+            makeRow('4', { student_id: 'st-a', course_id: 'c-2', status: 'requested', course_variant: 'English' }),
+            makeRow('5', { student_id: 'st-c', course_id: 'c-1', status: 'completed', course_variant: 'English' }),
+        ];
+        expect(computeCourseActiveCounts(rows).get('c-1')).toBe(3);
+        expect(computeCourseActivePeopleCounts(rows).get('c-1')).toBe(2);
+        expect(computeCourseActivePeopleCounts(rows).get('c-2')).toBe(1);
     });
 });
 

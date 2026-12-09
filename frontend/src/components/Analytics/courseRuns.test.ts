@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { EnrollmentWithRelations } from '../../lib/documentUtils';
-import { courseRunDate, courseRunKey, isReportable } from './courseRuns';
+import { courseRunDate, courseRunKey, enrollmentRunKey, isReportable } from './courseRuns';
 
 type RunFields = Parameters<typeof courseRunKey>[0];
 const run = (fields: Partial<RunFields>): RunFields => ({
@@ -30,6 +30,16 @@ describe('courseRuns', () => {
         expect(courseRunKey(run({ invited_date: '2026-07-16', course_id: 'c2' }))).not.toBe(english);
     });
 
+    it('never assigns requested or dateless non-completed rows to a course run', () => {
+        expect(enrollmentRunKey({ ...run({}), status: 'requested' })).toBeNull();
+        expect(enrollmentRunKey({ ...run({ invited_date: '2026-07-16' }), status: 'requested' })).toBeNull();
+        expect(enrollmentRunKey({ ...run({}), status: 'withdrawn' })).toBeNull();
+        expect(enrollmentRunKey({ ...run({}), status: 'rejected' })).toBeNull();
+        expect(enrollmentRunKey({ ...run({}), status: 'completed' })).toBe('c1|english|no-date');
+        expect(enrollmentRunKey({ ...run({ invited_date: '2026-07-16' }), status: 'withdrawn' })).toBe('c1|english|2026-07-16');
+        expect(enrollmentRunKey({ ...run({ confirmed_date: '2026-07-16' }), status: 'confirmed' })).toBe('c1|english|2026-07-16');
+    });
+
     it('counts everything not marked "Ignore in reports"', () => {
         expect(isReportable({ exclude_from_reports: true })).toBe(false);
         expect(isReportable({ exclude_from_reports: false })).toBe(true);
@@ -39,7 +49,7 @@ describe('courseRuns', () => {
 });
 
 describe('listCourseRuns', () => {
-    const graduate = (id: string, date: string, extra: Partial<EnrollmentWithRelations> = {}) => ({
+    const graduate = (id: string, date: string | null, extra: Partial<EnrollmentWithRelations> = {}) => ({
         id,
         course_id: 'c1',
         course_variant: null,
@@ -63,6 +73,17 @@ describe('listCourseRuns', () => {
             ['2026-06-20', true, 1],
             ['2026-03-05', false, 2],
         ]);
+    });
+
+    it('keeps a dateless ignored run marked ignored even when requested rows exist for the same course and language', async () => {
+        const { listCourseRuns } = await import('./courseRuns');
+        const runs = listCourseRuns([
+            graduate('1', null, { exclude_from_reports: true }),
+            graduate('2', null, { status: 'requested', exclude_from_reports: false }),
+        ]);
+        expect(runs).toHaveLength(1);
+        expect(runs[0]).toMatchObject({ date: null, ignored: true });
+        expect(runs[0].graduates.map(g => g.id)).toEqual(['1']);
     });
 
     it('keeps only the graduates asked for', async () => {

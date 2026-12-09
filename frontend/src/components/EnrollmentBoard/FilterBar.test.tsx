@@ -252,6 +252,7 @@ describe('FilterBar Component - Date Filter', () => {
             <FilterBar
                 {...defaultProps}
                 courseActiveCounts={new Map([['course-1', 19]])}
+                courseActivePeopleCounts={new Map([['course-1', 11]])}
                 availableCourseDates={[
                     { date: '2026-08-18', count: 6, confirmed: 6, invited: 0, isPast: true, maxCapacity: 12 },
                     { date: '2026-08-26', count: 14, confirmed: 13, invited: 1, isPast: false, maxCapacity: 12 },
@@ -267,6 +268,10 @@ describe('FilterBar Component - Date Filter', () => {
 
         const courseRow = screen.getByRole('group', { name: 'Course' });
         expect(within(courseRow).getByText('19')).toBeInTheDocument();
+        expect(within(courseRow).getByText('19').closest('button')).toHaveAttribute(
+            'title',
+            'Patient moving and handling — 19 active in pipeline (11 unique people across languages)',
+        );
     });
 
     it('exposes Priority, Flagged, Has note, and Email status quick filters in the Filters modal', () => {

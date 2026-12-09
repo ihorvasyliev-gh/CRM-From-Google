@@ -34,6 +34,8 @@ interface FilterBarProps {
     uniqueCourses: { id: string, name: string }[];
     /** Active pipeline counts (requested + invited + confirmed) per course_id */
     courseActiveCounts?: ReadonlyMap<string, number>;
+    /** Unique active students (deduplicated across languages) per course_id */
+    courseActivePeopleCounts?: ReadonlyMap<string, number>;
     selectedVariant: string;
     setSelectedVariant: (v: string) => void;
     uniqueVariants: string[];
@@ -319,6 +321,7 @@ function FilterBar({
     setSelectedCourse,
     uniqueCourses,
     courseActiveCounts,
+    courseActivePeopleCounts,
     selectedVariant,
     setSelectedVariant,
     uniqueVariants,
@@ -717,12 +720,18 @@ function FilterBar({
                     <Chip active={selectedCourse === 'all'} onClick={() => selectCourse('all')}>All courses</Chip>
                     {uniqueCourses.map(c => {
                         const activeCount = courseActiveCounts?.get(c.id);
+                        const activePeople = courseActivePeopleCounts?.get(c.id);
+                        const hasMultiLang = activeCount !== undefined && activePeople !== undefined && activePeople < activeCount;
                         return (
                             <Chip
                                 key={c.id}
                                 active={selectedCourse === c.id}
                                 count={activeCount && activeCount > 0 ? activeCount : undefined}
-                                title={activeCount ? `${c.name} — ${activeCount} active in pipeline` : c.name}
+                                title={activeCount
+                                    ? hasMultiLang
+                                        ? `${c.name} — ${activeCount} active in pipeline (${activePeople} unique ${activePeople === 1 ? 'person' : 'people'} across languages)`
+                                        : `${c.name} — ${activeCount} active in pipeline`
+                                    : c.name}
                                 onClick={() => selectCourse(c.id)}
                             >
                                 {c.name}
@@ -780,12 +789,19 @@ function FilterBar({
                         <Chip size="lg" active={selectedCourse === 'all'} onClick={() => selectCourse('all')}>All courses</Chip>
                         {uniqueCourses.map(c => {
                             const activeCount = courseActiveCounts?.get(c.id);
+                            const activePeople = courseActivePeopleCounts?.get(c.id);
+                            const hasMultiLang = activeCount !== undefined && activePeople !== undefined && activePeople < activeCount;
                             return (
                                 <Chip
                                     key={c.id}
                                     size="lg"
                                     active={selectedCourse === c.id}
                                     count={activeCount && activeCount > 0 ? activeCount : undefined}
+                                    title={activeCount
+                                        ? hasMultiLang
+                                            ? `${c.name} — ${activeCount} active in pipeline (${activePeople} unique ${activePeople === 1 ? 'person' : 'people'} across languages)`
+                                            : `${c.name} — ${activeCount} active in pipeline`
+                                        : c.name}
                                     onClick={() => selectCourse(c.id)}
                                 >
                                     {c.name}

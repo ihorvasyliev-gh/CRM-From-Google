@@ -9,6 +9,7 @@ import { cleanVariant } from '../../lib/types';
  */
 
 type RunFields = Pick<EnrollmentWithRelations, 'course_id' | 'course_variant' | 'courses' | 'invited_date' | 'confirmed_date' | 'completed_date'>;
+type RunMemberFields = RunFields & { status?: EnrollmentWithRelations['status'] | string | null };
 
 /** Counted in Analytics and reports: not in a course run marked "Ignore in reports". */
 export function isReportable(e: Pick<EnrollmentWithRelations, 'exclude_from_reports'>): boolean {
@@ -26,6 +27,20 @@ export function courseRunDate(e: RunFields): string | null {
 export function courseRunKey(e: RunFields): string {
     const variant = cleanVariant(e.courses?.name || '', e.course_variant);
     return `${e.course_id || 'unknown'}|${variant.toLowerCase()}|${courseRunDate(e) || 'no-date'}`;
+}
+
+/**
+ * The course run an enrollment belongs to, or null when it is not part of any run.
+ *
+ * `requested` rows sit in the waiting queue and never belong to a course run. A dateless
+ * (`no-date`) run includes only dateless `completed` rows, so marking a dateless run
+ * "Ignore in reports" cannot accidentally hide waiting-queue or dateless withdrawn rows.
+ */
+export function enrollmentRunKey(e: RunMemberFields): string | null {
+    if (e.status === 'requested') return null;
+    const date = courseRunDate(e);
+    if (!date && e.status !== 'completed') return null;
+    return courseRunKey(e);
 }
 
 export interface CourseRun {
@@ -51,7 +66,8 @@ export function listCourseRuns(
 ): CourseRun[] {
     const groups = new Map<string, CourseRun & { counted: number }>();
     for (const e of enrollments) {
-        const key = courseRunKey(e);
+        const key = enrollmentRunKey(e);
+        if (!key) continue;
         let group = groups.get(key);
         if (!group) {
             const courseName = e.courses?.name || 'Unknown course';

@@ -21,7 +21,7 @@ import { fetchOutreachListsSummaryFn } from '../../hooks/useOutreach';
 import { useIsSmallScreen } from '../../hooks/useScreenSize';
 import { formatDisplayDate } from '../../lib/dateUtils';
 import { normalizeCorkAddress } from './analyticsUtils';
-import { ageGroup, ageOn, completedIn, normalizeFieldOfWork, registeredIn, type Insights, type Share } from './insights';
+import { ageGroup, ageOn, completedIn, normalizeFieldOfWork, registeredIn, selectQueueEnrollments, type Insights, type Share } from './insights';
 import { count, formatPercent, percent, plural, type Narrative } from './narrative';
 import { completionDay, formatPeriodLabel, registrationDay } from './summaryReport';
 import type { CourseRun } from './courseRuns';
@@ -324,7 +324,7 @@ function CoursesCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps,
         e.stopPropagation();
         onDrillDown(
             `Waiting for ${c.name} (today's queue)`,
-            enrollments.filter(en => en.course_id === c.courseId && en.status === 'requested'),
+            selectQueueEnrollments(enrollments, 'requested', c.courseId),
         );
     };
 
@@ -355,7 +355,7 @@ function CoursesCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps,
                                             type="button"
                                             onClick={e => openWaitingQueue(e, c)}
                                             className="shrink-0 cursor-pointer"
-                                            title={`View ${waitCount} currently waiting for ${c.name}`}
+                                            title={`View ${waitCount} unique ${waitCount === 1 ? 'person' : 'people'} currently waiting for ${c.name}`}
                                         >
                                             <Badge tone="warning" shape="pill" className="tabular-nums">{count(waitCount)} waiting</Badge>
                                         </button>
@@ -407,7 +407,7 @@ function CoursesCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps,
                                         Runs {sortIcon('runs')}
                                     </button>
                                 </th>
-                                <th className={`${thCls} text-right`} title="Waiting for an invitation today, whatever the period">
+                                <th className={`${thCls} text-right`} title="Unique people waiting for an invitation today (one per person per course), whatever the period">
                                     <button type="button" onClick={() => toggleSort('waiting')} className="inline-flex items-center gap-1 justify-end hover:text-primary cursor-pointer">
                                         Waiting now {sortIcon('waiting')}
                                     </button>
@@ -432,7 +432,7 @@ function CoursesCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps,
                                                 <button
                                                     type="button"
                                                     onClick={e => openWaitingQueue(e, c)}
-                                                    title={`Open today's waiting list for ${c.name}`}
+                                                    title={`Open today's waiting list for ${c.name} (${waitCount} unique ${waitCount === 1 ? 'person' : 'people'})`}
                                                     className="cursor-pointer hover:scale-105 transition-transform"
                                                 >
                                                     <Badge tone="warning" shape="pill" className="tabular-nums">{count(waitCount)}</Badge>
@@ -511,7 +511,7 @@ function QueueCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps, '
                     <button
                         key={s.status}
                         type="button"
-                        onClick={() => onDrillDown(s.label, enrollments.filter(e => e.status === s.status))}
+                        onClick={() => onDrillDown(s.label, selectQueueEnrollments(enrollments, s.status))}
                         className="text-left rounded-xl bg-surface-elevated/60 border border-border-subtle px-3 py-2.5 hover:border-border-strong transition-colors cursor-pointer"
                     >
                         <span className="block text-xl font-bold text-primary tabular-nums leading-none">{count(s.value)}</span>
@@ -531,7 +531,7 @@ function QueueCard({ insights, enrollments, onDrillDown }: Pick<OverviewProps, '
                             <li key={c.courseId}>
                                 <button
                                     type="button"
-                                    onClick={() => onDrillDown(`Waiting for ${c.name}`, enrollments.filter(e => e.course_id === c.courseId && e.status === 'requested'))}
+                                    onClick={() => onDrillDown(`Waiting for ${c.name}`, selectQueueEnrollments(enrollments, 'requested', c.courseId))}
                                     className="w-full grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem] items-center gap-2.5 text-xs group cursor-pointer"
                                 >
                                     <span className="truncate text-left text-primary font-medium group-hover:underline">{c.name}</span>

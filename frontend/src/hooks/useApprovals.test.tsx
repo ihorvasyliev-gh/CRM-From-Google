@@ -94,23 +94,40 @@ describe('useApprovals hooks', () => {
         });
     });
 
-    it('executes approve_course_completion RPC on mutation', async () => {
+    it('executes approve_course_completion RPC and removes leftover sibling requested rows from cache', async () => {
+        const queryClient = new QueryClient({
+            defaultOptions: { queries: { retry: false } },
+        });
+        queryClient.setQueryData(['enrollments'], [
+            { id: 'en-1', student_id: 'st-1', course_id: 'c-1', status: 'confirmed', course_variant: 'English' },
+            { id: 'en-1-ukr', student_id: 'st-1', course_id: 'c-1', status: 'requested', course_variant: 'Ukrainian' },
+            { id: 'en-1-other-course', student_id: 'st-1', course_id: 'c-2', status: 'requested', course_variant: 'English' },
+            { id: 'en-other-student', student_id: 'st-2', course_id: 'c-1', status: 'requested', course_variant: 'Ukrainian' },
+        ]);
+        const wrapper = ({ children }: { children: React.ReactNode }) => (
+            <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        );
+
         (supabase.rpc as any).mockResolvedValueOnce({
-            data: { success: true, updated_count: 1 },
+            data: { success: true, updated_count: 1, removed_count: 1, removed_ids: ['en-1-ukr'] },
             error: null,
         });
 
-        const { result } = renderHook(() => useApproveCompletion(), {
-            wrapper: createWrapper(),
-        });
+        const { result } = renderHook(() => useApproveCompletion(), { wrapper });
 
         await result.current.mutateAsync({
-            enrollmentIds: ['en-1', 'en-2'],
+            enrollmentIds: ['en-1'],
         });
 
         expect(supabase.rpc).toHaveBeenCalledWith('approve_course_completion', {
-            p_enrollment_ids: ['en-1', 'en-2'],
+            p_enrollment_ids: ['en-1'],
         });
+        const cached = queryClient.getQueryData<Array<{ id: string; status: string }>>(['enrollments']) ?? [];
+        expect(cached.map(r => [r.id, r.status])).toEqual([
+            ['en-1', 'completed'],
+            ['en-1-other-course', 'requested'],
+            ['en-other-student', 'requested'],
+        ]);
     });
 
     it('executes reject_course_completion RPC on mutation', async () => {

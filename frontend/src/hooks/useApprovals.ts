@@ -85,19 +85,38 @@ export function useApproveCompletion() {
                 );
             }
             if (previousEnrollments) {
+                const approvedPairs = new Set<string>();
+                for (const req of previousPending ?? []) {
+                    if (idSet.has(req.enrollment_id) && req.student_id && req.course_id) {
+                        approvedPairs.add(`${req.student_id}|${req.course_id}`);
+                    }
+                }
+                for (const row of previousEnrollments) {
+                    const rowId = String(row.id ?? '');
+                    if (idSet.has(rowId) && row.student_id && row.course_id) {
+                        approvedPairs.add(`${String(row.student_id)}|${String(row.course_id)}`);
+                    }
+                }
                 queryClient.setQueryData<Array<Record<string, unknown>>>(
                     ['enrollments'],
-                    previousEnrollments.map(row => {
-                        const rowId = String(row.id ?? '');
-                        if (!idSet.has(rowId)) return row;
-                        const req = pendingById.get(rowId);
-                        return {
-                            ...row,
-                            status: 'completed',
-                            completed_date: req?.pending_completion_date ?? row.completed_date ?? row.confirmed_date ?? null,
-                            completion_request_status: null,
-                        };
-                    }),
+                    previousEnrollments
+                        .filter(row => {
+                            const rowId = String(row.id ?? '');
+                            if (idSet.has(rowId) || row.status !== 'requested') return true;
+                            const pair = `${String(row.student_id ?? '')}|${String(row.course_id ?? '')}`;
+                            return !approvedPairs.has(pair);
+                        })
+                        .map(row => {
+                            const rowId = String(row.id ?? '');
+                            if (!idSet.has(rowId)) return row;
+                            const req = pendingById.get(rowId);
+                            return {
+                                ...row,
+                                status: 'completed',
+                                completed_date: req?.pending_completion_date ?? row.completed_date ?? row.confirmed_date ?? null,
+                                completion_request_status: null,
+                            };
+                        }),
                 );
             }
             return { previousPending, previousEnrollments };
@@ -110,8 +129,17 @@ export function useApproveCompletion() {
                 queryClient.setQueryData(['enrollments'], context.previousEnrollments);
             }
         },
-        onSuccess: (_data, { enrollmentIds }) => {
+        onSuccess: (data, { enrollmentIds }) => {
             queryClient.invalidateQueries({ queryKey: PENDING_COMPLETIONS_KEY });
+            const removedIds = Array.isArray((data as { removed_ids?: unknown } | null)?.removed_ids)
+                ? new Set(((data as { removed_ids: unknown[] }).removed_ids).map(String))
+                : null;
+            if (removedIds && removedIds.size > 0) {
+                queryClient.setQueryData<Array<Record<string, unknown>>>(
+                    ['enrollments'],
+                    prev => prev?.filter(row => !removedIds.has(String(row.id ?? ''))),
+                );
+            }
             void refreshCachedEnrollments(queryClient, enrollmentIds);
             queryClient.invalidateQueries({ queryKey: ['dashboard_stats'] });
             queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });

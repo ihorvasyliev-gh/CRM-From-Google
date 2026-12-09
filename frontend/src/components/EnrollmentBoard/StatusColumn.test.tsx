@@ -208,4 +208,45 @@ describe('StatusColumn: date groups, Top N, and collapse rail', () => {
         // Changing onCohortOpenDocuments -> memo does NOT bail out (returns false)
         expect(compare!(stableProps, { ...stableProps, onCohortOpenDocuments: vi.fn() })).toBe(false);
     });
+
+    it('shows unique people badge next to card count only when multi-language duplicates exist for the same course', () => {
+        // No duplicates: badge should not render
+        const { rerender } = render(
+            <TooltipProvider>
+                <DndContext>
+                    <StatusColumn {...baseProps} status="requested" items={[row(1), row(2)]} />
+                </DndContext>
+            </TooltipProvider>
+        );
+        expect(screen.queryByTestId('unique-count-requested')).not.toBeInTheDocument();
+
+        // Single course with one student queued in Ukrainian + English -> 3 cards, 2 unique people
+        const singleCourseDupes = [
+            { ...row(1), student_id: 's-1', course_variant: 'Ukrainian' } as EnrollmentRow,
+            { ...row(2), student_id: 's-1', course_variant: 'English' } as EnrollmentRow,
+            { ...row(3), student_id: 's-2', course_variant: 'English' } as EnrollmentRow,
+        ];
+        rerender(
+            <TooltipProvider>
+                <DndContext>
+                    <StatusColumn {...baseProps} status="requested" items={singleCourseDupes} />
+                </DndContext>
+            </TooltipProvider>
+        );
+        expect(screen.getByTestId('unique-count-requested')).toHaveTextContent('2 people');
+
+        // Multiple courses with a multi-language duplicate on one course -> 4 cards, 3 unique course requests
+        const multiCourseDupes = [
+            ...singleCourseDupes,
+            { ...row(4), student_id: 's-1', course_id: 'c-2', courses: { id: 'c-2', name: 'Barista' } } as unknown as EnrollmentRow,
+        ];
+        rerender(
+            <TooltipProvider>
+                <DndContext>
+                    <StatusColumn {...baseProps} status="requested" items={multiCourseDupes} />
+                </DndContext>
+            </TooltipProvider>
+        );
+        expect(screen.getByTestId('unique-count-requested')).toHaveTextContent('3 unique');
+    });
 });

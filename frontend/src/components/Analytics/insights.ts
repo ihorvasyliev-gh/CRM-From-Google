@@ -132,6 +132,46 @@ const courseOf = (e: EnrollmentWithRelations) => e.course_id || e.courses?.id ||
 /** How far an enrollment got; of a person's languages of one course, the furthest counts. */
 const FATE_RANK: Record<EnrollmentStatus, number> = { withdrawn: 0, rejected: 0, requested: 1, invited: 2, confirmed: 3, completed: 4 };
 
+/**
+ * The exact enrollments behind today's queue counts (one per person per course, by furthest
+ * status across all languages of that course). Used by Analytics drill-downs so clicking a
+ * Waiting / Invited / Confirmed figure opens the exact set of people counted.
+ */
+export function selectQueueEnrollments(
+    allEnrollments: readonly EnrollmentWithRelations[],
+    status: 'requested' | 'invited' | 'confirmed',
+    courseId?: string,
+): EnrollmentWithRelations[] {
+    const targetRank = FATE_RANK[status];
+    const bestByPair = new Map<string, { rank: number; enrollment: EnrollmentWithRelations }>();
+    for (const e of allEnrollments) {
+        const cid = courseOf(e);
+        if (!cid || !isReportable(e)) continue;
+        if (courseId && cid !== courseId) continue;
+        const pair = `${personOf(e)}|${cid}`;
+        const rank = FATE_RANK[e.status] ?? 0;
+        const existing = bestByPair.get(pair);
+        if (
+            !existing
+            || rank > existing.rank
+            || (rank === existing.rank && (
+                (Boolean(e.is_priority) && !existing.enrollment.is_priority)
+                || (Boolean(e.is_priority) === Boolean(existing.enrollment.is_priority) && (
+                    e.created_at < existing.enrollment.created_at
+                    || (e.created_at === existing.enrollment.created_at && e.id < existing.enrollment.id)
+                ))
+            ))
+        ) {
+            bestByPair.set(pair, { rank, enrollment: e });
+        }
+    }
+    const result: EnrollmentWithRelations[] = [];
+    for (const { rank, enrollment } of bestByPair.values()) {
+        if (rank === targetRank) result.push(enrollment);
+    }
+    return result;
+}
+
 const AREA_NAMES: Record<string, string> = {
     'Cork City (North)': 'Cork City North',
     'Cork City (South)': 'Cork City South',

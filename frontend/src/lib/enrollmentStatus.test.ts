@@ -38,9 +38,17 @@ describe('statusUpdate', () => {
         });
     });
 
-    it.each(['requested', 'rejected'] as const)('%s clears the invitation and the course date', status => {
-        expect(statusUpdate(undefined, status, {}, NOW)).toEqual({
-            status, completed_date: null, completed_at: null, confirmed_at: null,
+    it('requested clears the invitation, course date, and exclude_from_reports', () => {
+        expect(statusUpdate(undefined, 'requested', {}, NOW)).toEqual({
+            status: 'requested', completed_date: null, completed_at: null, confirmed_at: null,
+            confirmed_date: null, invited_date: null, invited_dates: null, invited_at: null,
+            exclude_from_reports: false,
+        });
+    });
+
+    it('rejected clears the invitation and the course date', () => {
+        expect(statusUpdate(undefined, 'rejected', {}, NOW)).toEqual({
+            status: 'rejected', completed_date: null, completed_at: null, confirmed_at: null,
             confirmed_date: null, invited_date: null, invited_dates: null, invited_at: null,
         });
     });
@@ -88,6 +96,14 @@ describe('takeEnrollmentSnapshot', () => {
             id: 'x', status: 'invited', confirmed_date: null, confirmed_at: null, invited_date: '2026-10-10',
             invited_dates: null, invited_at: '2026-10-01T00:00:00Z', completed_date: null, completed_at: null,
         });
+    });
+
+    it('preserves exclude_from_reports when present so Undo restores ignored runs cleanly', () => {
+        expect(takeEnrollmentSnapshot({
+            id: 'x', status: 'completed', confirmed_date: '2026-10-10', confirmed_at: null, invited_date: null,
+            invited_dates: null, invited_at: null, completed_date: '2026-10-10', completed_at: null,
+            exclude_from_reports: true,
+        })).toMatchObject({ id: 'x', exclude_from_reports: true });
     });
 });
 

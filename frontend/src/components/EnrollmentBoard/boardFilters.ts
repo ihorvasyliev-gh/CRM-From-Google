@@ -98,6 +98,23 @@ export function computeCourseActiveCounts(enrollments: readonly EnrollmentRow[])
     return counts;
 }
 
+/** Unique active students (requested + invited + confirmed) per course_id, deduplicated across languages. */
+export function computeCourseActivePeopleCounts(enrollments: readonly EnrollmentRow[]): Map<string, number> {
+    const seen = new Map<string, Set<string>>();
+    for (const e of enrollments) {
+        if (!e.course_id || !ACTIVE_PIPELINE.has(e.status)) continue;
+        let people = seen.get(e.course_id);
+        if (!people) {
+            people = new Set();
+            seen.set(e.course_id, people);
+        }
+        people.add(e.student_id || e.id);
+    }
+    const counts = new Map<string, number>();
+    seen.forEach((people, courseId) => counts.set(courseId, people.size));
+    return counts;
+}
+
 /** True when the student cannot be emailed (missing email or present in email_opt_outs). */
 export function isEmailUnreachable(
     email: string | null | undefined,

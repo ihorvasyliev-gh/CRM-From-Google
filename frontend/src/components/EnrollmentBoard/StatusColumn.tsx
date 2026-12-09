@@ -1,6 +1,6 @@
 import { memo, useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, Copy, Loader2, ListChecks, ChevronLeft, ChevronRight, Calendar, Star, Timer, AlertTriangle, Pencil, MoreHorizontal, BellRing, MailCheck, GraduationCap, Link2, ListTodo, FileArchive } from 'lucide-react';
+import { Check, Copy, Loader2, ListChecks, ChevronLeft, ChevronRight, Calendar, Star, Timer, AlertTriangle, Pencil, MoreHorizontal, BellRing, MailCheck, GraduationCap, Link2, ListTodo, FileArchive, Users } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import type { EnrollmentStatus, StudentFlag } from '../../lib/types';
@@ -378,19 +378,29 @@ const StatusColumn = function StatusColumn({
         return rows;
     }, [virtualized, groups, items]);
 
-    const { allSelected, someSelected, priorityCount } = useMemo(() => {
-        if (items.length === 0) return { allSelected: false, someSelected: false, priorityCount: 0 };
+    const { allSelected, someSelected, priorityCount, uniquePerCourse, singleCourse } = useMemo(() => {
+        if (items.length === 0) {
+            return { allSelected: false, someSelected: false, priorityCount: 0, uniquePerCourse: 0, singleCourse: true };
+        }
         let selectedCount = 0;
         let priority = 0;
+        const pairs = new Set<string>();
+        const firstCourseId = items[0]?.course_id ?? '';
+        let oneCourse = Boolean(firstCourseId);
         for (let i = 0; i < items.length; i++) {
             const item = items[i];
             if (selectedIds.has(item.id)) selectedCount++;
             if (item.is_priority) priority++;
+            const cid = item.course_id || '';
+            if (oneCourse && cid !== firstCourseId) oneCourse = false;
+            pairs.add(`${item.student_id || item.id}|${cid}`);
         }
         return {
             allSelected: selectedCount === items.length,
             someSelected: selectedCount > 0,
             priorityCount: priority,
+            uniquePerCourse: pairs.size,
+            singleCourse: oneCourse,
         };
     }, [items, selectedIds]);
 
@@ -667,6 +677,18 @@ const StatusColumn = function StatusColumn({
                             <span className={`text-xs font-semibold px-1.5 py-0.5 md:px-2 md:py-0.5 rounded-full ${cfg.pillBg} shadow-xs tabular-nums`}>
                                 {items.length}
                             </span>
+                            {uniquePerCourse < items.length && (
+                                <span
+                                    data-testid={`unique-count-${status}`}
+                                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold px-1.5 py-0.5 rounded-full bg-surface border border-border-subtle text-muted tabular-nums whitespace-nowrap"
+                                    title={singleCourse
+                                        ? `${uniquePerCourse} unique ${uniquePerCourse === 1 ? 'person' : 'people'} across ${items.length} language requests (Analytics & Reports count 1 per person per course)`
+                                        : `${uniquePerCourse} unique course requests across ${items.length} cards (multi-language requests for the same course count once in Analytics & Reports)`}
+                                >
+                                    <Users size={10} aria-hidden="true" className="shrink-0" />
+                                    {uniquePerCourse} {singleCourse ? (uniquePerCourse === 1 ? 'person' : 'people') : 'unique'}
+                                </span>
+                            )}
                             {loadingOlder && (
                                 <span role="status" className="flex items-center text-muted" title="Loading older enrollments">
                                     <Loader2 size={13} className="animate-spin" aria-hidden="true" />

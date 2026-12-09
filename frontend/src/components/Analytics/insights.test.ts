@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { EnrollmentWithRelations } from '../../lib/documentUtils';
 import type { EmploymentStatusRow } from '../../lib/types';
-import { ageGroup, ageOn, buildInsights, dataSpan, normalizeFieldOfWork, previousPeriod } from './insights';
+import { ageGroup, ageOn, buildInsights, dataSpan, normalizeFieldOfWork, previousPeriod, selectQueueEnrollments } from './insights';
 import { buildNarrative } from './narrative';
 
 const COURSES: Record<string, string> = { safe: 'Safe Pass', sna: 'SNA Level 5', barista: 'Barista' };
@@ -152,6 +152,26 @@ describe('buildInsights', () => {
         expect(insights.queue.invited).toBe(1);
         expect(insights.queue.confirmed).toBe(0);
         expect(insights.queue.courses.map(c => [c.name, c.waiting, c.invited])).toEqual([['SNA Level 5', 1, 0], ['Safe Pass', 0, 1]]);
+    });
+
+    it('selectQueueEnrollments returns the exact enrollments behind queue counts (deduplicated per person and course)', () => {
+        // Bohdan has requested (English) + invited (Ukrainian) on Safe Pass -> appears only in invited, not waiting
+        expect(selectQueueEnrollments(rows, 'requested').map(e => e.id)).toEqual(['2']);
+        expect(selectQueueEnrollments(rows, 'requested', 'safe')).toEqual([]);
+        expect(selectQueueEnrollments(rows, 'invited', 'safe').map(e => e.id)).toEqual(['3']);
+
+        // Multi-language waiting: pick priority first, otherwise earliest created_at
+        const multiLang = [
+            enrollment('m1', 'olena', 'safe', '2026-05-10', { course_variant: 'English' }),
+            enrollment('m2', 'olena', 'safe', '2026-04-01', { course_variant: 'Ukrainian' }),
+            enrollment('m3', 'taras', 'safe', '2026-03-01', { course_variant: 'English' }),
+            enrollment('m4', 'taras', 'safe', '2026-05-01', { course_variant: 'Ukrainian', is_priority: true }),
+            // Excluded row should never appear in queue drill-downs
+            enrollment('m5', 'ghost', 'safe', '2026-05-01', { exclude_from_reports: true }),
+        ];
+        const waitingSafe = selectQueueEnrollments(multiLang, 'requested', 'safe');
+        expect(waitingSafe.map(e => e.id)).toEqual(['m2', 'm4']);
+        expect(waitingSafe).toHaveLength(buildInsights(multiLang, [], YEAR, { today: TODAY }).queue.waiting);
     });
 
     it('reads the survey of the people who completed in the period', () => {

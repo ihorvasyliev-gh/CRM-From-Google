@@ -19,6 +19,7 @@ export interface StatusFields {
     invited_at: string | null;
     completed_date: string | null;
     completed_at: string | null;
+    exclude_from_reports?: boolean | null;
 }
 
 /** A row's status fields, captured before a change so it can be undone exactly. */
@@ -31,7 +32,7 @@ export interface EnrollmentSnapshot extends StatusFields {
 }
 
 type SnapshotSource = Pick<Enrollment, 'id' | 'status' | 'confirmed_date' | 'confirmed_at' | 'invited_date' | 'invited_dates' | 'invited_at'>
-    & Partial<Pick<Enrollment, 'completed_date' | 'completed_at'>>;
+    & Partial<Pick<Enrollment, 'completed_date' | 'completed_at' | 'exclude_from_reports'>>;
 
 export function takeEnrollmentSnapshot(e: SnapshotSource): EnrollmentSnapshot {
     return {
@@ -44,6 +45,7 @@ export function takeEnrollmentSnapshot(e: SnapshotSource): EnrollmentSnapshot {
         invited_at: e.invited_at ?? null,
         completed_date: e.completed_date ?? null,
         completed_at: e.completed_at ?? null,
+        ...(e.exclude_from_reports !== undefined ? { exclude_from_reports: e.exclude_from_reports } : {}),
     };
 }
 
@@ -53,7 +55,8 @@ export function takeEnrollmentSnapshot(e: SnapshotSource): EnrollmentSnapshot {
  * - completed: stamps completed_at, takes the last day of a multi-day session (or the confirmed date, or today)
  *   as completed_date and keeps confirmed_at, setting it if the row was never confirmed;
  * - any other status clears the completion, and anything but confirmed/completed clears confirmed_at;
- * - requested and rejected also clear the invitation and the course date.
+ * - requested and rejected also clear the invitation and the course date;
+ * - requested also clears exclude_from_reports so rows returned from an ignored course run rejoin Analytics.
  * The completion fields depend on the row; every other status writes the same fields for all rows.
  */
 export function statusUpdate(
@@ -87,6 +90,9 @@ export function statusUpdate(
         fields.invited_date = null;
         fields.invited_dates = null;
         fields.invited_at = null;
+    }
+    if (status === 'requested') {
+        fields.exclude_from_reports = false;
     }
     return fields;
 }

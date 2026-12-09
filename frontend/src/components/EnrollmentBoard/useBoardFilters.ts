@@ -11,6 +11,7 @@ import { sortColumn, type SortOrder } from './boardSort';
 import {
     computeAvailableCourseDates,
     computeCourseActiveCounts,
+    computeCourseActivePeopleCounts,
     isEmailUnreachable,
     matchesAttributeFilters,
     type EmailStatusFilter,
@@ -152,6 +153,7 @@ export function useBoardFilters({
     );
 
     const courseActiveCounts = useMemo(() => computeCourseActiveCounts(enrollments), [enrollments]);
+    const courseActivePeopleCounts = useMemo(() => computeCourseActivePeopleCounts(enrollments), [enrollments]);
 
     // Reset selectedCourseDate if no longer present in available dates
     // (only once data is loaded — otherwise a date passed via navigation is wiped before enrollments arrive)
@@ -421,6 +423,7 @@ export function useBoardFilters({
         availableCourseDates,
         courseDatesTotal,
         courseActiveCounts,
+        courseActivePeopleCounts,
         uniqueCourses,
         uniqueVariants,
         selectedCourseMaxCapacity,

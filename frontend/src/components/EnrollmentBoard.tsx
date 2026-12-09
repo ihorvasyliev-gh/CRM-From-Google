@@ -265,6 +265,7 @@ export default function EnrollmentBoard({
         availableCourseDates,
         courseDatesTotal,
         courseActiveCounts,
+        courseActivePeopleCounts,
         uniqueCourses,
         uniqueVariants,
         selectedCourseMaxCapacity,
@@ -865,6 +866,7 @@ export default function EnrollmentBoard({
                 setSelectedCourse={setSelectedCourse}
                 uniqueCourses={uniqueCourses}
                 courseActiveCounts={courseActiveCounts}
+                courseActivePeopleCounts={courseActivePeopleCounts}
                 selectedVariant={selectedVariant}
                 setSelectedVariant={setSelectedVariant}
                 uniqueVariants={uniqueVariants}

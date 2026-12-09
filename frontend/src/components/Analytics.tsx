@@ -16,7 +16,7 @@ import { fieldCls } from './ui/styles';
 import { SelectField } from './ui/FieldPrimitives';
 import DrillDownModal from './Analytics/DrillDownModal';
 import Overview from './Analytics/Overview';
-import { courseRunKey, isReportable, listCourseRuns } from './Analytics/courseRuns';
+import { enrollmentRunKey, isReportable, listCourseRuns } from './Analytics/courseRuns';
 import { buildInsights, completedIn, dataSpan, registeredIn } from './Analytics/insights';
 import { buildNarrative } from './Analytics/narrative';
 import {
@@ -214,7 +214,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     // A whole course run (all its enrollments, whatever the filters) in or out of reports
     const queryClient = useQueryClient();
     const handleSetRunIgnored = useCallback(async (runKey: string, ignore: boolean) => {
-        const ids = new Set(allEnrollments.filter(e => courseRunKey(e) === runKey).map(e => e.id));
+        const ids = new Set(allEnrollments.filter(e => enrollmentRunKey(e) === runKey).map(e => e.id));
         if (ids.size === 0) return;
         try {
             await setExcludedFromReports([...ids], ignore);
@@ -233,7 +233,7 @@ export default function Analytics({ onOpenStudentDetail }: { onOpenStudentDetail
     const drillRunKey = drillDown.runKey;
     const drillRunIgnored = useMemo(() => {
         if (!drillRunKey) return false;
-        const run = allEnrollments.filter(e => courseRunKey(e) === drillRunKey);
+        const run = allEnrollments.filter(e => enrollmentRunKey(e) === drillRunKey);
         return run.length > 0 && !run.some(isReportable);
     }, [allEnrollments, drillRunKey]);
     const [savingDrillRun, setSavingDrillRun] = useState(false);
