@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import FillView from './FillView';
 import type { Workbook } from '../../lib/pdfForms/excel';
-import { DEFAULT_SETTINGS, type FormField, type PdfFormTemplate } from '../../lib/pdfForms/types';
+import { DEFAULT_SETTINGS, type PdfFormTemplate, type TextField } from '../../lib/pdfForms/types';
 
 vi.mock('../../hooks/usePdfForms', () => ({
     downloadTemplatePdf: vi.fn(() => Promise.resolve(new Uint8Array([37, 80, 68, 70]))),
@@ -10,7 +10,7 @@ vi.mock('../../hooks/usePdfForms', () => ({
     useSaveColumnAliases: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-const field = (id: string, source: string): FormField => ({
+const field = (id: string, source: string): TextField => ({
     id,
     kind: 'text',
     name: id,
@@ -155,5 +155,33 @@ describe('FillView', () => {
             fireEvent.click(screen.getByLabelText(/Find them for me/));
             expect(screen.getByTestId('names-note')).toHaveTextContent('taken from the sheet “Export”');
         });
+    });
+
+    it('recognises Word (.docx) templates, shows the Word badge, and uses .docx file names in row review', () => {
+        const wordTemplate: PdfFormTemplate = {
+            ...template,
+            id: 'w1',
+            name: 'Training Referral',
+            pdf_path: 'x/referral.docx',
+            pdf_name: 'referral.docx',
+            fields: [
+                { ...field('First Name', '{First Name}'), docxTarget: { kind: 'tag', tag: 'firstName' } },
+                { ...field('Last Name', '{Last Name}'), docxTarget: { kind: 'tag', tag: 'lastName' } },
+            ],
+            settings: { ...DEFAULT_SETTINGS, format: 'docx' },
+        };
+        render(
+            <FillView
+                template={wordTemplate}
+                initialWorkbook={book({ name: 'Sheet1', table: smallTable })}
+                canManage={false}
+                onBack={vi.fn()}
+                onEdit={vi.fn()}
+            />,
+        );
+        expect(screen.getByText('Word')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /Download 3 forms/ })).toBeInTheDocument();
+        fireEvent.click(screen.getAllByRole('button', { name: /Edit/ })[0]);
+        expect(screen.getByText(/Anna Smith\.docx/)).toBeInTheDocument();
     });
 });

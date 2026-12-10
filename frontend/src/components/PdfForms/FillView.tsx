@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
-    AlertTriangle, ArrowLeft, CheckCircle2, Database, Download, Eye, FileDown, FileSpreadsheet, Loader2, Pencil, PencilLine, Printer, Save, Search, Users, X,
+    AlertTriangle, ArrowLeft, CheckCircle2, Database, Download, Eye, FileDown, FileSpreadsheet, FileText, Loader2, Pencil, PencilLine, Printer, Save, Search, Users, X,
 } from 'lucide-react';
 import Card from '../ui/Card';
+import Badge from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Segmented } from '../ui/Tabs';
 import FileDropzone from '../ui/FileDropzone';
@@ -10,6 +11,8 @@ import { DateInput } from '../ui/DatePicker';
 import { calloutCls, fieldCls, tableCls, tableWrapCls, tbodyCls, tdCls, thCls, theadCls, trCls } from '../ui/styles';
 import { toast } from '../../lib/toast';
 import { downloadBlob } from '../../lib/download';
+import { loadChunk } from '../../lib/deployRecovery';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
 import { downloadTemplatePdf, useFormUserName, useSaveColumnAliases } from '../../hooks/usePdfForms';
 import { AUTO_NAMES, bestSheet, readWorkbook, sheetFrom, SHEET_ACCEPT, type NameSource, type Workbook } from '../../lib/pdfForms/excel';
 import { FormFiller, type RowValues } from '../../lib/pdfForms/fill';
@@ -17,11 +20,14 @@ import { generateForms, type GenerateResult } from '../../lib/pdfForms/generate'
 import { applyOverrides, planRows, safeFileName, templateColumns, type RowPlan } from '../../lib/pdfForms/plan';
 import { matchColumns, parseLooseDate, type ColumnMatch } from '../../lib/pdfForms/source';
 import { similarity } from '../../lib/pdfForms/text';
-import type { PdfFormTemplate, SheetData } from '../../lib/pdfForms/types';
+import { templateFormat, type PdfFormTemplate, type SheetData } from '../../lib/pdfForms/types';
 import CrmRosterSource from './CrmRosterSource';
 import PreviewModal from './PreviewModal';
 import SheetPicker from './SheetPicker';
 import RowReviewModal from './RowReviewModal';
+
+const DocxPreviewModal = lazyWithRetry(() => import('./DocxPreviewModal'));
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 interface FillViewProps {
     template: PdfFormTemplate;
@@ -65,9 +71,14 @@ function allOf(sheet: SheetData | null): Set<number> {
 
 export default function FillView({ template, initialWorkbook = null, initialSheetIndex, canManage, crmRole, onBack, onEdit }: FillViewProps) {
     const idPrefix = useId();
+    const isWord = templateFormat(template) === 'docx';
+    const effectiveSettings = useMemo(
+        () => ({ ...template.settings, format: isWord ? ('docx' as const) : ('pdf' as const) }),
+        [template.settings, isWord],
+    );
     const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
     const [pdfError, setPdfError] = useState<string | null>(null);
-    const wanted = useMemo(() => templateColumns(template.fields, template.settings), [template]);
+    const wanted = useMemo(() => templateColumns(template.fields, effectiveSettings), [template.fields, effectiveSettings]);
     const [sourceMode, setSourceMode] = useState<DataSourceMode>('file');
     const [workbook, setWorkbook] = useState<Workbook | null>(initialWorkbook);
     const [sheetIndex, setSheetIndex] = useState(() => initialSheetIndex ?? (initialWorkbook ? bestSheet(initialWorkbook, wanted) : 0));
@@ -111,8 +122,8 @@ export default function FillView({ template, initialWorkbook = null, initialShee
         [sheet, wanted, template.column_aliases, chosen],
     );
     const basePlans = useMemo(
-        () => (sheet ? planRows(template.fields, template.settings, sheet, matches, template.name, { user: userName }) : []),
-        [sheet, template, matches, userName],
+        () => (sheet ? planRows(template.fields, effectiveSettings, sheet, matches, template.name, { user: userName }) : []),
+        [sheet, template.fields, template.name, effectiveSettings, matches, userName],
     );
     const plans = useMemo(() => basePlans.map(p => applyOverrides(p, overrides[p.index])), [basePlans, overrides]);
     const matchList = [...matches.values()];
@@ -145,8 +156,10 @@ export default function FillView({ template, initialWorkbook = null, initialShee
     const chosenPlans = usable.filter(p => selected.has(p.index));
     const chosenWithNotes = chosenPlans.filter(p => p.notes.length > 0).length;
     const filtering = !!(query || from || to || onlyNotes);
-    // Each separate PDF carries the form and the font (≈ 190 KB compressed)
-    const zipMb = pdfBytes ? Math.round((chosenPlans.length * (pdfBytes.length + 190_000)) / 1_000_000) : 0;
+    // Each separate PDF carries the form and the font (≈ 190 KB compressed); Word copies stay near template size
+    const zipMb = pdfBytes
+        ? Math.round((chosenPlans.length * (pdfBytes.length + (isWord ? 0 : 190_000))) / 1_000_000)
+        : 0;
 
     const pickSheet = async (e: ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -261,9 +274,15 @@ export default function FillView({ template, initialWorkbook = null, initialShee
         if (!pdfBytes) return;
         setPreview({ plan, bytes: null, warnings: [], error: null });
         try {
-            const filler = await FormFiller.create(pdfBytes);
-            const filled = await filler.fill(template.fields, plan.values, template.settings);
-            setPreview({ plan, bytes: filled.bytes, warnings: [...plan.notes.map(n => `${n.field}: ${n.message}`), ...filled.warnings], error: null });
+            if (isWord) {
+                const { fillDocxRow } = await loadChunk(() => import('../../lib/pdfForms/docxFill'));
+                const filled = await fillDocxRow(pdfBytes, template.fields, plan.values, effectiveSettings);
+                setPreview({ plan, bytes: filled.bytes, warnings: [...plan.notes.map(n => `${n.field}: ${n.message}`), ...filled.warnings], error: null });
+            } else {
+                const filler = await FormFiller.create(pdfBytes);
+                const filled = await filler.fill(template.fields, plan.values, effectiveSettings);
+                setPreview({ plan, bytes: filled.bytes, warnings: [...plan.notes.map(n => `${n.field}: ${n.message}`), ...filled.warnings], error: null });
+            }
         } catch (err) {
             setPreview({ plan, bytes: null, warnings: [], error: err instanceof Error ? err.message : String(err) });
         }
@@ -277,13 +296,22 @@ export default function FillView({ template, initialWorkbook = null, initialShee
         setProgress({ done: 0, total: 1 });
         try {
             const baseName = safeFileName(`${template.name} ${new Date().toISOString().slice(0, 10)}`) || 'forms';
-            const res = await generateForms(pdfBytes, template.fields, template.settings, chosenPlans, {
+            const opts = {
                 separate: output !== 'combined',
                 combined: output !== 'separate',
                 baseName,
                 signal: controller.signal,
-                onProgress: (done, total) => setProgress({ done, total }),
-            });
+                onProgress: (done: number, total: number) => setProgress({ done, total }),
+            };
+            const res = isWord
+                ? await (await loadChunk(() => import('../../lib/pdfForms/docxFill'))).generateDocxForms(
+                      pdfBytes,
+                      template.fields,
+                      effectiveSettings,
+                      chosenPlans,
+                      opts,
+                  )
+                : await generateForms(pdfBytes, template.fields, effectiveSettings, chosenPlans, opts);
             res.files.forEach(f => downloadBlob(f.blob, f.name));
             setResult(res);
             setTimeout(() => doneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
@@ -317,10 +345,11 @@ export default function FillView({ template, initialWorkbook = null, initialShee
                 <Button variant="ghost" onClick={onBack}>
                     <ArrowLeft size={15} /> Back to all forms
                 </Button>
-                <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2 flex-1 min-w-0">
+                    {isWord && <Badge tone="info" icon={<FileText size={11} />}>Word</Badge>}
                     <h2 className="text-lg font-semibold text-primary tracking-tight truncate">Fill in: {template.name}</h2>
                 </div>
-                <Button onClick={() => pdfBytes && downloadBlob(new Blob([pdfBytes as BlobPart], { type: 'application/pdf' }), template.pdf_name)} disabled={!pdfBytes}>
+                <Button onClick={() => pdfBytes && downloadBlob(new Blob([pdfBytes as BlobPart], { type: isWord ? DOCX_MIME : 'application/pdf' }), template.pdf_name)} disabled={!pdfBytes}>
                     <FileDown size={15} /> Empty form
                 </Button>
                 {canManage && (
@@ -666,9 +695,9 @@ export default function FillView({ template, initialWorkbook = null, initialShee
                 <div ref={doneRef}>
                     <Card title="Done!" icon={CheckCircle2} tone="success" subtitle="Your forms were saved in your Downloads folder.">
                         <div className="space-y-3">
-                            {result.files.some(f => f.name.endsWith('.pdf') && f.name.includes('(all')) && (
+                            {result.files.some(f => (f.name.endsWith('.pdf') || f.name.endsWith('.docx')) && f.name.includes('(all')) && (
                                 <p className="text-sm text-primary flex items-center gap-2">
-                                    <Printer size={16} className="text-brand-500" /> To print: open the file, then press <kbd className="px-1.5 py-0.5 rounded border border-border-subtle bg-surface-elevated text-xs">Ctrl</kbd> + <kbd className="px-1.5 py-0.5 rounded border border-border-subtle bg-surface-elevated text-xs">P</kbd>.
+                                    <Printer size={16} className="text-brand-500" /> To print: open the file{isWord ? ' in Word' : ''}, then press <kbd className="px-1.5 py-0.5 rounded border border-border-subtle bg-surface-elevated text-xs">Ctrl</kbd> + <kbd className="px-1.5 py-0.5 rounded border border-border-subtle bg-surface-elevated text-xs">P</kbd>.
                                 </p>
                             )}
                             <p className="text-sm text-primary">If you can't find them, download them again here:</p>
@@ -714,15 +743,31 @@ export default function FillView({ template, initialWorkbook = null, initialShee
                 onNext={nextReviewIndex !== null ? () => setReviewIndex(nextReviewIndex) : undefined}
                 onNextWarning={nextWarningIndex !== null ? () => setReviewIndex(nextWarningIndex) : undefined}
             />
-            <PreviewModal
-                open={!!preview}
-                onClose={() => setPreview(null)}
-                title={preview?.plan.title ?? ''}
-                fileName={preview?.plan.fileName ?? ''}
-                bytes={preview?.bytes ?? null}
-                warnings={preview?.warnings}
-                error={preview?.error}
-            />
+            {isWord ? (
+                preview ? (
+                    <Suspense fallback={null}>
+                        <DocxPreviewModal
+                            open={!!preview}
+                            onClose={() => setPreview(null)}
+                            title={preview.plan.title}
+                            fileName={preview.plan.fileName}
+                            bytes={preview.bytes}
+                            warnings={preview.warnings}
+                            error={preview.error}
+                        />
+                    </Suspense>
+                ) : null
+            ) : (
+                <PreviewModal
+                    open={!!preview}
+                    onClose={() => setPreview(null)}
+                    title={preview?.plan.title ?? ''}
+                    fileName={preview?.plan.fileName ?? ''}
+                    bytes={preview?.bytes ?? null}
+                    warnings={preview?.warnings}
+                    error={preview?.error}
+                />
+            )}
         </div>
     );
 }

@@ -11,6 +11,34 @@ export interface Rect {
     h: number;
 }
 
+export type FormFormat = 'pdf' | 'docx';
+
+/** Where a text value is placed inside a Word (.docx) template */
+export type DocxTextTarget =
+    /** A `{tag}` placeholder anywhere in body, tables, textboxes, headers or footers */
+    | { kind: 'tag'; tag: string }
+    /** A Word Content Control (`<w:sdt>`) identified by its `<w:id>` or document-order index */
+    | { kind: 'sdt'; part: string; sdtId?: string; index: number }
+    /** A legacy Word text form field (`FORMTEXT`) identified by its `<w:name>` or document-order index */
+    | { kind: 'formText'; part: string; fieldName?: string; index: number }
+    /** An empty table cell (or an empty paragraph inside a label cell) in `part` */
+    | { kind: 'cell'; part: string; table: number; row: number; cell: number; paragraph?: number }
+    /** A blank underscore/dot/date run (e.g. `______` or `__/__/20__`) inside paragraph `paragraph` of `part` */
+    | { kind: 'blank'; part: string; paragraph: number; occurrence: number; pattern: string };
+
+/** Where a single checkbox option lives inside a Word (.docx) template */
+export type DocxCheckboxTarget =
+    /** A Word Content Control checkbox (`<w:sdt>` with `<w14:checkbox>`) */
+    | { kind: 'sdtCheckbox'; part: string; sdtId?: string; index: number }
+    /** A legacy Word checkbox form field (`<w:ffData><w:checkBox>`) */
+    | { kind: 'legacyCheckbox'; part: string; fieldName?: string; index: number }
+    /** A Unicode checkbox glyph (`☐`, `□`, `▢`, `[ ]`) or Wingdings box `<w:sym>` in paragraph `paragraph` */
+    | { kind: 'symbolCheckbox'; part: string; paragraph: number; occurrence: number; symbol: string; isWingdings?: boolean }
+    /** A `{tag}` placeholder that prints the tick/cross mark when ticked, or blank when unticked */
+    | { kind: 'tagCheckbox'; tag: string };
+
+export const ZERO_RECT: Rect = { page: 0, x: 0, y: 0, w: 0, h: 0 };
+
 /**
  * Where a field's value comes from: text with `{Column header}` placeholders,
  * optionally with filters: `{Contact Name|first}`, `{Date|dd}`, `{today}`.
@@ -33,15 +61,19 @@ export interface TextField {
     lines?: number;
     /** Where the rules are, as fractions of the box height from the bottom (else evenly spaced) */
     rules?: number[];
+    /** For Word (.docx) form templates: where this text value is written */
+    docxTarget?: DocxTextTarget;
 }
 
 export interface ChoiceOption {
     id: string;
-    /** The checkbox's own label as printed on the PDF */
+    /** The checkbox's own label as printed on the form */
     label: string;
     rect: Rect;
     /** Spreadsheet answers that tick this box, besides ones that resemble the label */
     aliases: string[];
+    /** For Word (.docx) form templates: which checkbox to tick */
+    docxTarget?: DocxCheckboxTarget;
 }
 
 export interface ChoiceField {
@@ -61,6 +93,8 @@ export interface TemplateSettings {
     mark: 'tick' | 'cross';
     /** Pattern for output file names, same placeholders as field sources */
     fileName: ValueSource;
+    /** Underlying blank form file format; omitted on older rows (always PDF) */
+    format?: FormFormat;
 }
 
 export interface PdfFormTemplate {
@@ -69,7 +103,7 @@ export interface PdfFormTemplate {
     description: string | null;
     pdf_path: string;
     pdf_name: string;
-    /** Bumped each time a new revision of the PDF replaces the old one */
+    /** Bumped each time a new revision of the form file replaces the old one */
     revision: number;
     fields: FormField[];
     /** Saved column matches: header in the template → headers seen in other spreadsheets */
@@ -80,6 +114,10 @@ export interface PdfFormTemplate {
 }
 
 export type PdfFormTemplateDraft = Pick<PdfFormTemplate, 'name' | 'description' | 'fields' | 'column_aliases' | 'settings'>;
+
+export function templateFormat(template: Pick<PdfFormTemplate, 'pdf_name' | 'settings'>): FormFormat {
+    return template.settings.format === 'docx' || /\.docx$/i.test(template.pdf_name) ? 'docx' : 'pdf';
+}
 
 export const DEFAULT_SETTINGS: TemplateSettings = { mark: 'tick', fileName: '' };
 export const DEFAULT_FONT_SIZE = 10;

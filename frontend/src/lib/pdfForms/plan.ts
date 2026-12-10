@@ -106,7 +106,8 @@ export function planRows(
         usedNames.set(base.toLowerCase(), seen + 1);
         if (seen > 0) base = `${base} (${seen + 1})`;
 
-        return { index, rowNumber, title, fileName: `${base}.pdf`, values, notes };
+        const ext = settings.format === 'docx' ? 'docx' : 'pdf';
+        return { index, rowNumber, title, fileName: `${base}.${ext}`, values, notes };
     });
 }
 

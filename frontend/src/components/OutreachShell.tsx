@@ -96,7 +96,7 @@ export default function OutreachShell({ role, darkMode, toggleDarkMode, userEmai
                     <span className="leading-tight min-w-0">
                         <span className="block text-sm font-bold text-primary tracking-tight truncate">{tab === 'forms' ? 'PDF Forms' : 'External Lists'}</span>
                         <span className="hidden sm:block text-xs text-muted truncate">
-                            {tab === 'forms' ? 'Fill PDF forms from a spreadsheet' : 'Track employment status of people on external lists (e.g. Action 11)'}
+                            {tab === 'forms' ? 'Fill PDF and Word forms from a spreadsheet' : 'Track employment status of people on external lists (e.g. Action 11)'}
                         </span>
                     </span>
                 </div>
