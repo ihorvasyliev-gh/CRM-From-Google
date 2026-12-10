@@ -13,6 +13,8 @@ interface NameSettingProps {
     automatic: string;
     /** The name the example row would get, when there is an example spreadsheet */
     example: (pattern: string) => string | null;
+    /** Output file extension shown in the example ("pdf" or "docx") */
+    ext?: 'pdf' | 'docx';
 }
 
 const SIMPLE = /^\{([^{}|]+)\}(?:\s+\{([^{}|]+)\})?$/;
@@ -25,7 +27,7 @@ function shorten(text: string, max = 60): string {
  * "Each form is named after: [First Name] + [Last Name]". The name is used for the
  * file of each form and in the list of people when filling in.
  */
-export default function NameSetting({ value, onChange, columns, automatic, example }: NameSettingProps) {
+export default function NameSetting({ value, onChange, columns, automatic, example, ext = 'pdf' }: NameSettingProps) {
     const simple = value.trim() ? value.trim().match(SIMPLE) : null;
     const [typing, setTyping] = useState(!!value.trim() && !simple);
     const first = simple?.[1]?.trim() ?? '';
@@ -73,7 +75,7 @@ export default function NameSetting({ value, onChange, columns, automatic, examp
                 <FileText size={12} className="shrink-0" />
                 {shown ? (
                     <span>
-                        For example: <b className="text-primary">{shown}.pdf</b>
+                        For example: <b className="text-primary">{shown}.{ext}</b>
                     </span>
                 ) : (
                     <span>Used for each file and in the list of people when filling in.</span>

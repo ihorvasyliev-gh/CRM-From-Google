@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Braces, CheckSquare, Download, Eraser, Eye, EyeOff, FileText, FileUp, FolderPlus, MousePointerClick, ShieldCheck, Type, X } from 'lucide-react';
+import { Braces, CheckSquare, Download, Eraser, Eye, EyeOff, FileSpreadsheet, FileText, FileUp, FolderPlus, MousePointerClick, ShieldCheck, Type, X } from 'lucide-react';
 import Card from '../ui/Card';
 import Badge from '../ui/Badge';
 import Modal from '../ui/Modal';
@@ -36,6 +36,8 @@ interface WordConverterProps {
     admin: boolean;
     /** Navigates directly to Documents → Word templates after saving */
     onOpenDocumentsTemplates?: () => void;
+    /** Opens the generated Word (.docx) template directly as a spreadsheet-fillable form */
+    onUseAsForm?: (file: File) => void;
 }
 
 /**
@@ -43,7 +45,7 @@ interface WordConverterProps {
  * where the PDF has it, and Documents placeholders ({firstName}, {dateOfBirth}…) in
  * its blanks. Everything happens in the browser; admins can also save directly to Documents.
  */
-export default function WordConverter({ admin, onOpenDocumentsTemplates }: WordConverterProps) {
+export default function WordConverter({ admin, onOpenDocumentsTemplates, onUseAsForm }: WordConverterProps) {
     const queryClient = useQueryClient();
     const [form, setForm] = useState<ConvertedForm | null>(null);
     const [fields, setFields] = useState<FieldDef[]>([]);
@@ -159,6 +161,17 @@ export default function WordConverter({ admin, onOpenDocumentsTemplates }: WordC
         try {
             const { formDocx, docxFileName } = await loadConverter();
             downloadBlob(formDocx(form, fields, values, { mark }), docxFileName(form.title));
+        } catch (err) {
+            toast.error(err instanceof Error ? err.message : 'Could not make the Word file');
+        }
+    };
+
+    const openAsForm = async () => {
+        if (!form || !onUseAsForm) return;
+        try {
+            const { formDocx, docxFileName } = await loadConverter();
+            const blob = formDocx(form, fields, values, { mark });
+            onUseAsForm(new File([blob], docxFileName(form.title), { type: DOCX_MIME }));
         } catch (err) {
             toast.error(err instanceof Error ? err.message : 'Could not make the Word file');
         }
@@ -364,8 +377,13 @@ export default function WordConverter({ admin, onOpenDocumentsTemplates }: WordC
                             <Button variant="primary" className="w-full" onClick={download}>
                                 <Download size={15} /> Download Word template (.docx)
                             </Button>
+                            {onUseAsForm && (
+                                <Button variant="brand-soft" className="w-full" onClick={() => void openAsForm()}>
+                                    <FileSpreadsheet size={15} /> Set up to fill from Excel
+                                </Button>
+                            )}
                             {admin && (
-                                <Button variant="brand-soft" className="w-full" onClick={openSaveModal}>
+                                <Button variant={onUseAsForm ? 'secondary' : 'brand-soft'} className="w-full" onClick={openSaveModal}>
                                     <FolderPlus size={15} /> Save to Documents
                                 </Button>
                             )}

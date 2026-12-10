@@ -7,7 +7,8 @@ import { fieldCls, labelCls, calloutCls } from '../ui/styles';
 import { bestOption } from '../../lib/pdfForms/choice';
 import { describeSource, evaluateSource, FILTERS, placeholderFor, simpleSource, type ColumnMatch } from '../../lib/pdfForms/source';
 import { splitAnswers } from '../../lib/pdfForms/text';
-import type { ChoiceField, FormField, SheetData, TextField } from '../../lib/pdfForms/types';
+import { describeDocxTarget } from '../../lib/pdfForms/docxAutoMap';
+import type { ChoiceField, FormField, FormFormat, SheetData, TextField } from '../../lib/pdfForms/types';
 
 const SPECIAL_OPTIONS = [
     { value: 'today', label: "Today's date" },
@@ -184,10 +185,13 @@ interface InspectorProps {
     columnMatches: Map<string, ColumnMatch>;
     /** Printed for {user} */
     userName?: string;
+    /** Underlying template format; defaults to PDF */
+    format?: FormFormat;
 }
 
 export default function FieldInspector(props: InspectorProps) {
-    const { field, onChange, onDelete, columns, sample, sampleRow, columnMatches, userName } = props;
+    const { field, onChange, onDelete, columns, sample, sampleRow, columnMatches, userName, format = 'pdf' } = props;
+    const isWord = format === 'docx';
     const sampleValue = sample
         ? evaluateSource(field.source, { row: sample.rows[sampleRow] ?? [], columns: columnMatches, rowNumber: sample.rowNumbers?.[sampleRow] ?? sampleRow + 2, user: userName })
         : null;
@@ -200,7 +204,7 @@ export default function FieldInspector(props: InspectorProps) {
             </div>
 
             <div>
-                <label className={labelCls} htmlFor={`src-${field.id}`}>{field.kind === 'text' ? 'Which column goes in this box?' : 'Which column ticks these boxes?'}</label>
+                <label className={labelCls} htmlFor={`src-${field.id}`}>{field.kind === 'text' ? 'Which column goes in this field?' : 'Which column ticks these boxes?'}</label>
                 <SourceEditor key={field.id} id={`src-${field.id}`} value={field.source} onChange={source => onChange({ ...field, source })} columns={columns} />
                 {sampleValue !== null && (
                     <p className="mt-2 text-xs text-muted rounded-lg bg-surface-elevated/60 px-2 py-1.5">
@@ -209,11 +213,19 @@ export default function FieldInspector(props: InspectorProps) {
                 )}
             </div>
 
-            {field.kind === 'text' ? <TextOptions field={field} onChange={onChange} onSnapToCell={props.onSnapToCell} /> : <ChoiceOptions {...props} field={field} />}
+            {field.kind === 'text' ? (
+                isWord ? (
+                    <p className={`${calloutCls.info} text-xs p-2.5`}>{describeDocxTarget(field.docxTarget)}</p>
+                ) : (
+                    <TextOptions field={field} onChange={onChange} onSnapToCell={props.onSnapToCell} />
+                )
+            ) : (
+                <ChoiceOptions {...props} field={field} />
+            )}
 
             <div className="pt-3 border-t border-border-subtle">
                 <Button size="sm" variant="ghost" onClick={onDelete} className="text-status-rejected">
-                    <Trash2 size={13} /> Delete this {field.kind === 'text' ? 'box' : 'question'}
+                    <Trash2 size={13} /> Delete this {field.kind === 'text' ? (isWord ? 'field' : 'box') : 'question'}
                 </Button>
             </div>
         </div>
@@ -278,7 +290,7 @@ function TextOptions({ field, onChange, onSnapToCell }: { field: TextField; onCh
     );
 }
 
-function ChoiceOptions({ field, onChange, onAddSiblings, sample, columnMatches }: InspectorProps & { field: ChoiceField }) {
+function ChoiceOptions({ field, onChange, onAddSiblings, sample, columnMatches, format = 'pdf' }: InspectorProps & { field: ChoiceField }) {
     // Distinct answers in the sample and the box each one ticks
     const answers = useMemo(() => {
         if (!sample) return [];
@@ -322,9 +334,17 @@ function ChoiceOptions({ field, onChange, onAddSiblings, sample, columnMatches }
                         </Button>
                     )}
                 </div>
-                <p className="text-xs text-muted mb-2">Click checkboxes on the page to add or remove them.</p>
+                <p className="text-xs text-muted mb-2">
+                    {format === 'docx'
+                        ? 'Each option ticks the matching checkbox in your Word document.'
+                        : 'Click checkboxes on the page to add or remove them.'}
+                </p>
                 {field.options.length === 0 ? (
-                    <div className={`${calloutCls.info} text-xs p-3`}>No boxes yet: click the checkboxes of this question on the page.</div>
+                    <div className={`${calloutCls.info} text-xs p-3`}>
+                        {format === 'docx'
+                            ? 'No boxes in this question.'
+                            : 'No boxes yet: click the checkboxes of this question on the page.'}
+                    </div>
                 ) : (
                     <ul className="space-y-1.5">
                         {field.options.map(o => (

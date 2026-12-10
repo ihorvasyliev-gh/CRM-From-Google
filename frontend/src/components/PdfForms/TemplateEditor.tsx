@@ -11,7 +11,7 @@ import SheetPicker from './SheetPicker';
 import ConfirmDialog from '../ConfirmDialog';
 import { calloutCls, fieldCls, labelCls } from '../ui/styles';
 import { toast } from '../../lib/toast';
-import { checkPdfFile, downloadTemplatePdf, useFormUserName, useSavePdfFormTemplate } from '../../hooks/usePdfForms';
+import { checkFormFile, checkPdfFile, downloadTemplatePdf, FORM_ACCEPT, useFormUserName, useSavePdfFormTemplate } from '../../hooks/usePdfForms';
 import { autoMapTemplate, newId, optionFromCheckbox, saysSelectOne } from '../../lib/pdfForms/autoMap';
 import { withSiblings } from '../../lib/pdfForms/choice';
 import { AUTO_NAMES, bestSheet, readWorkbook, sheetFrom, SHEET_ACCEPT, type NameSource, type Workbook } from '../../lib/pdfForms/excel';
@@ -35,6 +35,8 @@ interface TemplateEditorProps {
     template: PdfFormTemplate | null;
     onBack: () => void;
     onSaved: (template: PdfFormTemplate) => void;
+    /** Hand off a newly dropped Word (.docx) form to the Word template editor */
+    onPickDocx?: (file: File) => void;
 }
 
 type Drag =
@@ -53,7 +55,7 @@ function textAt(layout: PdfLayout, rect: Rect): string {
     return label?.text ?? 'New field';
 }
 
-export default function TemplateEditor({ template, onBack, onSaved }: TemplateEditorProps) {
+export default function TemplateEditor({ template, onBack, onSaved, onPickDocx }: TemplateEditorProps) {
     const [name, setName] = useState(template?.name ?? '');
     const [description, setDescription] = useState(template?.description ?? '');
     const [settings, setSettings] = useState<TemplateSettings>(template?.settings ?? DEFAULT_SETTINGS);
@@ -179,8 +181,17 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
         const file = e.target.files?.[0];
         e.target.value = '';
         if (!file) return;
-        const problem = checkPdfFile(file);
-        if (problem) return toast.error(problem);
+        if (onPickDocx) {
+            const checked = checkFormFile(file);
+            if (checked.error) return toast.error(checked.error);
+            if (checked.format === 'docx') {
+                onPickDocx(file);
+                return;
+            }
+        } else {
+            const problem = checkPdfFile(file);
+            if (problem) return toast.error(problem);
+        }
         setPdfError(null);
         setPdfBytes(new Uint8Array(await file.arrayBuffer()));
         setPendingPdf(file);
@@ -726,12 +737,34 @@ export default function TemplateEditor({ template, onBack, onSaved }: TemplateEd
             {!template && <SetupSteps step={step} />}
 
             {step === 'pdf' ? (
-                <Card title="The blank form" icon={Upload} subtitle="The PDF exactly as you print it. Forms exported from Word are fine.">
+                <Card
+                    title="The blank form"
+                    icon={Upload}
+                    subtitle={
+                        onPickDocx
+                            ? 'Upload a PDF or Word (.docx) form — templates with {placeholders} and blank Word forms both work.'
+                            : 'The PDF exactly as you print it. Forms exported from Word are fine.'
+                    }
+                >
                     <div className="space-y-3">
-                        <FileDropzone accept="application/pdf,.pdf" onChange={pickPdf} title="Drop the PDF form here or click to browse" hint="Up to 20 MB" />
+                        <FileDropzone
+                            accept={onPickDocx ? FORM_ACCEPT : 'application/pdf,.pdf'}
+                            onChange={pickPdf}
+                            title={onPickDocx ? 'Drop a PDF or Word (.docx) form here, or click to browse' : 'Drop the PDF form here or click to browse'}
+                            hint={onPickDocx ? 'PDF or Word (.docx) · up to 20 MB' : 'Up to 20 MB'}
+                        />
                         <p className="text-xs text-muted">
-                            Works best with forms saved from Word: the boxes and table cells are found by themselves. A scanned form also works, but you place each box by hand.
-                            Next you can add an example spreadsheet so the boxes are linked to its columns for you.
+                            {onPickDocx ? (
+                                <>
+                                    <b>Word (.docx):</b> keeps your fonts, logos and tables — works with <code className="font-mono text-primary">{'{placeholders}'}</code> or blank table cells, lines and checkboxes.{' '}
+                                    <b>PDF:</b> boxes and table cells are found by themselves (scanned forms also work). Next you can add an example spreadsheet so columns link automatically.
+                                </>
+                            ) : (
+                                <>
+                                    Works best with forms saved from Word: the boxes and table cells are found by themselves. A scanned form also works, but you place each box by hand.
+                                    Next you can add an example spreadsheet so the boxes are linked to its columns for you.
+                                </>
+                            )}
                         </p>
                     </div>
                 </Card>
@@ -1175,7 +1208,7 @@ function Legend({ cls, label }: { cls: string; label: string }) {
 }
 
 const STEPS = [
-    { key: 'pdf', label: 'The blank PDF' },
+    { key: 'pdf', label: 'The blank form' },
     { key: 'sample', label: 'An example spreadsheet' },
     { key: 'edit', label: 'Check and save' },
 ] as const;

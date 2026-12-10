@@ -12,20 +12,25 @@ import ConfirmDialog from './ConfirmDialog';
 import { toast } from '../lib/toast';
 import { formatDisplayDate } from '../lib/dateUtils';
 import { downloadBlob } from '../lib/download';
-import { downloadTemplatePdf, useDeletePdfFormTemplate, usePdfFormTemplates } from '../hooks/usePdfForms';
+import { DOCX_MIME, downloadTemplatePdf, useDeletePdfFormTemplate, usePdfFormTemplates } from '../hooks/usePdfForms';
 import { readWorkbook, SHEET_ACCEPT, type Workbook } from '../lib/pdfForms/excel';
 import { clearWinner, rankTemplatesForWorkbook, type TemplateFit } from '../lib/pdfForms/pick';
 import { templateColumns } from '../lib/pdfForms/plan';
-import type { PdfFormTemplate } from '../lib/pdfForms/types';
+import { templateFormat, type PdfFormTemplate } from '../lib/pdfForms/types';
 import SavedScreen from './PdfForms/SavedScreen';
 import { usePersistentState } from '../hooks/usePersistentState';
 import type { NavigateFn } from '../lib/navigation';
 
 const FillView = lazyWithRetry(() => import('./PdfForms/FillView'));
 const TemplateEditor = lazyWithRetry(() => import('./PdfForms/TemplateEditor'));
+const WordTemplateEditor = lazyWithRetry(() => import('./PdfForms/WordTemplateEditor'));
 const WordConverter = lazyWithRetry(() => import('./PdfForms/WordConverter'));
 
-type View = { mode: 'list' } | { mode: 'fill'; id: string; workbook?: Workbook; sheetIndex?: number } | { mode: 'edit'; id: string | null } | { mode: 'saved'; id: string; first: boolean };
+type View =
+    | { mode: 'list' }
+    | { mode: 'fill'; id: string; workbook?: Workbook; sheetIndex?: number }
+    | { mode: 'edit'; id: string | null; initialDocx?: File }
+    | { mode: 'saved'; id: string; first: boolean };
 
 const GUIDE_KEY = 'pdf_forms_guide_hidden';
 
@@ -51,8 +56,8 @@ interface PdfFormsProps {
 type Tab = 'sheet' | 'word';
 
 /**
- * PDF Forms: fill flat PDF forms (e.g. SICAP registration forms) from a spreadsheet or CRM roster.
- * A template = the PDF + where each column goes. Filling happens in the browser.
+ * PDF & Word Forms: fill flat PDF forms or Word (.docx) forms (e.g. SICAP registration forms)
+ * from a spreadsheet or CRM roster. Filling happens in the browser.
  */
 export default function PdfForms({ canManage, admin = false, crmRole, onNavigate }: PdfFormsProps) {
     const { data: templates = [], isLoading, error, refetch } = usePdfFormTemplates();
@@ -108,7 +113,8 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
     const downloadBlank = async (t: PdfFormTemplate) => {
         try {
             const bytes = await downloadTemplatePdf(t.pdf_path);
-            downloadBlob(new Blob([bytes as BlobPart], { type: 'application/pdf' }), t.pdf_name);
+            const mime = templateFormat(t) === 'docx' ? DOCX_MIME : 'application/pdf';
+            downloadBlob(new Blob([bytes as BlobPart], { type: mime }), t.pdf_name);
         } catch (err) {
             toast.error(err instanceof Error ? err.message : 'Could not download the form');
         }
@@ -116,12 +122,28 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
 
     if (view.mode === 'edit' && canManage) {
         const template = view.id ? templates.find(t => t.id === view.id) ?? null : null;
+        const isWord = Boolean(view.initialDocx) || (template !== null && templateFormat(template) === 'docx');
+        if (isWord) {
+            return (
+                <Suspense fallback={<SkeletonRows rows={6} />}>
+                    <WordTemplateEditor
+                        key={view.id ?? view.initialDocx?.name ?? 'new-word'}
+                        template={template}
+                        initialFile={view.initialDocx ?? null}
+                        onBack={() => setView({ mode: 'list' })}
+                        onChooseAnother={template ? undefined : () => setView({ mode: 'edit', id: null })}
+                        onSaved={saved => setView({ mode: 'saved', id: saved.id, first: !template })}
+                    />
+                </Suspense>
+            );
+        }
         return (
             <Suspense fallback={<SkeletonRows rows={6} />}>
                 <TemplateEditor
                     key={view.id ?? 'new'}
                     template={template}
                     onBack={() => setView({ mode: 'list' })}
+                    onPickDocx={file => setView({ mode: 'edit', id: null, initialDocx: file })}
                     onSaved={saved => setView({ mode: 'saved', id: saved.id, first: !template })}
                 />
             </Suspense>
@@ -162,7 +184,7 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
     }
 
     const steps = [
-        ...(canManage ? [{ icon: FileInput, title: 'Add a form once', text: 'Choose the empty PDF form and an example spreadsheet: everything is set up for you.' }] : []),
+        ...(canManage ? [{ icon: FileInput, title: 'Add a form once', text: 'Choose the empty PDF or Word (.docx) form and an example spreadsheet: everything is set up for you.' }] : []),
         { icon: FileSpreadsheet, title: 'Choose your spreadsheet', text: 'Excel or CSV, one row per person or group. The right form opens by itself.' },
         { icon: CheckSquare, title: 'Tick who needs a form', text: 'Find people by name or by the day they registered. Anything odd is shown in orange.' },
         { icon: Download, title: 'Download and print', text: 'One file with all the forms, ready to print. Nothing is sent anywhere.' },
@@ -172,8 +194,12 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
         <div className="space-y-5">
             <SectionHeader
                 icon={FileInput}
-                title="PDF Forms"
-                description={tab === 'word' ? 'Turn a PDF form into a Word template for Documents: laid out exactly like the PDF, with placeholders in its blanks.' : 'Fill PDF forms from an Excel or CSV file: one filled form per row.'}
+                title="PDF & Word Forms"
+                description={
+                    tab === 'word'
+                        ? 'Turn a PDF form into a Word template: laid out exactly like the PDF, with placeholders in its blanks.'
+                        : 'Fill PDF or Word (.docx) forms from an Excel or CSV file: one filled form per row.'
+                }
                 actions={
                     tab === 'sheet' ? (
                         <div className="flex items-center gap-2">
@@ -193,7 +219,7 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
             />
 
             <Segmented
-                ariaLabel="PDF Forms"
+                ariaLabel="PDF & Word Forms"
                 value={tab}
                 onChange={handleTabChange}
                 className="w-fit"
@@ -205,8 +231,8 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
 
             <p className="text-xs text-muted -mt-2">
                 {tab === 'word'
-                    ? 'Turn a PDF form into a Word template you can edit, then fill in and print.'
-                    : 'Fill in the same PDF form for many people, using a spreadsheet or a CRM course roster.'}
+                    ? 'Turn a PDF form into a Word template you can edit, then fill in from a spreadsheet or in Documents.'
+                    : 'Fill in the same PDF or Word (.docx) form for many people, using a spreadsheet or a CRM course roster.'}
             </p>
 
             {/* Mount WordConverter lazily on first visit, then keep it mounted so drafts survive tab switches */}
@@ -216,6 +242,14 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
                         <WordConverter
                             admin={admin}
                             onOpenDocumentsTemplates={onNavigate ? () => onNavigate('documents', { docTab: 'templates' }) : undefined}
+                            onUseAsForm={
+                                canManage
+                                    ? file => {
+                                          handleTabChange('sheet');
+                                          setView({ mode: 'edit', id: null, initialDocx: file });
+                                      }
+                                    : undefined
+                            }
                         />
                     </Suspense>
                 </div>
@@ -253,7 +287,7 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
                     title="No forms yet"
                     description={
                         canManage
-                            ? 'Start with the blank PDF form. If you have an example spreadsheet, the fields are set up for you.'
+                            ? 'Start with a blank PDF or Word (.docx) form. If you have an example spreadsheet, the fields are set up for you.'
                             : 'Ask an admin (or a “PDF Forms” user) to add the form you need.'
                     }
                     action={canManage ? <Button variant="primary" size="lg" onClick={() => setView({ mode: 'edit', id: null })}><Plus size={16} /> Add your first form</Button> : undefined}
@@ -266,11 +300,12 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
                         uploading={reading}
                         icon={<FileSpreadsheet size={18} />}
                         title="Fill in forms: click here to choose your spreadsheet, or drag it onto this box"
-                        hint="Excel or CSV file. The right form opens by itself, and the file stays on this computer."
+                        hint="Excel or CSV file. The right PDF or Word form opens by itself, and the file stays on this computer."
                         className="py-8"
                     />
                     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
                         {templates.map(t => {
+                            const isWord = templateFormat(t) === 'docx';
                             const text = t.fields.filter(f => f.kind === 'text').length;
                             const boxes = t.fields.filter(f => f.kind === 'choice').length;
                             const cols = templateColumns(t.fields, t.settings);
@@ -278,7 +313,7 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
                                 <Card
                                     key={t.id}
                                     title={t.name}
-                                    icon={FileInput}
+                                    icon={isWord ? FileText : FileInput}
                                     subtitle={t.description || t.pdf_name}
                                     action={
                                         <>
@@ -299,8 +334,9 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
                                     }
                                 >
                                     <div className="flex flex-wrap items-center gap-1.5 mb-2">
+                                        <Badge tone={isWord ? 'info' : 'neutral'}>{isWord ? 'Word' : 'PDF'}</Badge>
                                         <Badge icon={<Type size={11} />}>{text} text</Badge>
-                                        <Badge icon={<CheckSquare size={11} />}>{boxes} checkbox</Badge>
+                                        {boxes > 0 && <Badge icon={<CheckSquare size={11} />}>{boxes} checkbox</Badge>}
                                         <Badge tone="brand">version {t.revision}</Badge>
                                         <span className="text-xs text-muted ml-auto">updated {formatDisplayDate(t.updated_at)}</span>
                                     </div>
@@ -337,28 +373,38 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
             >
                 {choice && (
                     <ul className="space-y-2">
-                        {choice.fits.map(fit => (
-                            <li key={fit.template.id}>
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setView({ mode: 'fill', id: fit.template.id, workbook: choice.workbook, sheetIndex: fit.sheetIndex });
-                                        setChoice(null);
-                                    }}
-                                    className="w-full flex items-center gap-3 rounded-xl border border-border-subtle px-3.5 py-3 text-left hover:border-brand-500/50 hover:bg-brand-500/5 transition-colors"
-                                >
-                                    <FileInput size={18} className="text-brand-500 shrink-0" />
-                                    <span className="min-w-0 flex-1">
-                                        <span className="block text-sm font-semibold text-primary truncate">{fit.template.name}</span>
-                                        <span className="block text-xs text-muted">
-                                            {fit.total ? `${fit.found} of ${fit.total} columns found in this file` : 'This form has no fields yet'}
-                                            {choice.workbook.sheets.length > 1 && fit.total ? ` (sheet “${choice.workbook.sheets[fit.sheetIndex].name}”)` : ''}
+                        {choice.fits.map(fit => {
+                            const isWord = templateFormat(fit.template) === 'docx';
+                            return (
+                                <li key={fit.template.id}>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setView({ mode: 'fill', id: fit.template.id, workbook: choice.workbook, sheetIndex: fit.sheetIndex });
+                                            setChoice(null);
+                                        }}
+                                        className="w-full flex items-center gap-3 rounded-xl border border-border-subtle px-3.5 py-3 text-left hover:border-brand-500/50 hover:bg-brand-500/5 transition-colors"
+                                    >
+                                        {isWord ? (
+                                            <FileText size={18} className="text-brand-500 shrink-0" />
+                                        ) : (
+                                            <FileInput size={18} className="text-brand-500 shrink-0" />
+                                        )}
+                                        <span className="min-w-0 flex-1">
+                                            <span className="flex items-center gap-1.5 text-sm font-semibold text-primary truncate">
+                                                <span className="truncate">{fit.template.name}</span>
+                                                <Badge tone={isWord ? 'info' : 'neutral'}>{isWord ? 'Word' : 'PDF'}</Badge>
+                                            </span>
+                                            <span className="block text-xs text-muted">
+                                                {fit.total ? `${fit.found} of ${fit.total} columns found in this file` : 'This form has no fields yet'}
+                                                {choice.workbook.sheets.length > 1 && fit.total ? ` (sheet “${choice.workbook.sheets[fit.sheetIndex].name}”)` : ''}
+                                            </span>
                                         </span>
-                                    </span>
-                                    <Badge tone={fit.score >= 0.8 ? 'success' : fit.score >= 0.5 ? 'warning' : 'neutral'}>{Math.round(fit.score * 100)}%</Badge>
-                                </button>
-                            </li>
-                        ))}
+                                        <Badge tone={fit.score >= 0.8 ? 'success' : fit.score >= 0.5 ? 'warning' : 'neutral'}>{Math.round(fit.score * 100)}%</Badge>
+                                    </button>
+                                </li>
+                            );
+                        })}
                     </ul>
                 )}
             </Modal>

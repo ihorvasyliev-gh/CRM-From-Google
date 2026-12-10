@@ -1,19 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
-import { DEFAULT_SETTINGS, type PdfFormTemplate, type PdfFormTemplateDraft } from '../lib/pdfForms/types';
+import { DEFAULT_SETTINGS, templateFormat, type FormFormat, type PdfFormTemplate, type PdfFormTemplateDraft } from '../lib/pdfForms/types';
 
-// Templates live in public.pdf_form_templates, their PDFs in the private "pdf-forms" bucket (migration 75).
+// Templates live in public.pdf_form_templates, their PDF / Word files in the private "pdf-forms" bucket (migration 75).
 const PDF_FORMS_BUCKET = 'pdf-forms';
 export const PDF_FORMS_KEY = ['pdf_form_templates'] as const;
-const MAX_PDF_BYTES = 20 * 1024 * 1024;
+const MAX_FORM_BYTES = 20 * 1024 * 1024;
+export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+export const DOCX_ACCEPT = `.docx,${DOCX_MIME}`;
+export const FORM_ACCEPT = `application/pdf,.pdf,.docx,${DOCX_MIME}`;
 
 function normalize(row: PdfFormTemplate): PdfFormTemplate {
+    const settings = { ...DEFAULT_SETTINGS, ...(row.settings ?? {}) };
+    const format = templateFormat({ pdf_name: row.pdf_name, settings });
     return {
         ...row,
         fields: Array.isArray(row.fields) ? row.fields : [],
         column_aliases: row.column_aliases && typeof row.column_aliases === 'object' ? row.column_aliases : {},
-        settings: { ...DEFAULT_SETTINGS, ...(row.settings ?? {}) },
+        settings: { ...settings, format },
     };
 }
 
@@ -36,7 +41,7 @@ export function usePdfFormTemplates() {
     return useQuery({ queryKey: PDF_FORMS_KEY, queryFn: fetchPdfFormTemplates });
 }
 
-// Downloaded PDFs, by storage path (a new revision gets a new path)
+// Downloaded template files (PDF or Word), by storage path (a new revision gets a new path)
 const pdfCache = new Map<string, Promise<Uint8Array>>();
 
 export function downloadTemplatePdf(path: string): Promise<Uint8Array> {
@@ -46,7 +51,7 @@ export function downloadTemplatePdf(path: string): Promise<Uint8Array> {
             .from(PDF_FORMS_BUCKET)
             .download(path)
             .then(async ({ data, error }) => {
-                if (error || !data) throw new Error(error?.message || 'Could not download the PDF');
+                if (error || !data) throw new Error(error?.message || 'Could not download the form file');
                 return new Uint8Array(await data.arrayBuffer());
             });
         cached.catch(() => pdfCache.delete(path));
@@ -57,19 +62,51 @@ export function downloadTemplatePdf(path: string): Promise<Uint8Array> {
 
 export function checkPdfFile(file: File): string | null {
     if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') return 'Choose a PDF file.';
-    if (file.size > MAX_PDF_BYTES) return 'The PDF is larger than 20 MB.';
+    if (file.size > MAX_FORM_BYTES) return 'The PDF is larger than 20 MB.';
     return null;
 }
 
+export function checkDocxFile(file: File): string | null {
+    if (/\.doc$/i.test(file.name)) {
+        return 'This is an older Word format (.doc). Open it in Word, choose File → Save As → “Word Document (.docx)”, then choose the new file here.';
+    }
+    if (!/\.docx$/i.test(file.name) && file.type !== DOCX_MIME) return 'Choose a Word (.docx) file.';
+    if (file.size > MAX_FORM_BYTES) return 'The Word file is larger than 20 MB.';
+    return null;
+}
+
+export function checkFormFile(file: File): { format: FormFormat; error: null } | { format: null; error: string } {
+    if (/\.doc$/i.test(file.name)) {
+        return {
+            format: null,
+            error: 'This is an older Word format (.doc). Open it in Word, choose File → Save As → “Word Document (.docx)”, then choose the new file here.',
+        };
+    }
+    if (/\.docx$/i.test(file.name) || file.type === DOCX_MIME) {
+        if (file.size > MAX_FORM_BYTES) return { format: null, error: 'The Word file is larger than 20 MB.' };
+        return { format: 'docx', error: null };
+    }
+    if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+        if (file.size > MAX_FORM_BYTES) return { format: null, error: 'The PDF is larger than 20 MB.' };
+        return { format: 'pdf', error: null };
+    }
+    return { format: null, error: 'Choose a PDF (.pdf) or Word (.docx) file.' };
+}
+
+function isDocxFile(file: File): boolean {
+    return /\.docx$/i.test(file.name) || file.type === DOCX_MIME;
+}
+
 function storagePath(file: File): string {
-    const safe = file.name.replace(/\.pdf$/i, '').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 60) || 'form';
-    return `${crypto.randomUUID()}/${safe}.pdf`;
+    const ext = isDocxFile(file) ? 'docx' : 'pdf';
+    const safe = file.name.replace(/\.(pdf|docx)$/i, '').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 60) || 'form';
+    return `${crypto.randomUUID()}/${safe}.${ext}`;
 }
 
 export interface SaveTemplateInput {
     id?: string;
     draft: PdfFormTemplateDraft;
-    /** A new PDF (new template, or a new revision of an existing one) */
+    /** A new PDF or Word (.docx) file (new template, or a new revision of an existing one) */
     pdf?: File;
 }
 
@@ -81,17 +118,22 @@ export function useSavePdfFormTemplate() {
             let upload: { pdf_path: string; pdf_name: string } | null = null;
             if (pdf) {
                 const path = storagePath(pdf);
-                const { error } = await supabase.storage.from(PDF_FORMS_BUCKET).upload(path, pdf, { contentType: 'application/pdf', upsert: false });
-                if (error) throw new Error(`Could not upload the PDF: ${error.message}`);
+                const contentType = isDocxFile(pdf) ? DOCX_MIME : 'application/pdf';
+                const { error } = await supabase.storage.from(PDF_FORMS_BUCKET).upload(path, pdf, { contentType, upsert: false });
+                if (error) throw new Error(`Could not upload the form file: ${error.message}`);
                 upload = { pdf_path: path, pdf_name: pdf.name };
             }
+
+            const format: FormFormat = pdf
+                ? (isDocxFile(pdf) ? 'docx' : 'pdf')
+                : draft.settings.format ?? (previous ? templateFormat(previous) : 'pdf');
 
             const row = {
                 name: draft.name.trim(),
                 description: draft.description?.trim() || null,
                 fields: draft.fields,
                 column_aliases: draft.column_aliases,
-                settings: draft.settings,
+                settings: { ...draft.settings, format },
                 ...(upload ?? {}),
             };
 

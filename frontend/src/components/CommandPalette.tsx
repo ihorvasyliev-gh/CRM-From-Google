@@ -183,7 +183,7 @@ export default function CommandPalette({
                 { id: 'nav-docs', title: 'Documents', subtitle: 'Generate registration forms', tab: 'documents', icon: <FileText size={17} />, shortcut: '6' },
                 { id: 'nav-anal', title: 'Analytics', subtitle: 'Figures for a period and the PDF report', tab: 'analytics', icon: <PieChart size={17} />, shortcut: '7' },
                 { id: 'nav-sett', title: 'Settings', subtitle: 'Preferences, email studio, certificates, data hygiene & users', tab: 'settings', icon: <SettingsIcon size={17} />, shortcut: '8' },
-                { id: 'nav-pdff', title: 'PDF Forms', subtitle: 'Fill PDF forms from a spreadsheet', tab: 'pdf-forms', icon: <FileInput size={17} />, shortcut: '9' },
+                { id: 'nav-pdff', title: 'PDF Forms', subtitle: 'Fill PDF and Word forms from a spreadsheet', tab: 'pdf-forms', icon: <FileInput size={17} />, shortcut: '9' },
                 { id: 'nav-cheq', title: 'Cheque Requisitions', subtitle: 'SICAP cheque requisitions from supplier invoices', tab: 'cheque-reqs', icon: <Receipt size={17} /> },
                 { id: 'nav-todo', title: 'Team To-Do', subtitle: 'Shared admin tasks, bookings and notes', tab: 'todos', icon: <CheckSquare size={17} /> },
             ];
@@ -313,7 +313,7 @@ export default function CommandPalette({
                 { id: 'nav-students', title: 'Students', subtitle: 'Search and browse student history & contacts', tab: 'students', icon: <Users size={17} />, shortcut: '2' },
                 { id: 'nav-courses', title: 'Courses', subtitle: 'Course rosters, dates & completion requests', tab: 'courses', icon: <BookOpen size={17} />, shortcut: '3' },
                 { id: 'nav-external-lists', title: 'External Lists', subtitle: 'Outreach contacts & employment surveys', tab: 'external-lists', icon: <Briefcase size={17} />, shortcut: '4' },
-                { id: 'nav-pdf-forms', title: 'PDF Forms', subtitle: 'Fill PDF forms from a spreadsheet', tab: 'pdf-forms', icon: <FileInput size={17} />, shortcut: '5' },
+                { id: 'nav-pdf-forms', title: 'PDF Forms', subtitle: 'Fill PDF and Word forms from a spreadsheet', tab: 'pdf-forms', icon: <FileInput size={17} />, shortcut: '5' },
             ];
             viewerNavs.forEach(nav => {
                 if (!q || nav.title.toLowerCase().includes(q) || nav.subtitle.toLowerCase().includes(q)) {
