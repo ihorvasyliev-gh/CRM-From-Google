@@ -144,23 +144,24 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 <tr>
 <td colspan="2" valign="top">
 
-### 🧾 PDF Forms
-Fill flat PDF forms (such as the SICAP CO and individual registration forms) from a spreadsheet or a live CRM cohort, one form per row, made for people who are not "computer people":
+### 🧾 PDF & Word Forms
+Fill flat PDF forms **or Word (`.docx`) forms** (such as SICAP registration, intake, and referral forms) from a spreadsheet or a live CRM cohort, one form per row, made for people who are not "computer people":
 
-- **Three plain steps:** your spreadsheet (or a **CRM course roster**) → who needs a form → download. Drop a spreadsheet on the page and the right form opens, or pick a live course directly without exporting Excel.
-- **Guided set-up:** the blank PDF, an example spreadsheet, check and save. Fields are matched to columns and checkbox labels automatically, and the editor shows the example's real answers in the boxes, so a wrong link is obvious.
+- **Three plain steps:** your spreadsheet (or a **CRM course roster**) → who needs a form → download. Drop a spreadsheet on the page and the right PDF or Word form opens, or pick a live course directly without exporting Excel.
+- **Word (`.docx`) forms supported natively:** works with both Word templates containing `{placeholders}` and plain blank Word forms (empty table cells, underscore/date blanks, Word Content Controls, legacy form fields, and `☐` / Wingdings checkboxes), with live visual Word preview and combined `.docx` or `.zip` download.
+- **Guided set-up:** the blank PDF or Word file, an example spreadsheet, check and save. Fields are matched to columns and checkbox labels automatically, and the editor shows the example's real answers, so a wrong link is obvious.
 - **Messy spreadsheets welcome:** several sheets, titles above the header, repeated or missing column names, totals, hidden rows, Windows-encoded CSV.
-- **New revision of the PDF?** Fields follow their labels onto the new layout; anything uncertain is flagged.
-- **PDF → Word:** turn a PDF form into a Word template for Documents, laid out exactly like the PDF, with placeholders on its blanks — and **Save to Documents** in one click (with optional course preset linking).
+- **New revision of the PDF or Word file?** Fields follow their labels/placeholders onto the new version; anything uncertain is flagged.
+- **PDF → Word:** turn a PDF form into a Word template, laid out exactly like the PDF, with placeholders on its blanks — then **Set up to fill from Excel** or **Save to Documents** in one click.
 
 <details>
-<summary><b>Everything PDF Forms handles</b></summary>
+<summary><b>Everything PDF & Word Forms handles</b></summary>
 
 <br/>
 
 **Filling**
 - Fill directly from a **CRM course roster** (admins and viewers) or from Excel/CSV
-- One PDF per row (ZIP) and/or one combined file for printing; a warning when the ZIP gets big
+- One PDF or Word (`.docx`) file per row (ZIP) and/or one combined file for printing; a warning when the ZIP gets big
 - Large spreadsheets (hundreds of registrations): search, `Shift+Click` range select, and pick the people you need
 - "Select one option" questions tick the first answer and warn about the rest; `Prev/Next` warning review lets you jump straight to flagged rows; a box can be ticked on every form (e.g. CO type "Local community group")
 - Any form can be checked and edited before it is made
