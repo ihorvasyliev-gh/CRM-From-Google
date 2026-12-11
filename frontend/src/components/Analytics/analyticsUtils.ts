@@ -524,6 +524,19 @@ export async function copyEmailsToClipboard(
     return { copied: allowed.length, skippedOptOut };
 }
 
+/** Text that a spreadsheet would run as a formula when it opens the CSV (CWE-1236) */
+const CSV_FORMULA_START = /^[=+\-@\t\r]/;
+
+/**
+ * One quoted CSV field. Names and addresses come from a public form, so text that starts like a
+ * formula gets a leading apostrophe: Excel, Sheets and LibreOffice then show it as plain text.
+ */
+export function csvField(value: string | null | undefined): string {
+    const text = value ?? '';
+    const safe = CSV_FORMULA_START.test(text) ? `'${text}` : text;
+    return `"${safe.replace(/"/g, '""')}"`;
+}
+
 export function exportCustomCSV(enrollments: EnrollmentWithRelations[], filename = 'crm_export.csv') {
     if (enrollments.length === 0) return;
     
@@ -557,24 +570,24 @@ export function exportCustomCSV(enrollments: EnrollmentWithRelations[], filename
 
         return [
             s?.id || '',
-            `"${(s?.first_name || '').replace(/"/g, '""')}"`,
-            `"${(s?.last_name || '').replace(/"/g, '""')}"`,
-            `"${(s?.email || '').replace(/"/g, '""')}"`,
-            `"${(s?.phone || '').replace(/"/g, '""')}"`,
-            `"${(s?.address || '').replace(/"/g, '""')}"`,
-            `"${(s?.eircode || '').replace(/"/g, '""')}"`,
-            `"${norm.microDistrict}"`,
-            `"${norm.macroRegion}"`,
+            csvField(s?.first_name),
+            csvField(s?.last_name),
+            csvField(s?.email),
+            csvField(s?.phone),
+            csvField(s?.address),
+            csvField(s?.eircode),
+            csvField(norm.microDistrict),
+            csvField(norm.macroRegion),
             s?.dob ? formatDateDMY(s.dob) : '',
-            `"${(c?.name || '').replace(/"/g, '""')}"`,
-            `"${variant}"`,
+            csvField(c?.name),
+            csvField(variant),
             e.status,
             e.is_priority ? 'Yes' : 'No',
             formatDateDMY(e.created_at),
             formatDateDMY(e.invited_date),
             formatDateDMY(e.confirmed_date),
             formatDateDMY(e.completed_date),
-            `"${(e.notes || '').replace(/"/g, '""')}"`
+            csvField(e.notes)
         ].join(',');
     });
 
