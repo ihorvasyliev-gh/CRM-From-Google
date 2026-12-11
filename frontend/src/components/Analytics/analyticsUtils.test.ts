@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { normalizeCorkAddress, copyEmailsToClipboard, isUnknownDistrict } from './analyticsUtils';
+import { normalizeCorkAddress, copyEmailsToClipboard, isUnknownDistrict, csvField } from './analyticsUtils';
 
 describe('analyticsUtils', () => {
     describe('isUnknownDistrict', () => {
@@ -138,5 +138,26 @@ describe('analyticsUtils', () => {
             expect(resUnknown.microDistrict).toBe('Unknown / Not Provided');
             expect(resUnknown.isRecognized).toBe(false);
         });
+    });
+});
+
+describe('csvField', () => {
+    it('quotes text and doubles inner quotes', () => {
+        expect(csvField('Main St, "The Glen"')).toBe('"Main St, ""The Glen"""');
+        expect(csvField(null)).toBe('""');
+        expect(csvField(undefined)).toBe('""');
+    });
+
+    it('stops text that starts like a formula from running in a spreadsheet', () => {
+        expect(csvField('=HYPERLINK("https://x.invalid","Verify")')).toBe('"\'=HYPERLINK(""https://x.invalid"",""Verify"")"');
+        expect(csvField('+1+1')).toBe('"\'+1+1"');
+        expect(csvField('-2')).toBe('"\'-2"');
+        expect(csvField('@SUM(A1)')).toBe('"\'@SUM(A1)"');
+        expect(csvField('\tcmd')).toBe('"\'\tcmd"');
+    });
+
+    it('leaves ordinary values as they are', () => {
+        expect(csvField('087 123 4567')).toBe('"087 123 4567"');
+        expect(csvField('Anna-Maria')).toBe('"Anna-Maria"');
     });
 });
