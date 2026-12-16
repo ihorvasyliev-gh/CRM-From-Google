@@ -30,6 +30,7 @@ import {
 } from '../../lib/pushNotifications';
 import { supabase } from '../../lib/supabase';
 import { toast } from '../../lib/toast';
+import ChangePasswordField from '../ChangePasswordField';
 import StaffNameField from '../StaffNameField';
 import Badge from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -426,7 +427,7 @@ export default function GeneralTab({
             {/* 1. Account & Profile */}
             <Card
                 title="Account & Profile"
-                subtitle="Your signed-in account and display name for generated documents"
+                subtitle="Your signed-in account, password and display name for generated documents"
                 icon={User}
                 tone="brand"
                 divided
@@ -462,6 +463,10 @@ export default function GeneralTab({
 
                     <div className="border-t border-border-subtle pt-4">
                         <StaffNameField embedded />
+                    </div>
+
+                    <div className="border-t border-border-subtle pt-4">
+                        <ChangePasswordField embedded />
                     </div>
                 </div>
             </Card>
