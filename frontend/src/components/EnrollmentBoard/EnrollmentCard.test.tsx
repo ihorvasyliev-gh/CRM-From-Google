@@ -494,4 +494,39 @@ describe('EnrollmentCard Component', () => {
         fireEvent.click(screen.getByText('Change date…'));
         expect(mockOnMoveStatus).toHaveBeenCalledWith('enrollment-1', 'confirmed', 'confirmed');
     });
+
+    it('keeps actions in-flow, places queue badge below the avatar, and renders notes full-width without single-line truncation', () => {
+        const { container } = render(
+            <EnrollmentCard
+                {...defaultProps}
+                queuePosition={7}
+                area="outside"
+                eligibility={{ eligibility: 'not_eligible', reason: 'working' }}
+                completedCourses={[{ id: 'c1', name: 'Safe Pass' }]}
+            />
+        );
+
+        const card = container.querySelector('.enrollment-card') as HTMLElement;
+        expect(card).not.toBeNull();
+
+        // Queue position sits below the avatar button in the left rail rather than overlapping inside the checkbox
+        const avatarCheckbox = screen.getByRole('checkbox', { name: 'Select John Doe' });
+        const queueBadge = screen.getByText('#7');
+        expect(avatarCheckbox).not.toContainElement(queueBadge);
+
+        // Actions stay in-flow (no absolute overlay covering badges) and avoid duplicate Flag/Star buttons
+        const actionsCol = container.querySelector('.card-actions-col') as HTMLElement;
+        expect(actionsCol).not.toBeNull();
+        expect(actionsCol.querySelector('.absolute')).toBeNull();
+        expect(screen.getAllByRole('button', { name: 'Flag student' })).toHaveLength(1);
+        expect(screen.getAllByRole('button', { name: 'Mark as priority' })).toHaveLength(1);
+
+        // Note is a full-width direct child of the card and wraps across multiple lines instead of single-line truncate
+        const noteBtn = container.querySelector('.card-note') as HTMLElement;
+        expect(noteBtn).not.toBeNull();
+        expect(noteBtn.parentElement).toBe(card);
+        const noteText = screen.getByText('Needs morning session');
+        expect(noteText.className).not.toContain('truncate');
+        expect(noteText.className).toContain('line-clamp-3');
+    });
 });

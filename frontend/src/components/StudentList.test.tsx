@@ -27,6 +27,8 @@ const mockStudents: Student[] = [
         address: '5 Kingston Blvd',
         eircode: 'D02XY34',
         dob: '1985-02-06',
+        eligibility: 'not_eligible',
+        not_eligible: 'working',
         created_at: '2026-06-15T09:30:00Z',
     },
 ];
@@ -125,6 +127,9 @@ describe('StudentList Responsive Mobile Cards & Desktop Table', () => {
         // Check mobile IRIS badge link
         const irisLink = screen.getByRole('link', { name: /In IRIS.*26\/17-1\/00987/ });
         expect(irisLink).toHaveAttribute('href', 'https://sicap.crm4.dynamics.com/main.aspx?appid=app-1&pagetype=entityrecord&etn=contact&id=stu-1');
+
+        // Eligibility badge renders once per ineligible student (not duplicated)
+        expect(screen.getAllByTestId('eligibility-badge')).toHaveLength(1);
     });
 
     it('renders Enroll button on mobile card to quickly enroll student', async () => {

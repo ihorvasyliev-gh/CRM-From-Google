@@ -239,12 +239,11 @@ const StudentMobileCard = memo(function StudentMobileCard({
                                 {initialsOf(student)}
                             </div>
                             <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                                     <p className="font-semibold text-primary text-sm leading-tight truncate">
                                         {student.first_name} {student.last_name}
                                     </p>
                                     <AreaBadge area={student.area} className="shrink-0" />
-                            <EligibilityBadge eligibility={student.eligibility} reason={studentEligibilityReason(student)} className="shrink-0" />
                                     <EligibilityBadge eligibility={student.eligibility} reason={studentEligibilityReason(student)} className="shrink-0" />
                                 </div>
                                 <p className="text-xs text-muted truncate mt-0.5">{student.email}</p>

@@ -4,8 +4,8 @@ import Badge from './ui/Badge';
 export type MarkTone = 'danger' | 'warning' | 'muted';
 
 const CARD_TONES: Record<MarkTone, string> = {
-    danger: 'bg-danger/10 text-status-rejected',
-    warning: 'bg-warning/15 text-status-requested',
+    danger: 'bg-danger/12 text-status-rejected border border-danger/20',
+    warning: 'bg-warning/15 text-status-requested border border-warning/25',
     muted: 'bg-surface-elevated text-muted border border-border-subtle',
 };
 
@@ -39,7 +39,7 @@ export default function MarkBadge({
     if (variant === 'card') {
         return (
             <span
-                className={`card-pill inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] leading-none font-bold shrink-0 ${CARD_TONES[tone]} ${className}`}
+                className={`card-pill inline-flex items-center gap-1 h-5 px-1.5 rounded-md text-[10.5px] leading-none font-semibold whitespace-nowrap shrink-0 ${CARD_TONES[tone]} ${className}`}
                 title={title}
                 data-testid={testId}
                 {...dataAttrs}

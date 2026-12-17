@@ -18,7 +18,8 @@ import { useDialogMount } from '../../hooks/usePresence';
 import DialogLayer from '../ui/DialogLayer';
 import AreaBadge from '../AreaBadge';
 import EligibilityBadge from '../EligibilityBadge';
-import type { EligibilityMark } from '../../lib/eligibility';
+import { areaBadgeInfo } from '../../lib/serviceArea';
+import { eligibilityBadgeInfo, type EligibilityMark } from '../../lib/eligibility';
 
 /** Statuses offered by the card's "move to" menu, in menu order. */
 const MOVE_TARGETS: readonly EnrollmentStatus[] = ['requested', 'invited', 'confirmed', 'completed', 'rejected', 'withdrawn'];
@@ -91,17 +92,20 @@ function getRelativeTime(isoDate: string): string {
 }
 
 // Shared class strings for the compact card layout. Buttons are finger-sized on touch screens.
-const iconBtnBase = 'w-8 h-8 lg:w-6 lg:h-6 inline-flex items-center justify-center rounded-md transition-colors';
+const iconBtnCore = 'h-8 lg:h-6 inline-flex items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
+const iconBtnBase = `w-8 lg:w-6 ${iconBtnCore}`;
 const iconBtn = `${iconBtnBase} text-muted hover:text-brand-500 hover:bg-surface-elevated`;
-// 20 px wide in the narrow four-column layout (a mouse), where the phone number needs the room
-const contactBtn = 'hit-area w-6 @max-2xs:w-5 h-6 -my-1 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
-// Left out of the contact row when the card is narrow (the four-column board), so the phone number fits
-const narrowHidden = '@max-2xs:hidden';
+const desktopHoverBtnCore = 'h-6 items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
+const desktopHoverIconTone = 'text-muted hover:text-brand-500 hover:bg-surface-elevated';
+// Contact action buttons (WhatsApp, email) in the full-width card footer
+const contactBtn = 'hit-area w-6 h-6 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
+// Left out of the contact row only when the card is genuinely very narrow (<228px)
+const narrowHidden = '@max-[228px]:hidden';
 
 /** The invitation timer under the avatar: as narrow as the avatar allows */
 const timerChip = 'card-timer inline-flex items-center justify-center h-4 px-1 rounded-md text-[10px] leading-none font-bold whitespace-nowrap tabular-nums';
 // The flag as a count ("⚠ 2"): a red chip in a button as tall as the icon buttons
-const flagCountBtn = 'group/flag h-8 lg:h-6 min-w-8 lg:min-w-6 inline-flex items-center justify-center rounded-md';
+const flagCountBtn = 'group/flag h-8 lg:h-6 min-w-8 lg:min-w-6 inline-flex items-center justify-center rounded-md shrink-0 cursor-pointer';
 const flagCountChip = 'inline-flex items-center gap-0.5 h-5 px-1.5 rounded-md bg-red-600 group-hover/flag:bg-red-700 text-white text-xs leading-none font-extrabold tabular-nums shadow-xs transition-colors';
 
 /** From this many flags (failed or missed courses) the card is marked red, not just the orange "!". */
@@ -190,7 +194,7 @@ function OverlayCardPreview({
         <div
             role="group"
             aria-label={fullName}
-            className={`enrollment-card flex items-start gap-2.5 p-2 md:p-2.5 rounded-lg md:rounded-xl border cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu ${
+            className={`enrollment-card @container flex flex-col gap-2 p-2.5 rounded-xl border cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu ${
                 isSelected
                     ? 'border-brand-500 bg-brand-50/80 dark:bg-brand-500/10'
                     : manyFlags
@@ -198,37 +202,41 @@ function OverlayCardPreview({
                         : 'border-border-subtle'
             }`}
         >
-            <div className="w-9 shrink-0 flex flex-col items-center gap-1.5">
-                <div className={`relative w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-[13px] font-extrabold select-none ${
-                    isSelected ? 'bg-brand-500 text-white border border-brand-500' : cfg.pillBg
-                }`}>
-                    {isSelected ? <Check size={16} strokeWidth={3} /> : initials}
+            <div className="flex items-start gap-2.5 min-w-0">
+                <div className="card-rail w-9 shrink-0 flex flex-col items-center gap-1">
+                    <div className={`card-avatar relative w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-[13px] font-extrabold select-none ${
+                        isSelected ? 'bg-brand-500 text-white border border-brand-500' : cfg.pillBg
+                    }`}>
+                        {isSelected ? <Check size={16} strokeWidth={3} /> : initials}
+                    </div>
+                </div>
+                <div className="flex-1 min-w-0">
+                    <div className="flex items-center min-h-[26px] min-w-0">
+                        <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13.5px] md:text-sm leading-snug truncate">
+                            {fullName}
+                        </p>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+                        <span className={`min-w-0 line-clamp-2 break-words text-xs font-semibold leading-snug ${cfg.color}`}>
+                            {courseLabel}
+                        </span>
+                        {scheduleNote && (
+                            <span className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-muted whitespace-nowrap tabular-nums">
+                                <Clock size={10} />{scheduleNote}
+                            </span>
+                        )}
+                    </div>
                 </div>
             </div>
-            <div className="flex-1 min-w-0">
-                <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13px] md:text-sm leading-tight truncate">
-                    {fullName}
-                </p>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
-                    <span className={`min-w-0 line-clamp-2 break-words text-xs font-semibold ${cfg.color}`}>
-                        {courseLabel}
+            <div className="card-contact flex items-center gap-x-1 pt-1.5 border-t border-border-subtle/50 text-xs min-w-0">
+                {enrollment.students?.phone && (
+                    <span className="truncate font-medium tabular-nums text-primary">
+                        {formatPhoneDisplay(enrollment.students.phone)}
                     </span>
-                    {scheduleNote && (
-                        <span className="inline-flex items-center gap-1 shrink-0 text-xs font-medium text-muted whitespace-nowrap tabular-nums">
-                            <Clock size={10} />{scheduleNote}
-                        </span>
-                    )}
-                </div>
-                <div className="card-contact mt-1.5 flex items-center gap-x-1 text-xs min-w-0">
-                    {enrollment.students?.phone && (
-                        <span className="truncate font-medium tabular-nums text-primary">
-                            {formatPhoneDisplay(enrollment.students.phone)}
-                        </span>
-                    )}
-                    <span className="card-info ml-auto pl-1 text-xs text-muted whitespace-nowrap tabular-nums shrink-0">
-                        {stageDateLabel}
-                    </span>
-                </div>
+                )}
+                <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0">
+                    {stageDateLabel}
+                </span>
             </div>
         </div>
     );
@@ -480,18 +488,23 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     const flagTooltip = flagCount > 0
         ? `⚠ Flagged ${flagCount === 1 ? 'once' : `${flagCount} times`} (failed or didn't attend):\n${studentFlags.map(f => `${f.courses?.name || 'Unknown'}${f.comment ? ` — ${f.comment}` : ''}`).join('\n')}`
         : 'Flag student (e.g. failed a course)';
-    const flagButton = (className: string) => (
+    const desktopHoverReveal = showQuickMove
+        ? 'w-6 opacity-100 pointer-events-auto'
+        : 'w-0 overflow-hidden opacity-0 pointer-events-none group-hover:w-6 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-6 group-focus-within:opacity-100 group-focus-within:pointer-events-auto';
+
+    const flagButton = (
         <CustomTooltip content={flagTooltip}>
             <button
+                type="button"
                 aria-label={flagCount > 0 ? `Student flags: ${flagCount}` : 'Flag student'}
                 onClick={e => { e.stopPropagation(); onFlagClick?.(enrollment); }}
-                className={`${manyFlags
+                onPointerDown={e => e.stopPropagation()}
+                className={manyFlags
                     ? flagCountBtn
-                    : `${iconBtnBase} ${flagCount > 0
-                        ? 'text-orange-500 hover:text-orange-600 hover:bg-orange-500/10'
-                        : 'text-muted hover:text-orange-500 hover:bg-surface-elevated'
-                    }`
-                } ${className}`}
+                    : flagCount > 0
+                        ? `${iconBtnBase} text-orange-500 hover:text-orange-600 hover:bg-orange-500/10`
+                        : `hidden lg:inline-flex ${desktopHoverBtnCore} text-muted hover:text-orange-500 hover:bg-surface-elevated ${desktopHoverReveal}`
+                }
             >
                 {manyFlags ? (
                     <span className={flagCountChip}>
@@ -499,36 +512,42 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         {flagCount}
                     </span>
                 ) : (
-                    <AlertTriangle size={13} strokeWidth={flagCount > 0 ? 2.5 : 2} />
+                    <AlertTriangle size={13} strokeWidth={flagCount > 0 ? 2.5 : 2} className="shrink-0" />
                 )}
             </button>
         </CustomTooltip>
     );
-    const starButton = (className: string) => (
+    const starButton = (
         <CustomTooltip content={enrollment.is_priority ? 'Remove priority' : 'Mark as priority'}>
             <button
+                type="button"
                 aria-label={enrollment.is_priority ? 'Remove priority' : 'Mark as priority'}
                 onClick={e => {
                     e.stopPropagation();
                     togglePriority(enrollment.id, !!enrollment.is_priority);
                 }}
-                className={`${iconBtnBase} ${enrollment.is_priority
-                    ? 'text-warning hover:bg-warning/10'
-                    : 'text-muted hover:text-warning hover:bg-surface-elevated'
-                } ${className}`}
+                onPointerDown={e => e.stopPropagation()}
+                className={enrollment.is_priority
+                    ? `${iconBtnBase} text-warning hover:bg-warning/10`
+                    : `${iconBtnCore} text-muted hover:text-warning hover:bg-surface-elevated w-8 ${
+                        showQuickMove
+                            ? 'lg:w-6 lg:opacity-100 lg:pointer-events-auto'
+                            : 'lg:w-0 lg:overflow-hidden lg:opacity-0 lg:pointer-events-none lg:group-hover:w-6 lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:w-6 lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto'
+                    }`
+                }
             >
-                <Star size={13} fill={enrollment.is_priority ? 'currentColor' : 'none'} />
+                <Star size={13} fill={enrollment.is_priority ? 'currentColor' : 'none'} className="shrink-0" />
             </button>
         </CustomTooltip>
     );
 
     // The usual next step, one click/tap away (Invite and Confirm open their dialog first)
     const nextStep = status === 'requested'
-        ? { label: 'Invite…', shortLabel: 'Invite', icon: <Send size={14} />, smallIcon: <Send size={13} />, target: 'invited' as const, tone: 'hover:text-status-invited hover:bg-info/10' }
+        ? { label: 'Invite…', shortLabel: 'Invite', icon: <Send size={14} />, smallIcon: <Send size={13} className="shrink-0" />, target: 'invited' as const, tone: 'hover:text-status-invited hover:bg-info/10' }
         : status === 'invited'
-            ? { label: 'Confirm…', shortLabel: 'Confirm', icon: <CheckCircle size={14} />, smallIcon: <CheckCircle size={13} />, target: 'confirmed' as const, tone: 'hover:text-status-confirmed hover:bg-success/10' }
+            ? { label: 'Confirm…', shortLabel: 'Confirm', icon: <CheckCircle size={14} />, smallIcon: <CheckCircle size={13} className="shrink-0" />, target: 'confirmed' as const, tone: 'hover:text-status-confirmed hover:bg-success/10' }
             : status === 'confirmed'
-                ? { label: 'Complete', shortLabel: 'Complete', icon: <GraduationCap size={14} />, smallIcon: <GraduationCap size={13} />, target: 'completed' as const, tone: 'hover:text-teal-600 dark:hover:text-teal-400 hover:bg-teal-500/10' }
+                ? { label: 'Complete', shortLabel: 'Complete', icon: <GraduationCap size={14} />, smallIcon: <GraduationCap size={13} className="shrink-0" />, target: 'completed' as const, tone: 'hover:text-teal-600 dark:hover:text-teal-400 hover:bg-teal-500/10' }
                 : null;
     const showTouchMenu = isMobile || !hasMouse;
     const getTouchMenuItems = (): MenuItem[] => {
@@ -552,6 +571,9 @@ const EnrollmentCardBody = function EnrollmentCardBody({
 
     const hasEmail = Boolean(enrollment.students?.email?.trim());
     const courseLabel = getCoursePill(enrollment);
+    const hasAreaBadge = Boolean(area && area !== 'inside' && areaBadgeInfo(area));
+    const hasEligibilityBadge = Boolean(eligibility?.eligibility && eligibilityBadgeInfo(eligibility.eligibility, eligibility.reason));
+    const hasBadges = completedCourses.length > 0 || !hasEmail || (hasEmail && emailOptedOut) || hasAreaBadge || hasEligibilityBadge;
 
     return (
         // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-noninteractive-element-interactions -- pointer shortcut to select card; keyboard selection uses the avatar checkbox inside
@@ -562,7 +584,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             // A group, not a button: the card holds buttons of its own, and the avatar selects it
             role="group"
             aria-label={fullName}
-            className={`group relative enrollment-card ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex items-start gap-2.5 p-2 md:p-2.5 rounded-lg md:rounded-xl border ${
+            className={`group relative enrollment-card @container ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-2 p-2.5 rounded-xl border ${
                 isOverlay
                     ? 'cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu'
                     : isMobile
@@ -580,318 +602,337 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             onTouchEnd={handleTouchEnd}
             onClick={handleClick}
         >
-            <div className="w-9 shrink-0 flex flex-col items-center gap-1.5">
-                {/* Avatar — initials, doubles as the selection checkbox; queue position sits on its corner */}
-                <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={isSelected}
-                    aria-label={`Select ${fullName}`}
-                    onClick={e => {
-                        e.stopPropagation();
-                        select(e);
-                    }}
-                    className={`relative w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-[13px] font-extrabold select-none transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 ${
-                        isSelected ? 'bg-brand-500 text-white border border-brand-500' : cfg.pillBg
-                    }`}
-                >
-                    {isSelected ? (
-                        <Check size={16} strokeWidth={3} />
-                    ) : (
-                        <>
-                            <span className="group-hover:opacity-0 transition-opacity">{initials}</span>
-                            <span className="absolute inset-0 m-auto w-4 h-4 rounded-sm border-2 border-current opacity-0 group-hover:opacity-60 transition-opacity" />
-                        </>
-                    )}
+            {/* Top section: Left rail (Avatar + queue/timer) & Main info (Name/Actions, Course, Badges) */}
+            <div className="flex items-start gap-2.5 min-w-0">
+                <div className="card-rail w-9 shrink-0 flex flex-col items-center gap-1">
+                    {/* Avatar — initials, doubles as the selection checkbox */}
+                    <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        aria-label={`Select ${fullName}`}
+                        onClick={e => {
+                            e.stopPropagation();
+                            select(e);
+                        }}
+                        onPointerDown={e => e.stopPropagation()}
+                        className={`card-avatar relative w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-[13px] font-extrabold select-none transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                            isSelected ? 'bg-brand-500 text-white border border-brand-500' : cfg.pillBg
+                        }`}
+                    >
+                        {isSelected ? (
+                            <Check size={16} strokeWidth={3} />
+                        ) : (
+                            <>
+                                <span className="group-hover:opacity-0 transition-opacity">{initials}</span>
+                                <span className="absolute inset-0 m-auto w-4 h-4 rounded-sm border-2 border-current opacity-0 group-hover:opacity-60 transition-opacity" />
+                            </>
+                        )}
+                    </button>
+
+                    {/* Queue position sits cleanly below the avatar so it never covers initials or crowds row text */}
                     {status === 'requested' && queuePosition !== undefined && (
                         <span
                             title={queueDetail ? `Position in queue: ${queueDetail}` : 'Position in queue for this course'}
-                            className="card-pill absolute -bottom-1.5 -right-2 px-1 min-w-[18px] h-[15px] inline-flex items-center justify-center text-[9.5px] leading-none font-extrabold font-mono rounded-md border-2 border-surface bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300"
+                            className="card-queue inline-flex items-center justify-center h-[17px] min-w-[26px] max-w-full px-1 rounded-md text-[10px] leading-none font-bold font-mono tabular-nums border border-violet-500/20 bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300"
                         >
                             #{queuePosition}
                         </span>
                     )}
-                </button>
 
-                {/* Invitation timer; an expired one invites the person again in one click */}
-                {status === 'invited' && enrollment.invited_at && (
-                    <InviteExpiryBadge
-                        enrollmentId={enrollment.id}
-                        status={status}
-                        fullName={fullName}
-                        invitedAt={enrollment.invited_at}
-                        responseDays={enrollment.response_days}
-                        onMoveStatus={isOverlay ? undefined : onMoveStatus}
-                    />
-                )}
-            </div>
+                    {/* Invitation timer; an expired one invites the person again in one click */}
+                    {status === 'invited' && enrollment.invited_at && (
+                        <InviteExpiryBadge
+                            enrollmentId={enrollment.id}
+                            status={status}
+                            fullName={fullName}
+                            invitedAt={enrollment.invited_at}
+                            responseDays={enrollment.response_days}
+                            onMoveStatus={isOverlay ? undefined : onMoveStatus}
+                        />
+                    )}
+                </div>
 
-            {/* A size container: in the narrow four-column layout the contact row drops its decorations
-                (@max-2xs) so the phone number fits */}
-            <div className="flex-1 min-w-0 @container">
-                {/* Row 1: Name & actions (clicking the name opens student details; avatar/card body selects) */}
-                <div className="flex items-center gap-1 min-w-0">
-                    <div className="min-w-0 flex-1 flex items-center">
-                        {onShowDetail && !isOverlay ? (
-                            <button
-                                type="button"
-                                onClick={e => { e.stopPropagation(); onShowDetail(enrollment); }}
-                                onPointerDown={e => e.stopPropagation()}
-                                onTouchStart={e => e.stopPropagation()}
-                                title={`${fullName} — open student details`}
-                                className="card-title min-w-0 max-w-full text-left font-bold text-primary text-[13px] md:text-sm leading-tight truncate hover:text-brand-600 dark:hover:text-brand-400 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 rounded-xs cursor-pointer"
-                            >
-                                {fullName}
-                            </button>
-                        ) : (
-                            <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13px] md:text-sm leading-tight truncate" title={fullName}>
-                                {fullName}
-                            </p>
-                        )}
-                    </div>
-
-                    <div className="card-actions-col flex items-center shrink-0 -my-1.5 lg:-my-1 -mr-1">
-                        {/* Desktop hover actions: soft gradient mask over top-right corner so long names fade gently */}
-                        <div className="hidden lg:flex items-center absolute top-0.5 right-0.5 z-10 pl-6 pr-0.5 py-0.5 rounded-r-xl bg-linear-to-l from-surface from-75% to-transparent opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto transition-opacity">
-                            <div className="flex items-center p-0.5 rounded-lg bg-surface/95 border border-border-subtle/80 shadow-xs">
-                                {onMoveStatus && nextStep && (
-                                    <CustomTooltip content={nextStep.label}>
-                                        <button
-                                            type="button"
-                                            aria-label={nextStep.label}
-                                            onClick={e => { e.stopPropagation(); onMoveStatus(enrollment.id, status, nextStep.target); }}
-                                            onPointerDown={e => e.stopPropagation()}
-                                            className={`${iconBtnBase} text-muted ${nextStep.tone}`}
-                                        >
-                                            {nextStep.smallIcon}
-                                        </button>
-                                    </CustomTooltip>
-                                )}
-
-                                {!enrollment.notes && (
-                                    <CustomTooltip content="Add note">
-                                        <button aria-label="Add Note" onClick={handleStartEditNote} className={iconBtn}>
-                                            <Pencil size={13} />
-                                        </button>
-                                    </CustomTooltip>
-                                )}
-
-                                {onMoveStatus && (
-                                    <CustomTooltip content={status === 'confirmed' ? 'Move status or change date' : 'Move status'}>
-                                        <button
-                                            ref={quickMoveBtnRef}
-                                            aria-label="Move status"
-                                            onClick={handleOpenQuickMove}
-                                            className={showQuickMove
-                                                ? `${iconBtnBase} text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-500/10`
-                                                : iconBtn}
-                                        >
-                                            <ArrowRightLeft size={13} />
-                                        </button>
-                                    </CustomTooltip>
-                                )}
-
-                                {/* In the toolbar it covers the indicators below */}
-                                {flagButton('')}
-                                {starButton('')}
-                            </div>
+                <div className="flex-1 min-w-0">
+                    {/* Row 1: Name & in-flow actions (locked height so hover never overlaps Row 2 or shifts vertically) */}
+                    <div className="flex items-center gap-1.5 min-h-[26px] min-w-0">
+                        <div className="min-w-0 flex-1 flex items-center">
+                            {onShowDetail && !isOverlay ? (
+                                <button
+                                    type="button"
+                                    onClick={e => { e.stopPropagation(); onShowDetail(enrollment); }}
+                                    onPointerDown={e => e.stopPropagation()}
+                                    onTouchStart={e => e.stopPropagation()}
+                                    title={`${fullName} — open student details`}
+                                    className="card-title min-w-0 max-w-full text-left font-bold text-primary text-[13.5px] md:text-sm leading-snug truncate hover:text-brand-600 dark:hover:text-brand-400 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 rounded-xs cursor-pointer"
+                                >
+                                    {fullName}
+                                </button>
+                            ) : (
+                                <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13.5px] md:text-sm leading-snug truncate" title={fullName}>
+                                    {fullName}
+                                </p>
+                            )}
                         </div>
 
-                        {/* Set flags and priority stay visible (hidden under the desktop toolbar on hover);
-                            on touch screens the star is always here */}
-                        {studentFlags.length > 0 && flagButton('lg:group-hover:invisible')}
-                        {starButton(enrollment.is_priority ? 'lg:group-hover:invisible' : 'lg:hidden')}
-
-                        {/* Touch screens: the less used actions in a menu (skipped on desktop mouse cards) */}
-                        {showTouchMenu && (
-                            <span ref={moreMenuRef} className="lg:hidden inline-flex">
-                                <StopCardEvents>
-                                    <Menu
-                                        label={`More actions for ${fullName}`}
-                                        items={getTouchMenuItems}
-                                        triggerClassName={iconBtn}
+                        <div
+                            className={`card-actions-col flex items-center shrink-0 h-8 lg:h-[26px] rounded-lg ring-1 ring-inset transition-colors ${
+                                showQuickMove
+                                    ? 'ring-transparent lg:bg-surface-elevated/95 lg:ring-border-subtle/80 lg:px-0.5 lg:shadow-2xs'
+                                    : 'ring-transparent lg:group-hover:bg-surface-elevated/95 lg:group-hover:ring-border-subtle/80 lg:group-hover:px-0.5 lg:group-hover:shadow-2xs lg:group-focus-within:bg-surface-elevated/95 lg:group-focus-within:ring-border-subtle/80 lg:group-focus-within:px-0.5 lg:group-focus-within:shadow-2xs'
+                            }`}
+                        >
+                            {onMoveStatus && nextStep && (
+                                <CustomTooltip content={nextStep.label}>
+                                    <button
+                                        type="button"
+                                        aria-label={nextStep.label}
+                                        onClick={e => { e.stopPropagation(); onMoveStatus(enrollment.id, status, nextStep.target); }}
+                                        onPointerDown={e => e.stopPropagation()}
+                                        className={`hidden lg:inline-flex ${desktopHoverBtnCore} text-muted ${nextStep.tone} ${desktopHoverReveal}`}
                                     >
-                                        <MoreHorizontal size={15} />
-                                    </Menu>
-                                </StopCardEvents>
-                            </span>
+                                        {nextStep.smallIcon}
+                                    </button>
+                                </CustomTooltip>
+                            )}
+
+                            {!enrollment.notes && (
+                                <CustomTooltip content="Add note">
+                                    <button
+                                        type="button"
+                                        aria-label="Add Note"
+                                        onClick={handleStartEditNote}
+                                        onPointerDown={e => e.stopPropagation()}
+                                        className={`hidden lg:inline-flex ${desktopHoverBtnCore} ${desktopHoverIconTone} ${desktopHoverReveal}`}
+                                    >
+                                        <Pencil size={13} className="shrink-0" />
+                                    </button>
+                                </CustomTooltip>
+                            )}
+
+                            {onMoveStatus && (
+                                <CustomTooltip content={status === 'confirmed' ? 'Move status or change date' : 'Move status'}>
+                                    <button
+                                        type="button"
+                                        ref={quickMoveBtnRef}
+                                        aria-label="Move status"
+                                        onClick={handleOpenQuickMove}
+                                        onPointerDown={e => e.stopPropagation()}
+                                        className={`hidden lg:inline-flex ${desktopHoverBtnCore} ${
+                                            showQuickMove
+                                                ? 'text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-500/10'
+                                                : desktopHoverIconTone
+                                        } ${desktopHoverReveal}`}
+                                    >
+                                        <ArrowRightLeft size={13} className="shrink-0" />
+                                    </button>
+                                </CustomTooltip>
+                            )}
+
+                            {flagButton}
+                            {starButton}
+
+                            {/* Touch screens: the less used actions in a menu (skipped on desktop mouse cards) */}
+                            {showTouchMenu && (
+                                <span ref={moreMenuRef} className="lg:hidden inline-flex">
+                                    <StopCardEvents>
+                                        <Menu
+                                            label={`More actions for ${fullName}`}
+                                            items={getTouchMenuItems}
+                                            triggerClassName={iconBtn}
+                                        >
+                                            <MoreHorizontal size={15} />
+                                        </Menu>
+                                    </StopCardEvents>
+                                </span>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Row 2: Course (coloured text) & session schedule */}
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+                        {/* Up to two lines: a long course name still shows its language */}
+                        <span
+                            title={courseLabel}
+                            className={`min-w-0 line-clamp-2 break-words text-xs font-semibold leading-snug ${cfg.color}`}
+                        >
+                            {courseLabel}
+                        </span>
+                        {scheduleTooltip && (
+                            <CustomTooltip content={scheduleTooltip}>
+                                <span className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-muted whitespace-nowrap tabular-nums" data-testid="card-schedule">
+                                    {scheduleNote ? <><Clock size={10} />{scheduleNote}</> : <MapPin size={10} aria-label="Place set" />}
+                                </span>
+                            </CustomTooltip>
                         )}
                     </div>
-                </div>
 
-                {/* Row 2: Course (coloured text), schedule, completed-courses & email warning badges */}
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
-                    {/* Up to two lines: a long course name still shows its language */}
-                    <span
-                        title={courseLabel}
-                        className={`min-w-0 line-clamp-2 break-words text-xs font-semibold ${cfg.color}`}
-                    >
-                        {courseLabel}
-                    </span>
-                    {scheduleTooltip && (
-                        <CustomTooltip content={scheduleTooltip}>
-                            <span className="inline-flex items-center gap-1 shrink-0 text-xs font-medium text-muted whitespace-nowrap tabular-nums" data-testid="card-schedule">
-                                {scheduleNote ? <><Clock size={10} />{scheduleNote}</> : <MapPin size={10} aria-label="Place set" />}
-                            </span>
-                        </CustomTooltip>
+                    {/* Row 2b: Status & warning pills — uniform height, dedicated strip, never covered on hover */}
+                    {hasBadges && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1 empty:hidden">
+                            {completedCourses.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); setShowCompleted(true); }}
+                                    onPointerDown={e => e.stopPropagation()}
+                                    title={`Completed ${completedCourses.length} course${completedCourses.length > 1 ? 's' : ''}. Click to view.`}
+                                    className="card-pill hit-area inline-flex items-center justify-center gap-1 h-5 px-1.5 text-[10.5px] leading-none font-semibold tabular-nums rounded-md text-status-requested bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 cursor-pointer shrink-0 transition-colors"
+                                >
+                                    <Award size={10} strokeWidth={2.5} className="shrink-0" />
+                                    {completedCourses.length}
+                                </button>
+                            )}
+                            {!hasEmail && (
+                                <span
+                                    className="card-pill inline-flex items-center gap-1 h-5 px-1.5 rounded-md bg-warning/15 text-status-requested border border-warning/25 text-[10.5px] leading-none font-semibold whitespace-nowrap shrink-0"
+                                    title="No email address on file — skipped by email actions"
+                                >
+                                    <AlertCircle size={10} className="shrink-0" /> No email
+                                </span>
+                            )}
+                            {hasEmail && emailOptedOut && (
+                                <span
+                                    className="card-pill inline-flex items-center gap-1 h-5 px-1.5 rounded-md bg-danger/12 text-status-rejected border border-danger/20 text-[10.5px] leading-none font-semibold whitespace-nowrap shrink-0"
+                                    title="Unsubscribed from emails — skipped automatically"
+                                >
+                                    <MailX size={10} className="shrink-0" /> Unsub
+                                </span>
+                            )}
+                            <AreaBadge area={area} variant="card" />
+                            <EligibilityBadge eligibility={eligibility?.eligibility} reason={eligibility?.reason} variant="card" />
+                        </div>
                     )}
-                    {completedCourses.length > 0 && (
-                        <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); setShowCompleted(true); }}
-                            title={`Completed ${completedCourses.length} course${completedCourses.length > 1 ? 's' : ''}. Click to view.`}
-                            className="card-pill inline-flex items-center justify-center gap-0.5 h-6 min-w-6 -my-[3px] px-1.5 text-xs leading-none font-bold rounded-md text-status-requested bg-amber-500/10 hover:bg-amber-500/20 cursor-pointer shrink-0 transition-colors"
-                        >
-                            <Award size={10} strokeWidth={2.5} className="shrink-0" />
-                            {completedCourses.length}
-                        </button>
-                    )}
-                    {!hasEmail && (
-                        <span
-                            className="card-pill inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-warning/15 text-status-requested text-[10px] leading-none font-bold shrink-0"
-                            title="No email address on file — skipped by email actions"
-                        >
-                            <AlertCircle size={10} className="shrink-0" /> No email
-                        </span>
-                    )}
-                    {hasEmail && emailOptedOut && (
-                        <span
-                            className="card-pill inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-danger/10 text-status-rejected text-[10px] leading-none font-bold shrink-0"
-                            title="Unsubscribed from emails — skipped automatically"
-                        >
-                            <MailX size={10} className="shrink-0" /> Unsub
-                        </span>
-                    )}
-                    <AreaBadge area={area} variant="card" />
-                    <EligibilityBadge eligibility={eligibility?.eligibility} reason={eligibility?.reason} variant="card" />
                 </div>
+            </div>
 
-                {/* Row 3: Contacts & date; in a narrow card the date wraps under the phone rather than cutting it off */}
-                <div className="card-contact mt-1.5 flex flex-wrap items-center gap-x-0.5 gap-y-1.5 text-xs min-w-0">
-                    {enrollment.students?.phone && (() => {
-                        const rawPhone = enrollment.students.phone;
-                        const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
-                        const hasWaTemplate = status === 'confirmed' || status === 'invited';
-                        const telUrl = formatPhoneForCall(rawPhone);
-                        const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-                            e.stopPropagation();
-                            if (!hasWaTemplate) return;
-                            const waTemplateText = status === 'confirmed'
-                                ? formatWhatsAppReminderMessage({
-                                    courseName: courseLabel,
-                                    date: enrollment.confirmed_date || enrollment.invited_date,
-                                    session,
-                                })
-                                : formatWhatsAppInviteMessage({
-                                    courseName: courseLabel,
-                                    dates: enrollment.invited_dates?.length
-                                        ? enrollment.invited_dates
-                                        : enrollment.invited_date ? [enrollment.invited_date] : [],
-                                    sessions: session ? [session] : null,
-                                    responseDays: enrollment.response_days,
-                                    isFollowUp: true,
-                                });
-                            if (!waTemplateText) return;
-                            const templatedUrl = formatWhatsAppUrlWithText(rawPhone, waTemplateText);
-                            if (templatedUrl) {
-                                e.preventDefault();
-                                window.open(templatedUrl, '_blank', 'noopener,noreferrer');
-                            }
-                        };
-                        return (
-                            <>
-                                {telUrl ? (
+            {/* Footer row: Full-width contacts & stage date */}
+            <div className="card-contact flex flex-wrap items-center gap-x-1 gap-y-1 pt-1.5 border-t border-border-subtle/50 text-xs min-w-0">
+                {enrollment.students?.phone && (() => {
+                    const rawPhone = enrollment.students.phone;
+                    const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
+                    const hasWaTemplate = status === 'confirmed' || status === 'invited';
+                    const telUrl = formatPhoneForCall(rawPhone);
+                    const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+                        e.stopPropagation();
+                        if (!hasWaTemplate) return;
+                        const waTemplateText = status === 'confirmed'
+                            ? formatWhatsAppReminderMessage({
+                                courseName: courseLabel,
+                                date: enrollment.confirmed_date || enrollment.invited_date,
+                                session,
+                            })
+                            : formatWhatsAppInviteMessage({
+                                courseName: courseLabel,
+                                dates: enrollment.invited_dates?.length
+                                    ? enrollment.invited_dates
+                                    : enrollment.invited_date ? [enrollment.invited_date] : [],
+                                sessions: session ? [session] : null,
+                                responseDays: enrollment.response_days,
+                                isFollowUp: true,
+                            });
+                        if (!waTemplateText) return;
+                        const templatedUrl = formatWhatsAppUrlWithText(rawPhone, waTemplateText);
+                        if (templatedUrl) {
+                            e.preventDefault();
+                            window.open(templatedUrl, '_blank', 'noopener,noreferrer');
+                        }
+                    };
+                    return (
+                        <>
+                            {telUrl ? (
+                                <a
+                                    href={telUrl}
+                                    onClick={e => {
+                                        e.stopPropagation();
+                                        // A computer has nothing to call with: the number is copied instead
+                                        if (copiesContact) {
+                                            e.preventDefault();
+                                            copyPhone(formatPhoneDisplay(rawPhone));
+                                        }
+                                    }}
+                                    onPointerDown={e => e.stopPropagation()}
+                                    onTouchStart={e => e.stopPropagation()}
+                                    className={`flex items-center gap-1.5 min-w-0 h-6 font-medium tabular-nums hover:underline transition-colors mr-0.5 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
+                                    title={copiesContact ? 'Click to copy the number' : 'Click to call'}
+                                >
+                                    <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
+                                    <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
+                                </a>
+                            ) : (
+                                <span className="flex items-center gap-1.5 min-w-0 h-6 tabular-nums text-primary mr-0.5" title={rawPhone}>
+                                    <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
+                                    <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
+                                </span>
+                            )}
+                            {baseWaUrl && (
+                                <CustomTooltip content={hasWaTemplate ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
                                     <a
-                                        href={telUrl}
-                                        onClick={e => {
-                                            e.stopPropagation();
-                                            // A computer has nothing to call with: the number is copied instead
-                                            if (copiesContact) {
-                                                e.preventDefault();
-                                                copyPhone(formatPhoneDisplay(rawPhone));
-                                            }
-                                        }}
+                                        href={baseWaUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={handleWhatsAppClick}
                                         onPointerDown={e => e.stopPropagation()}
                                         onTouchStart={e => e.stopPropagation()}
-                                        className={`flex items-center gap-1 min-w-0 h-6 -my-1 font-medium tabular-nums hover:underline transition-colors mr-1 @max-2xs:mr-0 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
-                                        title={copiesContact ? 'Click to copy the number' : 'Click to call'}
+                                        className={`${contactBtn} text-status-confirmed hover:bg-emerald-500/15`}
+                                        aria-label="Chat on WhatsApp"
                                     >
-                                        <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                        <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
+                                        <MessageSquare size={13} />
                                     </a>
-                                ) : (
-                                    <span className="flex items-center gap-1 min-w-0 tabular-nums text-primary mr-1 @max-2xs:mr-0" title={rawPhone}>
-                                        <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                        <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
-                                    </span>
-                                )}
-                                {baseWaUrl && (
-                                    <CustomTooltip content={hasWaTemplate ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
-                                        <a
-                                            href={baseWaUrl}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            onClick={handleWhatsAppClick}
-                                            onPointerDown={e => e.stopPropagation()}
-                                            onTouchStart={e => e.stopPropagation()}
-                                            className={`${contactBtn} text-status-confirmed hover:bg-emerald-500/15`}
-                                            aria-label="Chat on WhatsApp"
-                                        >
-                                            <MessageSquare size={13} />
-                                        </a>
-                                    </CustomTooltip>
-                                )}
-                            </>
-                        );
-                    })()}
+                                </CustomTooltip>
+                            )}
+                        </>
+                    );
+                })()}
 
-                    {enrollment.students?.email && (
-                        <CustomTooltip content={emailCopied ? 'Copied!' : copiesContact ? `${enrollment.students.email} (click to copy)` : enrollment.students.email}>
-                            <a
-                                href={`mailto:${enrollment.students.email}`}
-                                onClick={e => {
-                                    e.stopPropagation();
-                                    if (copiesContact) {
-                                        e.preventDefault();
-                                        copyEmail(enrollment.students!.email!);
-                                    }
-                                }}
-                                onPointerDown={e => e.stopPropagation()}
-                                onTouchStart={e => e.stopPropagation()}
-                                className={`${contactBtn} ${emailCopied ? 'text-status-confirmed bg-success/10' : 'text-primary/60 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-surface-elevated'}`}
-                                aria-label={copiesContact ? `Copy email ${enrollment.students.email}` : `Send email to ${enrollment.students.email}`}
-                            >
-                                {emailCopied ? <Check size={13} strokeWidth={2.5} /> : <Mail size={13} />}
-                            </a>
-                        </CustomTooltip>
-                    )}
-
-                    {/* Stage date — the most relevant date for the current status; all dates in the tooltip */}
-                    <CustomTooltip content={dateTooltip}>
-                        <span className="card-info ml-auto pl-1 text-xs text-muted whitespace-nowrap tabular-nums shrink-0 flex items-center gap-1">
-                            {stageDate}
-                        </span>
-                    </CustomTooltip>
-                </div>
-
-                {/* Row 4: Note (only when present) — one line; hover shows the whole text */}
-                {enrollment.notes && !isEditingNote && (
-                    <CustomTooltip content={<><span className="italic">{enrollment.notes}</span>{'\n'}<span className="text-xs text-primary/50">Click to edit</span></>}>
-                        <button
-                            onClick={handleStartEditNote}
-                            className="card-note mt-1.5 w-full flex items-center gap-1 text-xs text-status-requested bg-amber-500/10 hover:bg-amber-500/20 px-1.5 py-0.5 rounded-sm italic transition-colors text-left cursor-pointer min-w-0"
+                {enrollment.students?.email && (
+                    <CustomTooltip content={emailCopied ? 'Copied!' : copiesContact ? `${enrollment.students.email} (click to copy)` : enrollment.students.email}>
+                        <a
+                            href={`mailto:${enrollment.students.email}`}
+                            onClick={e => {
+                                e.stopPropagation();
+                                if (copiesContact) {
+                                    e.preventDefault();
+                                    copyEmail(enrollment.students!.email!);
+                                }
+                            }}
+                            onPointerDown={e => e.stopPropagation()}
+                            onTouchStart={e => e.stopPropagation()}
+                            className={`${contactBtn} ${emailCopied ? 'text-status-confirmed bg-success/10' : 'text-primary/60 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-surface-elevated'}`}
+                            aria-label={copiesContact ? `Copy email ${enrollment.students.email}` : `Send email to ${enrollment.students.email}`}
                         >
-                            <Pencil size={10} className="shrink-0 text-status-requested" />
-                            <span className="truncate">{enrollment.notes}</span>
-                        </button>
+                            {emailCopied ? <Check size={13} strokeWidth={2.5} /> : <Mail size={13} />}
+                        </a>
                     </CustomTooltip>
                 )}
 
-            {/* Inline Quick Note Editor */}
+                {/* Stage date — the most relevant date for the current status; all dates in the tooltip */}
+                <CustomTooltip content={dateTooltip}>
+                    <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0 flex items-center gap-1">
+                        {stageDate}
+                    </span>
+                </CustomTooltip>
+            </div>
+
+            {/* Full-width Note strip (wraps cleanly up to 2 lines; hover shows full text) */}
+            {enrollment.notes && !isEditingNote && (
+                <CustomTooltip content={<><span className="whitespace-pre-wrap">{enrollment.notes}</span>{'\n'}<span className="text-xs text-primary/50">Click to edit</span></>}>
+                    <button
+                        type="button"
+                        onClick={handleStartEditNote}
+                        onPointerDown={e => e.stopPropagation()}
+                        className="card-note group/note w-full flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/18 border border-amber-500/20 hover:border-amber-500/35 text-xs leading-snug text-status-requested transition-colors text-left cursor-pointer min-w-0"
+                    >
+                        <Pencil size={11} className="shrink-0 mt-[2.5px] opacity-80 group-hover/note:opacity-100 text-status-requested" />
+                        <span className="min-w-0 flex-1 line-clamp-3 break-words">{enrollment.notes}</span>
+                    </button>
+                </CustomTooltip>
+            )}
+
+            {/* Full-width Inline Quick Note Editor */}
             {isEditingNote && (
                 // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- event-bubbling barrier so clicks inside the editor do not select the card
                 <div
-                    className="mt-2 p-2.5 rounded-xl bg-surface-elevated border border-amber-500/40 shadow-card animate-fadeIn cursor-default select-text"
+                    className="p-2.5 rounded-xl bg-surface-elevated border border-amber-500/40 shadow-card animate-fadeIn cursor-default select-text"
                     onClick={e => e.stopPropagation()}
                     onPointerDown={e => e.stopPropagation()}
                 >
@@ -932,7 +973,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 </div>
             )}
 
-            {/* Pending Completion Approval Highlight (clickable to open Pending Approvals modal) */}
+            {/* Full-width Pending Completion Approval Highlight (clickable to open Pending Approvals modal) */}
             {enrollment.completion_request_status === 'pending' && (
                 onOpenApprovals && !isOverlay ? (
                     <button
@@ -941,7 +982,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         onPointerDown={e => e.stopPropagation()}
                         onTouchStart={e => e.stopPropagation()}
                         title="Review pending completion approvals"
-                        className="mt-1.5 w-full flex items-center gap-1.5 px-1.5 py-1 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 rounded-md text-status-requested text-xs font-semibold shadow-2xs transition-colors text-left cursor-pointer"
+                        className="w-full flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 rounded-lg text-status-requested text-xs font-semibold shadow-2xs transition-colors text-left cursor-pointer"
                     >
                         <Clock size={11} className="shrink-0" />
                         <span className="truncate">
@@ -950,7 +991,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         </span>
                     </button>
                 ) : (
-                    <div className="mt-1.5 flex items-center gap-1.5 px-1.5 py-1 bg-amber-500/15 border border-amber-500/40 rounded-md text-status-requested text-xs font-semibold shadow-2xs">
+                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-500/15 border border-amber-500/40 rounded-lg text-status-requested text-xs font-semibold shadow-2xs">
                         <Clock size={11} className="shrink-0" />
                         <span className="truncate">
                             Completion requested for <strong>{formatDisplayDate(enrollment.pending_completion_date)}</strong>
@@ -959,8 +1000,6 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     </div>
                 )
             )}
-
-            </div>
 
             {/* Completed Courses dialog */}
             {completedMount.mounted && (
