@@ -11,6 +11,7 @@ import { sessionForEnrollment, type CourseSession } from '../../lib/courseSessio
 import { CustomTooltip } from '../ui/Tooltip';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { useCardsAnimation } from '../../hooks/useListAnimation';
+import { useIsCompactDensity } from '../../hooks/useDensity';
 import { safeMeasureElement } from '../../hooks/usePageVirtualizer';
 import { todayISO } from '../../lib/dateUtils';
 import { normalizeEmail } from '../../lib/emailOptOut';
@@ -50,17 +51,23 @@ function StatusColumnVirtualList({
     renderCard: (enrollment: EnrollmentRow) => React.ReactNode;
     fallbackRender: () => React.ReactNode;
 }) {
+    const isCompact = useIsCompactDensity();
     // @tanstack/react-virtual intentionally returns non-memoizable imperative getters
     // eslint-disable-next-line react-hooks/incompatible-library
     const rowVirtualizer = useVirtualizer({
         count: virtualRows.length,
         getScrollElement: () => scrollContainerRef.current,
-        estimateSize: (index) => (virtualRows[index]?.kind === 'header' ? 34 : 122),
+        estimateSize: (index) => (virtualRows[index]?.kind === 'header' ? (isCompact ? 28 : 34) : (isCompact ? 68 : 96)),
         getItemKey: (index) => virtualRows[index]?.key ?? index,
         measureElement: safeMeasureElement,
         overscan: 4,
-        gap: 6,
+        gap: isCompact ? 4 : 8,
     });
+
+    // Re-measure cached item heights whenever comfortable/compact density changes
+    useEffect(() => {
+        rowVirtualizer.measure();
+    }, [isCompact, rowVirtualizer]);
 
     const vItems = rowVirtualizer.getVirtualItems();
     if (vItems.length === 0) {
@@ -925,7 +932,7 @@ const StatusColumn = function StatusColumn({
             <div className="flex-1 min-h-0 relative" style={{ minHeight: 0 }}>
                 <div
                     ref={cardsRef}
-                    className={`status-column-cards p-2 overflow-y-auto space-y-1.5 bg-transparent md:bg-surface overscroll-y-contain touch-pan-y ${hasSelection ? 'pb-24' : ''}`}
+                    className={`status-column-cards p-2 overflow-y-auto space-y-2 bg-transparent md:bg-surface overscroll-y-contain touch-pan-y ${hasSelection ? 'pb-24' : ''}`}
                     style={{ height: '100%' }}
                     onScroll={handleScroll}
                 >

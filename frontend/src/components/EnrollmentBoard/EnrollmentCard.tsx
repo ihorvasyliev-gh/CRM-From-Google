@@ -90,21 +90,21 @@ function getRelativeTime(isoDate: string): string {
     return `${Math.floor(months / 12)}y ago`;
 }
 
-// Shared class strings for the compact card layout. Buttons are finger-sized on touch screens.
-const iconBtnCore = 'h-8 lg:h-6 inline-flex items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
-const iconBtnBase = `w-8 lg:w-6 ${iconBtnCore}`;
+// Shared class strings for the card layout. Buttons stay finger-sized on touch screens and follow --card-btn-size on desktop (24px comfortable / 20px compact).
+const iconBtnCore = 'h-8 lg:h-[var(--card-btn-size)] inline-flex items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
+const iconBtnBase = `w-8 lg:w-[var(--card-btn-size)] ${iconBtnCore}`;
 const iconBtn = `${iconBtnBase} text-muted hover:text-brand-500 hover:bg-surface-elevated`;
-const desktopHoverBtnCore = 'h-6 items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
+const desktopHoverBtnCore = 'h-[var(--card-btn-size)] items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
 const desktopHoverIconTone = 'text-muted hover:text-brand-500 hover:bg-surface-elevated';
-// Contact action buttons (WhatsApp, email) in the compact contact row
-const contactBtn = 'hit-area w-5 h-5 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
+// Contact action buttons (WhatsApp, email) in the contact row
+const contactBtn = 'card-contact-btn hit-area w-5 h-5 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
 // Left out of the contact row only when the card body is very narrow (<225px) so phone + date stay on one line
 const narrowHidden = '@max-[225px]:hidden';
 
 /** The invitation timer under the avatar: as narrow as the avatar allows */
 const timerChip = 'card-timer inline-flex items-center justify-center h-4 px-1 rounded-md text-[10px] leading-none font-bold whitespace-nowrap tabular-nums';
 // The flag as a count ("⚠ 2"): a red chip in a button as tall as the icon buttons
-const flagCountBtn = 'group/flag h-8 lg:h-6 min-w-8 lg:min-w-6 inline-flex items-center justify-center rounded-md shrink-0 cursor-pointer';
+const flagCountBtn = 'group/flag h-8 lg:h-[var(--card-btn-size)] min-w-8 lg:min-w-[var(--card-btn-size)] inline-flex items-center justify-center rounded-md shrink-0 cursor-pointer';
 const flagCountChip = 'inline-flex items-center gap-0.5 h-5 px-1.5 rounded-md bg-red-600 group-hover/flag:bg-red-700 text-white text-xs leading-none font-extrabold tabular-nums shadow-xs transition-colors';
 
 /** From this many flags (failed or missed courses) the card is marked red, not just the orange "!". */
@@ -488,8 +488,8 @@ const EnrollmentCardBody = function EnrollmentCardBody({
         ? `⚠ Flagged ${flagCount === 1 ? 'once' : `${flagCount} times`} (failed or didn't attend):\n${studentFlags.map(f => `${f.courses?.name || 'Unknown'}${f.comment ? ` — ${f.comment}` : ''}`).join('\n')}`
         : 'Flag student (e.g. failed a course)';
     const desktopHoverReveal = showQuickMove
-        ? 'w-6 opacity-100 pointer-events-auto'
-        : 'w-0 overflow-hidden opacity-0 pointer-events-none group-hover:w-6 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-6 group-focus-within:opacity-100 group-focus-within:pointer-events-auto';
+        ? 'w-[var(--card-btn-size)] opacity-100 pointer-events-auto'
+        : 'w-0 overflow-hidden opacity-0 pointer-events-none group-hover:w-[var(--card-btn-size)] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-[var(--card-btn-size)] group-focus-within:opacity-100 group-focus-within:pointer-events-auto';
 
     const flagButton = (
         <CustomTooltip content={flagTooltip}>
@@ -530,8 +530,8 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     ? `${iconBtnBase} text-warning hover:bg-warning/10`
                     : `${iconBtnCore} text-muted hover:text-warning hover:bg-surface-elevated w-8 ${
                         showQuickMove
-                            ? 'lg:w-6 lg:opacity-100 lg:pointer-events-auto'
-                            : 'lg:w-0 lg:overflow-hidden lg:opacity-0 lg:pointer-events-none lg:group-hover:w-6 lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:w-6 lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto'
+                            ? 'lg:w-[var(--card-btn-size)] lg:opacity-100 lg:pointer-events-auto'
+                            : 'lg:w-0 lg:overflow-hidden lg:opacity-0 lg:pointer-events-none lg:group-hover:w-[var(--card-btn-size)] lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:w-[var(--card-btn-size)] lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto'
                     }`
                 }
             >
@@ -580,7 +580,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             // A group, not a button: the card holds buttons of its own, and the avatar selects it
             role="group"
             aria-label={fullName}
-            className={`group relative enrollment-card ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-1.5 p-2 rounded-lg md:rounded-xl border ${
+            className={`group relative enrollment-card ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-2 p-2.5 rounded-xl border ${
                 isOverlay
                     ? 'cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu'
                     : isMobile
@@ -599,7 +599,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             onClick={handleClick}
         >
             {/* Top block: Left rail (Avatar + queue/timer) & Right column (Name/Actions, Course+Badges, Contacts+Date) */}
-            <div className="flex items-start gap-2.5 min-w-0">
+            <div className="card-top flex items-start gap-2.5 min-w-0">
                 <div className="card-rail w-9 shrink-0 flex flex-col items-center gap-1">
                     {/* Avatar — initials, doubles as the selection checkbox */}
                     <button
@@ -649,10 +649,10 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     )}
                 </div>
 
-                {/* A size container: in narrow 4-column boards the contact row drops decorative icons (@max-2xs) so phone + date stay on one line */}
+                {/* A size container: in narrow 4-column boards the contact row drops decorative icons so phone + date stay on one line */}
                 <div className="flex-1 min-w-0 @container">
                     {/* Row 1: Name & in-flow actions (locked height so hover never overlaps Row 2 or shifts vertically) */}
-                    <div className="flex items-center gap-1 min-h-6 min-w-0">
+                    <div className="card-row-top flex items-center gap-1 min-h-6 lg:min-h-[var(--card-btn-size)] min-w-0">
                         <div className="min-w-0 flex-1 flex items-center">
                             {onShowDetail && !isOverlay ? (
                                 <button
@@ -661,19 +661,19 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                     onPointerDown={e => e.stopPropagation()}
                                     onTouchStart={e => e.stopPropagation()}
                                     title={`${fullName} — open student details`}
-                                    className="card-title min-w-0 max-w-full text-left font-bold text-primary text-[13px] md:text-sm leading-tight truncate hover:text-brand-600 dark:hover:text-brand-400 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 rounded-xs cursor-pointer"
+                                    className="card-title min-w-0 max-w-full text-left font-bold text-primary text-[13.5px] md:text-sm leading-tight truncate hover:text-brand-600 dark:hover:text-brand-400 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 rounded-xs cursor-pointer"
                                 >
                                     {fullName}
                                 </button>
                             ) : (
-                                <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13px] md:text-sm leading-tight truncate" title={fullName}>
+                                <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13.5px] md:text-sm leading-tight truncate" title={fullName}>
                                     {fullName}
                                 </p>
                             )}
                         </div>
 
                         <div
-                            className={`card-actions-col flex items-center shrink-0 h-8 lg:h-6 rounded-lg ring-1 ring-inset transition-colors -my-1 lg:my-0 ${
+                            className={`card-actions-col flex items-center shrink-0 h-8 lg:h-[var(--card-btn-size)] rounded-lg ring-1 ring-inset transition-colors -my-1 lg:my-0 ${
                                 showQuickMove
                                     ? 'ring-transparent lg:bg-surface-elevated/95 lg:ring-border-subtle/80 lg:px-0.5 lg:shadow-2xs'
                                     : 'ring-transparent lg:group-hover:bg-surface-elevated/95 lg:group-hover:ring-border-subtle/80 lg:group-hover:px-0.5 lg:group-hover:shadow-2xs lg:group-focus-within:bg-surface-elevated/95 lg:group-focus-within:ring-border-subtle/80 lg:group-focus-within:px-0.5 lg:group-focus-within:shadow-2xs'
@@ -747,17 +747,17 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     </div>
 
                     {/* Row 2: Course (coloured text), schedule & uniform inline status pills (wraps cleanly, never covered by Row 1 actions) */}
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
+                    <div className="card-meta mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
                         {/* Up to two lines: a long course name still shows its language */}
                         <span
                             title={courseLabel}
-                            className={`min-w-0 line-clamp-2 break-words text-xs font-semibold leading-tight ${cfg.color}`}
+                            className={`card-course min-w-0 line-clamp-2 break-words text-xs font-semibold leading-tight ${cfg.color}`}
                         >
                             {courseLabel}
                         </span>
                         {scheduleTooltip && (
                             <CustomTooltip content={scheduleTooltip}>
-                                <span className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-muted whitespace-nowrap tabular-nums" data-testid="card-schedule">
+                                <span className="card-schedule inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-muted whitespace-nowrap tabular-nums" data-testid="card-schedule">
                                     {scheduleNote ? <><Clock size={10} />{scheduleNote}</> : <MapPin size={10} aria-label="Place set" />}
                                 </span>
                             </CustomTooltip>
@@ -795,7 +795,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     </div>
 
                     {/* Row 3: Contacts & stage date */}
-                    <div className="card-contact mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs min-w-0">
+                    <div className="card-contact mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs min-w-0">
                         {enrollment.students?.phone && (() => {
                             const rawPhone = enrollment.students.phone;
                             const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
@@ -841,14 +841,14 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                             }}
                                             onPointerDown={e => e.stopPropagation()}
                                             onTouchStart={e => e.stopPropagation()}
-                                            className={`hit-area flex items-center gap-1 min-w-0 h-5 font-medium tabular-nums hover:underline transition-colors mr-0.5 @max-2xs:mr-0 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
+                                            className={`card-phone hit-area flex items-center gap-1 min-w-0 h-5 font-medium tabular-nums hover:underline transition-colors mr-0.5 @max-2xs:mr-0 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
                                             title={copiesContact ? 'Click to copy the number' : 'Click to call'}
                                         >
                                             <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
                                             <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
                                         </a>
                                     ) : (
-                                        <span className="flex items-center gap-1 min-w-0 h-5 tabular-nums text-primary mr-0.5 @max-2xs:mr-0" title={rawPhone}>
+                                        <span className="card-phone flex items-center gap-1 min-w-0 h-5 tabular-nums text-primary mr-0.5 @max-2xs:mr-0" title={rawPhone}>
                                             <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
                                             <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
                                         </span>
@@ -904,17 +904,17 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 </div>
             </div>
 
-            {/* Full-width Note strip (wraps cleanly up to 3 lines; hover shows full text) */}
+            {/* Full-width Note strip (3 lines in comfortable, 1 crisp line in compact; hover shows full text) */}
             {enrollment.notes && !isEditingNote && (
                 <CustomTooltip content={<><span className="whitespace-pre-wrap">{enrollment.notes}</span>{'\n'}<span className="text-xs text-primary/50">Click to edit</span></>}>
                     <button
                         type="button"
                         onClick={handleStartEditNote}
                         onPointerDown={e => e.stopPropagation()}
-                        className="card-note group/note w-full flex items-start gap-1.5 px-2 py-1 rounded-md bg-amber-500/10 hover:bg-amber-500/18 border border-amber-500/20 hover:border-amber-500/35 text-[11.5px] leading-snug text-status-requested transition-colors text-left cursor-pointer min-w-0"
+                        className="card-note group/note w-full flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/18 border border-amber-500/20 hover:border-amber-500/35 text-xs leading-snug text-status-requested transition-colors text-left cursor-pointer min-w-0"
                     >
-                        <Pencil size={10.5} className="shrink-0 mt-[2.5px] opacity-80 group-hover/note:opacity-100 text-status-requested" />
-                        <span className="min-w-0 flex-1 line-clamp-3 break-words">{enrollment.notes}</span>
+                        <Pencil size={11} className="shrink-0 mt-[2.5px] opacity-80 group-hover/note:opacity-100 text-status-requested" />
+                        <span className="card-note-text min-w-0 flex-1 line-clamp-3 break-words">{enrollment.notes}</span>
                     </button>
                 </CustomTooltip>
             )}
