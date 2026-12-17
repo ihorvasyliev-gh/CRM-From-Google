@@ -16,6 +16,7 @@ import { courseDateKey, sessionForEnrollment, sessionHasSchedule, sessionToRow }
 import { useSentReminders } from '../lib/reminders';
 import { triggerBoardUndo } from '../lib/statusUndo';
 import { useStudentFlags } from '../hooks/useStudentFlags';
+import { useStudentAreas } from '../hooks/useStudentAreas';
 import { cleanVariant, fullName, getCoursePill, isEnrollmentStatus, PIPELINE_STATUSES, SECONDARY_STATUSES, Student, type EnrollmentStatus } from '../lib/types';
 import { formatDayDateShort, todayISO } from '../lib/dateUtils';
 import { STATUS_CONFIG } from '../lib/statusConfig';
@@ -34,6 +35,7 @@ import ConfirmDateModal from './EnrollmentBoard/ConfirmDateModal';
 import EditNoteModal from './EnrollmentBoard/EditNoteModal';
 import StudentFlagModal from './EnrollmentBoard/StudentFlagModal';
 import SessionManagerModal from './EnrollmentBoard/SessionManagerModal';
+import { outsideInviteQuestion, type OutsideInviteQuestion } from './EnrollmentBoard/dialogPeople';
 import ConfirmDialog from './ConfirmDialog';
 import Modal from './ui/Modal';
 
@@ -174,9 +176,34 @@ export default function EnrollmentBoard({
     const inviteFlowRef = useRef<ReturnType<typeof useInviteFlow> | null>(null);
     const enrollmentsRef = useRef<EnrollmentRow[]>([]);
 
+    // Who lives outside Cork City (migration 115): marked on the cards, filterable, and asked
+    // about before a bulk invite
+    const studentAreas = useStudentAreas();
+    const studentAreasRef = useRef(studentAreas);
+    useEffect(() => {
+        studentAreasRef.current = studentAreas;
+    }, [studentAreas]);
+    const [outsideInvite, setOutsideInvite] = useState<{ ids: string[]; bulk: boolean; question: OutsideInviteQuestion } | null>(null);
+    const shownOutsideInvite = useLastPresent(outsideInvite);
+
     const openInviteModalProxy = useCallback((ids: string[], bulk: boolean) => {
+        // Only bulk invites are asked about: one card is invited knowingly
+        const question = bulk ? outsideInviteQuestion(ids, enrollmentsRef.current, studentAreasRef.current) : null;
+        if (question) {
+            setOutsideInvite({ ids, bulk, question });
+            return;
+        }
         inviteFlowRef.current?.openInviteModal(ids, bulk);
     }, []);
+
+    /** After the "outside Cork City" question: invite everyone, or everyone but them. */
+    const continueOutsideInvite = useCallback((withOutside: boolean) => {
+        const pending = outsideInvite;
+        setOutsideInvite(null);
+        if (!pending) return;
+        const ids = withOutside ? pending.ids : pending.question.withoutIds;
+        if (ids.length > 0) inviteFlowRef.current?.openInviteModal(ids, pending.bulk);
+    }, [outsideInvite]);
 
     const openConfirmModal = useCallback((ids: string[], defDate: string, bulk: boolean) => {
         const people = enrollmentsRef.current.filter(e => ids.includes(e.id));
@@ -258,6 +285,8 @@ export default function EnrollmentBoard({
         setHasNoteOnly,
         emailFilter,
         setEmailFilter,
+        areaFilter,
+        setAreaFilter,
         sortOrder,
         setSortOrder,
         shownFilters,
@@ -285,6 +314,7 @@ export default function EnrollmentBoard({
         enrollments,
         flagsByStudentId: studentFlagsHook.flagsByStudentId,
         optedOutEmails,
+        areasByStudentId: studentAreas,
         initialCourseFilter,
         initialCourseDate,
         initialInviteFilter,
@@ -897,6 +927,8 @@ export default function EnrollmentBoard({
                 setHasNoteOnly={setHasNoteOnly}
                 emailFilter={emailFilter}
                 setEmailFilter={setEmailFilter}
+                areaFilter={areaFilter}
+                setAreaFilter={setAreaFilter}
                 attributeCounts={attributeCounts}
                 secondaryCount={secondaryCount}
                 onOpenSecondary={openSecondary}
@@ -1044,6 +1076,7 @@ export default function EnrollmentBoard({
                                         queuePositions={queuePositions}
                                         queueDetails={queueDetails}
                                         flagsByStudentId={studentFlagsHook.flagsByStudentId}
+                                        areasByStudentId={studentAreas}
                                         completedCoursesByStudentId={completedCoursesByStudentId}
                                         onFlagClick={openFlagModal}
                                         emptyFlags={EMPTY_FLAGS}
@@ -1334,6 +1367,20 @@ export default function EnrollmentBoard({
                     />
                 </Suspense>
             )}
+            {shownOutsideInvite && (
+                <ConfirmDialog
+                    open={!!outsideInvite}
+                    title={shownOutsideInvite.question.title}
+                    message={shownOutsideInvite.question.message}
+                    confirmLabel={shownOutsideInvite.question.confirmLabel}
+                    variant="warning"
+                    secondaryLabel={shownOutsideInvite.question.secondaryLabel}
+                    onSecondary={shownOutsideInvite.question.secondaryLabel ? () => continueOutsideInvite(false) : undefined}
+                    onConfirm={() => continueOutsideInvite(true)}
+                    onCancel={() => setOutsideInvite(null)}
+                />
+            )}
+
             <ConfirmDialog
                 open={bulkDeleteOpen}
                 title="Delete Selected Enrollments"

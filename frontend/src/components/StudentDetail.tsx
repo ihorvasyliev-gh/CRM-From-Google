@@ -29,6 +29,8 @@ import { refreshCachedEnrollments } from '../lib/enrollmentCache';
 import { fetchStudent, patchStudent } from '../lib/students';
 import { applyStudentChange, studentRecordKey } from '../lib/studentCache';
 import { TrackingBadge, EmploymentBadge, CallMarkButton } from './OutcomeBadges';
+import AreaBadge from './AreaBadge';
+import StudentAreaRow from './StudentAreaRow';
 import OutcomeEditModal, { type OutcomeValues } from './OutcomeEditModal';
 import { setGraduateCallMark, callMarkErrorMessage } from '../lib/callMark';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
@@ -967,6 +969,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                 )}
                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
                                     <p className="text-xs text-muted">{enrollments.length} enrollment{enrollments.length !== 1 ? 's' : ''}</p>
+                                    <AreaBadge area={student.area} long />
                                     {student.iris_id && (() => {
                                         const irisLink = safeIrisUrl(student.iris_url);
                                         const pillCls = 'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/12 text-status-confirmed border border-emerald-500/25';
@@ -1236,6 +1239,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                     ) : undefined
                                 }
                             />
+                            <StudentAreaRow student={student} onUpdated={onStudentUpdated} />
                             <InlineEditField
                                 icon={<Calendar size={14} />}
                                 label="Date of Birth"

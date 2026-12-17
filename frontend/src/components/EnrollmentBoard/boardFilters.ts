@@ -1,5 +1,5 @@
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
-import { cleanVariant, type StudentFlag } from '../../lib/types';
+import { cleanVariant, type StudentArea, type StudentFlag } from '../../lib/types';
 import { courseDatesOf } from '../../lib/courseDates';
 import { normalizeEmail } from '../../lib/emailOptOut';
 import { formatDayDateShort } from '../../lib/dateUtils';
@@ -7,6 +7,16 @@ import type { SortOrder } from './boardSort';
 
 export type FlagFilter = 'all' | 'flagged' | 'unflagged';
 export type EmailStatusFilter = 'all' | 'unreachable' | 'emailable';
+/** Cork City (migration 115): 'outside' = red marks only; 'hide_outside' = everyone else; 'unknown' = couldn't be placed */
+export type AreaFilter = 'all' | 'outside' | 'hide_outside' | 'unknown';
+
+/** Does a student with this area pass the area filter? */
+export function matchesAreaFilter(area: StudentArea | null | undefined, filter: AreaFilter): boolean {
+    if (filter === 'outside') return area === 'outside';
+    if (filter === 'hide_outside') return area !== 'outside';
+    if (filter === 'unknown') return area === 'unknown';
+    return true;
+}
 
 export interface CourseDateChip {
     date: string;
@@ -124,7 +134,7 @@ export function isEmailUnreachable(
     return !normalized || optedOutEmails.has(normalized);
 }
 
-/** Checks the extra board attribute filters (priority, flags, pending approval, note, email reachability). */
+/** Checks the extra board attribute filters (priority, flags, pending approval, note, email reachability, area). */
 export function matchesAttributeFilters(
     enrollment: EnrollmentRow,
     filters: {
@@ -133,9 +143,11 @@ export function matchesAttributeFilters(
         pendingApprovalOnly: boolean;
         hasNoteOnly: boolean;
         emailFilter: EmailStatusFilter;
+        areaFilter?: AreaFilter;
     },
     flagsByStudentId: ReadonlyMap<string, StudentFlag[]>,
     optedOutEmails: ReadonlySet<string>,
+    areasByStudentId?: ReadonlyMap<string, StudentArea>,
 ): boolean {
     if (filters.priorityOnly && !enrollment.is_priority) return false;
     if (filters.pendingApprovalOnly && enrollment.completion_request_status !== 'pending') return false;
@@ -149,6 +161,9 @@ export function matchesAttributeFilters(
         const unreachable = isEmailUnreachable(enrollment.students?.email, optedOutEmails);
         if (filters.emailFilter === 'unreachable' && !unreachable) return false;
         if (filters.emailFilter === 'emailable' && unreachable) return false;
+    }
+    if (filters.areaFilter && filters.areaFilter !== 'all') {
+        if (!matchesAreaFilter(areasByStudentId?.get(enrollment.student_id), filters.areaFilter)) return false;
     }
     return true;
 }

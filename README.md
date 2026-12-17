@@ -88,6 +88,7 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 - Duplicate finder (email, phone, fuzzy and swapped names) with a safe **merge tool** and remembered "Not a duplicate" choices
 - Full profile drawer (`J`/`K` Prev/Next, flags, enrollment notes, opt-out badge, linked To-Dos, inline `/c/:token` copy, 1-click `.docx` document generation)
 - Bulk copy emails/phones and merge 2 selected; international phone formatting (`+353…`, `+44…`, `+380…`) and shared unsubscribe list
+- **Cork City check** (migration 115): who lives outside the Cork City Council boundary, from the Eircode or address. A red **Outside** mark on the profile, the board cards and the student list, filters for it, a question before a bulk invite that includes them, and **Take anyway** in the profile. Nobody is rejected automatically
 
 </td>
 <td valign="top">
@@ -311,7 +312,7 @@ Roles live in Supabase `auth.users.app_metadata.role`. New sign-ups join as **vi
 | **PDF forms** | `pdf-lib` (+ `@pdf-lib/fontkit`, Arimo font), `pdfjs-dist` |
 | **Invoice OCR** | `tesseract.js` (WebAssembly, English model shipped with the app) for scanned and photographed invoices |
 | **Backend** | Supabase: PostgreSQL, Row Level Security, RPCs, Realtime, Storage, an Edge Function for web push |
-| **Automation** | Google Apps Script v2.6 (registration form sync, CRM Mirror sheet, sync run telemetry) |
+| **Automation** | Google Apps Script v2.8 (registration form sync, CRM Mirror sheet, sync run telemetry, Cork City check) |
 | **Quality** | Vitest 5 + Testing Library (VM pool, ~20 s), ESLint 10 (zero warnings), `tsc` strict, GitHub Actions CI on every pull request |
 | **Build & hosting** | Vite 8 (Rolldown, long-lived vendor chunks), Cloudflare Pages with strict security headers and a CSP |
 | **Backups** | Nightly encrypted Supabase backup to Cloudflare R2 (GitHub Actions) |
@@ -348,7 +349,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-public-key
 </details>
 
 <details>
-<summary><b>⚙️ Google Apps Script (v2.6)</b></summary>
+<summary><b>⚙️ Google Apps Script (v2.8)</b></summary>
 
 <br/>
 
@@ -358,7 +359,13 @@ VITE_SUPABASE_ANON_KEY=your-anon-public-key
    - `SUPABASE_URL`: your project URL
    - `SUPABASE_KEY`: the `service_role` or `sb_secret_…` key (the sync bypasses RLS, so keep it secret)
    - `ALERT_EMAIL` *(optional)*: email address to receive throttled error and archived-course alerts
-4. Reload the sheet and choose **🔄 CRM Sync → 🛠 Settings: Triggers** to install the form submit trigger, the hourly safety-net catch-up (`syncAllRecent`), and the hourly `CRM Mirror` refresh.
+4. Reload the sheet and choose **🔄 CRM Sync → 🛠 Settings: Triggers** to install the form submit trigger, the hourly safety-net catch-up (`syncAllRecent`), the hourly `CRM Mirror` refresh, and the 10-minute Cork City check (`checkStudentAreas`).
+
+**Cork City check (v2.8, migration 115):**
+- The database marks an Eircode whose routing key lies wholly outside the city (`P51`, `D08`, `V94`…) as outside at once. The 9 keys that straddle the boundary (`T12`, `T23`, `T34`, `T45`, `T56`, `P14`, `P31`, `P32`, `P43`), and addresses without an Eircode, are placed on the map by Apps Script's built-in Google Maps geocoder and tested against the official boundary ([Cork City Council, CC BY 4.0](https://data.corkcity.ie/)) stored in `service_area`.
+- It reads the CRM, not the sheet, so students added by hand in the CRM are checked too, within 10 minutes; a changed Eircode or address is checked again.
+- It is free: no API key or billing. Google allows 1,000 lookups a day on a personal account (10,000 on Workspace); if the quota runs out, it pauses 3 hours and goes on. Only the Eircode or address is sent, never a name.
+- **🔄 CRM Sync → 📍 Check who lives in Cork City now** runs it at once (use it after applying migration 115 to check everyone); **📍 Re-check every address** checks everyone again.
 
 **Built-in reliability & observability (v2.6):**
 - Every run logs status, counts and errors to `sync_runs` (migration 107), visible in **Settings → Data & Hygiene → Sync Health** and as stale/error banners on the Dashboard.
@@ -432,6 +439,7 @@ Security headers, the CSP and cache rules ship from [`frontend/public/_headers`]
 | Invitation link says **expired** | Past the `response_days` window | Resend the invitation from the board |
 | Confirmation page says **course full** | Capacity reached | Raise `max_capacity` on the course, or offer another date |
 | Apps Script timeout | A very large backfill | Use **Export ALL answers**; it batches and resumes on its own |
+| A student shows **Area?** | Their Eircode and address couldn't be placed (e.g. the address says "yes") | Open the profile and choose **Lives in Cork City** or **Lives outside**; a corrected Eircode is checked again on its own |
 | Google Form responses not appearing / stale sync banner | Trigger missing, lock contention or script error | Check **Settings → Data & Hygiene → Sync Health** for recent run errors, or run **🔄 CRM Sync → 🩺 Sync Health Check** in Google Sheets |
 | Template placeholders left empty | A misspelled tag | Upload and generation list unknown placeholders; use a name from **Documents → Available variables** (e.g. `{firstName}`, `{courseTitle}`, `{courseDate}`) or add a custom variable |
 | Student missing from a bulk email | They unsubscribed | See **Settings → Unsubscribed emails** |
@@ -476,7 +484,7 @@ CRM-From-Google/
 │   ├── NN_*.sql                   numbered migrations, applied in order
 │   └── functions/                 send-push-notification Edge Function
 ├── google-apps-script/
-│   ├── Code.gs                    v2.6 registration form ⇄ Supabase ⇄ CRM Mirror + sync logs
+│   ├── Code.gs                    v2.8 registration form ⇄ Supabase ⇄ CRM Mirror + sync logs + Cork City check
 │   └── legacy/
 │       └── EmploymentFormSync.gs  archived employment form sync (replaced by /status)
 ├── docs/

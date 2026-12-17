@@ -1,7 +1,7 @@
-import { AlertTriangle, ArrowDownUp, Check, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownUp, Check, MapPinSearch, MapPinX, X } from 'lucide-react';
 import { ALL_STATUSES, isEnrollmentStatus, type Course } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
-import { firstDirection, hasFilters, NO_FILTERS, type IrisStatusFilter, type ListSort, type MissingFieldFilter, type StudentFilters } from './studentListData';
+import { firstDirection, hasFilters, NO_FILTERS, type AreaListFilter, type IrisStatusFilter, type ListSort, type MissingFieldFilter, type StudentFilters } from './studentListData';
 
 const selectCls = 'h-9 min-w-0 text-sm bg-surface border border-border-subtle rounded-xl pl-2.5 pr-7 text-primary focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-400';
 const SORT_KEYS: ListSort['key'][] = ['created_at', 'name', 'phone', 'courses', 'iris_id', 'eircode'];
@@ -16,6 +16,13 @@ const MISSING_FIELD_CHIPS: { value: MissingFieldFilter; label: string }[] = [
 const IRIS_STATUS_CHIPS: { value: IrisStatusFilter; label: string }[] = [
     { value: 'in_iris', label: 'In IRIS' },
     { value: 'not_in_iris', label: 'Not in IRIS' },
+];
+
+/** Cork City, our area of work (migration 115) */
+const AREA_CHIPS: { value: AreaListFilter; label: string; title: string; activeCls: string }[] = [
+    { value: 'outside', label: 'Outside Cork City', title: 'People who live outside Cork City, our area of work', activeCls: 'bg-red-600 border-red-600 text-white' },
+    { value: 'hide_outside', label: 'Hide outside', title: 'Hide people who live outside Cork City (approved ones stay)', activeCls: 'bg-slate-600 border-slate-600 text-white' },
+    { value: 'unknown', label: 'Area unknown', title: "Couldn't tell from the Eircode or address: check by hand in the profile", activeCls: 'bg-amber-500 border-amber-500 text-white' },
 ];
 
 interface Props {
@@ -45,7 +52,7 @@ function FilterChip({ label, value, onRemove }: { label: string; value: string; 
 }
 
 /**
- * Course, status, "not on any course", IRIS sync, and data-hygiene filters for the Students page,
+ * Course, status, "not on any course", IRIS sync, Cork City and data-hygiene filters for the Students page,
  * plus active removable chips with Reset and mobile sort selector.
  */
 export default function StudentFilterBar({ filters, onChange, courses, sort, onSort }: Props) {
@@ -140,6 +147,28 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                     );
                 })}
                 <span className="h-3.5 w-px bg-border-subtle mx-0.5 hidden sm:inline-block" aria-hidden />
+                {AREA_CHIPS.map(chip => {
+                    const active = filters.area === chip.value;
+                    return (
+                        <button
+                            key={chip.value}
+                            type="button"
+                            aria-pressed={active}
+                            title={chip.title}
+                            onClick={() => onChange({ ...filters, area: active ? null : chip.value })}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                                active
+                                    ? chip.activeCls
+                                    : 'bg-surface-elevated/60 border-border-subtle text-muted hover:text-primary hover:border-border-strong'
+                            }`}
+                        >
+                            {chip.value === 'outside' && <MapPinX size={11} aria-hidden />}
+                            {chip.value === 'unknown' && <MapPinSearch size={11} aria-hidden />}
+                            {chip.label}
+                        </button>
+                    );
+                })}
+                <span className="h-3.5 w-px bg-border-subtle mx-0.5 hidden sm:inline-block" aria-hidden />
                 {MISSING_FIELD_CHIPS.map(chip => {
                     const active = filters.missingField === chip.value;
                     return (
@@ -192,6 +221,13 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                         />
                     )}
                     {filters.hasFlags && <FilterChip label="Flags" value="Has flags" onRemove={() => onChange({ ...filters, hasFlags: false })} />}
+                    {filters.area && (
+                        <FilterChip
+                            label="Area"
+                            value={AREA_CHIPS.find(c => c.value === filters.area)?.label ?? filters.area}
+                            onRemove={() => onChange({ ...filters, area: null })}
+                        />
+                    )}
                     <button
                         type="button"
                         onClick={() => onChange(NO_FILTERS)}

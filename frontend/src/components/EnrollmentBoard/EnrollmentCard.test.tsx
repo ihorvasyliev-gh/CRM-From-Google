@@ -414,6 +414,25 @@ describe('EnrollmentCard Component', () => {
         expect(mockToggleSelect).not.toHaveBeenCalled();
     });
 
+    it('marks students living outside Cork City, and nobody living inside', () => {
+        const { rerender } = render(<EnrollmentCard {...defaultProps} area="outside" />);
+        const badge = screen.getByTestId('area-badge');
+        expect(badge).toHaveTextContent('Outside');
+        expect(badge).toHaveAttribute('data-area', 'outside');
+
+        rerender(<EnrollmentCard {...defaultProps} area="approved" />);
+        expect(screen.getByTestId('area-badge')).toHaveTextContent('Outside · OK');
+
+        rerender(<EnrollmentCard {...defaultProps} area="unknown" />);
+        expect(screen.getByTestId('area-badge')).toHaveTextContent('Area?');
+
+        rerender(<EnrollmentCard {...defaultProps} area="inside" />);
+        expect(screen.queryByTestId('area-badge')).not.toBeInTheDocument();
+
+        rerender(<EnrollmentCard {...defaultProps} area={null} />);
+        expect(screen.queryByTestId('area-badge')).not.toBeInTheDocument();
+    });
+
     it('shows Unsub and No email badges and copies email on desktop click', async () => {
         const writeText = vi.fn().mockResolvedValue(undefined);
         Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

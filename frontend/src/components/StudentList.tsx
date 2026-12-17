@@ -18,6 +18,7 @@ import { Student, StudentFormData, StudentPayload, fullName, getAvatarGradient }
 import { useDebounce } from '../hooks/useDebounce';
 import SearchInput from './ui/SearchInput';
 import Badge from './ui/Badge';
+import AreaBadge from './AreaBadge';
 import { Toolbar } from './ui/Card';
 import { Button, IconButton } from './ui/Button';
 import { EmptyState, SkeletonRows } from './ui/States';
@@ -236,9 +237,12 @@ const StudentMobileCard = memo(function StudentMobileCard({
                                 {initialsOf(student)}
                             </div>
                             <div className="min-w-0">
-                                <p className="font-semibold text-primary text-sm leading-tight truncate">
-                                    {student.first_name} {student.last_name}
-                                </p>
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                    <p className="font-semibold text-primary text-sm leading-tight truncate">
+                                        {student.first_name} {student.last_name}
+                                    </p>
+                                    <AreaBadge area={student.area} className="shrink-0" />
+                                </div>
                                 <p className="text-xs text-muted truncate mt-0.5">{student.email}</p>
                                 {student.created_at && (
                                     <span className="text-xs text-muted block mt-0.5">
@@ -376,9 +380,12 @@ const StudentDesktopRow = memo(function StudentDesktopRow({
                         {initialsOf(student)}
                     </div>
                     <div className="min-w-0">
-                        <p className="font-semibold text-primary truncate group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
-                            {student.first_name} {student.last_name}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <p className="font-semibold text-primary truncate group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
+                                {student.first_name} {student.last_name}
+                            </p>
+                            <AreaBadge area={student.area} className="shrink-0" />
+                        </div>
                         {student.email && (
                             <div className="flex items-center gap-1 max-w-[320px] group/email">
                                 <p className="text-xs text-muted truncate">{student.email}</p>
@@ -716,7 +723,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
 
     // Server-side filtered & sorted pagination (migrations 101, 106, 110 & 112); returns null if RPC not yet applied
     const rpcFilteredQuery = useInfiniteQuery({
-        queryKey: ['students', 'rpc_filtered', debouncedSearch, filters.courseId, filters.status, filters.noCourses, filters.missingField ?? null, !!filters.hasFlags, filters.irisStatus ?? null, sort.key, sort.dir],
+        queryKey: ['students', 'rpc_filtered', debouncedSearch, filters.courseId, filters.status, filters.noCourses, filters.missingField ?? null, !!filters.hasFlags, filters.irisStatus ?? null, filters.area ?? null, sort.key, sort.dir],
         queryFn: ({ pageParam = 0 }) => fetchAdminStudentsRpcPage({ pageParam, search: debouncedSearch, filters, sort }),
         getNextPageParam: (lastPage) => lastPage?.nextPage,
         initialPageParam: 0,

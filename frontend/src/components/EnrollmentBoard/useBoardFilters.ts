@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { useNowMinute } from '../../hooks/useNow';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
-import { ALL_STATUSES, cleanVariant, PIPELINE_STATUSES, type StudentFlag } from '../../lib/types';
+import { ALL_STATUSES, cleanVariant, PIPELINE_STATUSES, type StudentArea, type StudentFlag } from '../../lib/types';
 import { todayISO } from '../../lib/dateUtils';
 import { prepareSearchQuery, matchesPreparedSearch } from '../../lib/searchUtils';
 import { getInviteDeadline, matchesInviteFilter, type InviteFilter } from '../../lib/inviteDeadline';
@@ -14,6 +14,7 @@ import {
     computeCourseActivePeopleCounts,
     isEmailUnreachable,
     matchesAttributeFilters,
+    type AreaFilter,
     type EmailStatusFilter,
     type FlagFilter,
 } from './boardFilters';
@@ -26,6 +27,9 @@ const isFlagFilter = (v: unknown): v is FlagFilter =>
     v === 'all' || v === 'flagged' || v === 'unflagged';
 const isEmailStatusFilter = (v: unknown): v is EmailStatusFilter =>
     v === 'all' || v === 'unreachable' || v === 'emailable';
+const isAreaFilter = (v: unknown): v is AreaFilter =>
+    v === 'all' || v === 'outside' || v === 'hide_outside' || v === 'unknown';
+const NO_AREAS: ReadonlyMap<string, StudentArea> = new Map();
 const isSortOrder = (v: unknown): v is SortOrder =>
     v === 'date-asc' || v === 'date-desc' || v === 'name';
 
@@ -33,6 +37,8 @@ export interface UseBoardFiltersOptions {
     enrollments: EnrollmentRow[];
     flagsByStudentId: ReadonlyMap<string, StudentFlag[]>;
     optedOutEmails: ReadonlySet<string>;
+    /** Students marked outside Cork City / approved / unknown (migration 115) */
+    areasByStudentId?: ReadonlyMap<string, StudentArea>;
     initialCourseFilter?: string;
     initialCourseDate?: string;
     initialInviteFilter?: InviteFilter;
@@ -44,6 +50,7 @@ export function useBoardFilters({
     enrollments,
     flagsByStudentId,
     optedOutEmails,
+    areasByStudentId = NO_AREAS,
     initialCourseFilter,
     initialCourseDate,
     initialInviteFilter,
@@ -102,6 +109,7 @@ export function useBoardFilters({
     const [pendingApprovalOnly, setPendingApprovalOnly] = usePersistentState<boolean>('board.pendingApprovalOnly', false, { validate: isBoolean });
     const [hasNoteOnly, setHasNoteOnly] = usePersistentState<boolean>('board.hasNoteOnly', false, { validate: isBoolean });
     const [emailFilter, setEmailFilter] = usePersistentState<EmailStatusFilter>('board.emailFilter', 'all', { validate: isEmailStatusFilter });
+    const [areaFilter, setAreaFilter] = usePersistentState<AreaFilter>('board.areaFilter', 'all', { validate: isAreaFilter });
     const [sortOrder, setSortOrder] = usePersistentState<SortOrder>('board.sortOrder', 'date-asc', {
         storage: 'local',
         validate: isSortOrder,
@@ -183,10 +191,11 @@ export function useBoardFilters({
         pendingApprovalOnly,
         hasNoteOnly,
         emailFilter,
+        areaFilter,
     }), [
         selectedCourse, selectedVariant, selectedCourseDate, searchQuery,
         dateFrom, dateTo, courseDateFrom, courseDateTo, inviteFilter, sortOrder,
-        priorityOnly, flagFilter, pendingApprovalOnly, hasNoteOnly, emailFilter,
+        priorityOnly, flagFilter, pendingApprovalOnly, hasNoteOnly, emailFilter, areaFilter,
     ]);
     const shownFilters = useDeferredValue(filters);
     const filtersPending = shownFilters !== filters;
@@ -243,31 +252,37 @@ export function useBoardFilters({
         let pendingApproval = 0;
         let hasNote = 0;
         let unreachableEmail = 0;
+        let outsideArea = 0;
+        let unknownArea = 0;
         for (const e of scopeFilteredEnrollments) {
             if (e.is_priority) priority++;
             if ((flagsByStudentId.get(e.student_id)?.length ?? 0) > 0) flagged++;
             if (e.completion_request_status === 'pending') pendingApproval++;
             if (e.notes?.trim()) hasNote++;
             if (isEmailUnreachable(e.students?.email, optedOutEmails)) unreachableEmail++;
+            const area = areasByStudentId.get(e.student_id);
+            if (area === 'outside') outsideArea++;
+            else if (area === 'unknown') unknownArea++;
         }
-        return { priority, flagged, pendingApproval, hasNote, unreachableEmail };
-    }, [scopeFilteredEnrollments, flagsByStudentId, optedOutEmails]);
+        return { priority, flagged, pendingApproval, hasNote, unreachableEmail, outsideArea, unknownArea };
+    }, [scopeFilteredEnrollments, flagsByStudentId, optedOutEmails, areasByStudentId]);
 
     // Step 2: Apply quick attribute filters (still before invite-deadline filter so expired/soon counts follow active filters)
     const baseFilteredEnrollments = useMemo(() => {
-        const { priorityOnly, flagFilter, pendingApprovalOnly, hasNoteOnly, emailFilter } = shownFilters;
-        if (!priorityOnly && flagFilter === 'all' && !pendingApprovalOnly && !hasNoteOnly && emailFilter === 'all') {
+        const { priorityOnly, flagFilter, pendingApprovalOnly, hasNoteOnly, emailFilter, areaFilter } = shownFilters;
+        if (!priorityOnly && flagFilter === 'all' && !pendingApprovalOnly && !hasNoteOnly && emailFilter === 'all' && areaFilter === 'all') {
             return scopeFilteredEnrollments;
         }
         return scopeFilteredEnrollments.filter(e =>
             matchesAttributeFilters(
                 e,
-                { priorityOnly, flagFilter, pendingApprovalOnly, hasNoteOnly, emailFilter },
+                { priorityOnly, flagFilter, pendingApprovalOnly, hasNoteOnly, emailFilter, areaFilter },
                 flagsByStudentId,
                 optedOutEmails,
+                areasByStudentId,
             ),
         );
-    }, [scopeFilteredEnrollments, shownFilters, flagsByStudentId, optedOutEmails]);
+    }, [scopeFilteredEnrollments, shownFilters, flagsByStudentId, optedOutEmails, areasByStudentId]);
 
     const hasInvited = useMemo(
         () => baseFilteredEnrollments.some(e => e.status === 'invited'),
@@ -364,7 +379,7 @@ export function useBoardFilters({
 
     const hasActiveFilters = selectedCourse !== 'all' || selectedVariant !== 'all' || selectedCourseDate !== 'all' ||
         inviteFilter !== 'all' || !!searchQuery.trim() || !!dateFrom || !!dateTo || !!courseDateFrom || !!courseDateTo ||
-        priorityOnly || flagFilter !== 'all' || pendingApprovalOnly || hasNoteOnly || emailFilter !== 'all';
+        priorityOnly || flagFilter !== 'all' || pendingApprovalOnly || hasNoteOnly || emailFilter !== 'all' || areaFilter !== 'all';
 
     const resetFilters = useCallback(() => {
         setSelectedCourse('all');
@@ -381,10 +396,11 @@ export function useBoardFilters({
         setPendingApprovalOnly(false);
         setHasNoteOnly(false);
         setEmailFilter('all');
+        setAreaFilter('all');
     }, [
         setSelectedCourse, setSelectedVariant, setSelectedCourseDate, setSearchQuery, setInviteFilter,
         setDateFrom, setDateTo, setCourseDateFrom, setCourseDateTo,
-        setPriorityOnly, setFlagFilter, setPendingApprovalOnly, setHasNoteOnly, setEmailFilter,
+        setPriorityOnly, setFlagFilter, setPendingApprovalOnly, setHasNoteOnly, setEmailFilter, setAreaFilter,
     ]);
 
     return {
@@ -416,6 +432,8 @@ export function useBoardFilters({
         setHasNoteOnly,
         emailFilter,
         setEmailFilter,
+        areaFilter,
+        setAreaFilter,
         sortOrder,
         setSortOrder,
         shownFilters,

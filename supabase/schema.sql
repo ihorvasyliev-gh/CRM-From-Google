@@ -36,6 +36,20 @@ CREATE TABLE IF NOT EXISTS students (
     phone_digits       TEXT        GENERATED ALWAYS AS (regexp_replace(COALESCE(phone, ''), '\D', '', 'g')) STORED, -- migration 109
     iris_id            TEXT        CONSTRAINT students_iris_id_length CHECK (iris_id IS NULL OR char_length(btrim(iris_id)) <= 100), -- migration 112
     iris_url           TEXT        CONSTRAINT students_iris_url_valid CHECK (iris_url IS NULL OR (char_length(iris_url) <= 500 AND iris_url ~ '^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.dynamics\.com(/|$)')), -- migration 112
+    -- Lives inside Cork City? (migration 115: the trigger, the boundary and the Apps Script RPCs live there)
+    area_auto          TEXT        CONSTRAINT students_area_auto_valid CHECK (area_auto IS NULL OR area_auto IN ('inside', 'outside', 'unknown')), -- NULL = not checked yet
+    area_source        TEXT        CONSTRAINT students_area_source_valid CHECK (area_source IS NULL OR area_source IN ('eircode', 'address', 'routing_key')),
+    area_lat           DOUBLE PRECISION,
+    area_lng           DOUBLE PRECISION,
+    area_checked_at    TIMESTAMPTZ,
+    area_override      TEXT        CONSTRAINT students_area_override_valid CHECK (area_override IS NULL OR area_override IN ('inside', 'outside')), -- set by hand
+    area_approved      BOOLEAN     NOT NULL DEFAULT false,                -- outside, but taken anyway
+    area               TEXT        GENERATED ALWAYS AS (
+        CASE
+            WHEN COALESCE(area_override, area_auto) = 'outside' AND area_approved THEN 'approved'
+            ELSE COALESCE(area_override, area_auto)
+        END
+    ) STORED,
     search_text        TEXT        GENERATED ALWAYS AS (
         lower(
             COALESCE(first_name, '') || ' ' ||

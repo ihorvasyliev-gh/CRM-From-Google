@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-    deleteStudentMessage, fetchAllStudents, formatEircode, looksLikeEircode, looksLikePhone, matchesFilters, needsAllStudents,
+    deleteStudentMessage, fetchAdminStudentsRpcPage, fetchAllStudents, formatEircode, looksLikeEircode, looksLikePhone, matchesFilters, needsAllStudents,
     NO_FILTERS, sortStudents, DEFAULT_LIST_SORT,
 } from './studentListData';
 import { supabase } from '../../lib/supabase';
@@ -48,6 +48,34 @@ describe('matchesFilters', () => {
         expect(matchesFilters(list, { ...NO_FILTERS, irisStatus: 'not_in_iris' }, unlinked)).toBe(true);
         expect(matchesFilters(list, { ...NO_FILTERS, irisStatus: 'not_in_iris' }, linked)).toBe(false);
     });
+    it('filters by where the student lives (Cork City)', () => {
+        const out = student('out', { area: 'outside' });
+        const ok = student('ok', { area: 'approved' });
+        const unknown = student('unknown', { area: 'unknown' });
+        const inside = student('inside', { area: 'inside' });
+        const pick = (area: 'outside' | 'hide_outside' | 'unknown') =>
+            [out, ok, unknown, inside].filter(s => matchesFilters(list, { ...NO_FILTERS, area }, s)).map(s => s.id);
+        expect(pick('outside')).toEqual(['out']);
+        expect(pick('hide_outside')).toEqual(['ok', 'unknown', 'inside']);
+        expect(pick('unknown')).toEqual(['unknown']);
+    });
+});
+
+describe('fetchAdminStudentsRpcPage', () => {
+    it('asks the server for the area filter only when one is set', async () => {
+        const rpc = vi.fn().mockResolvedValue({ data: [], error: null });
+        (supabase as unknown as { rpc: typeof rpc }).rpc = rpc;
+        try {
+            const sort = DEFAULT_LIST_SORT;
+            await fetchAdminStudentsRpcPage({ search: '', filters: NO_FILTERS, sort });
+            expect(rpc.mock.calls[0][1]).not.toHaveProperty('p_area');
+
+            await fetchAdminStudentsRpcPage({ search: '', filters: { ...NO_FILTERS, area: 'outside' }, sort });
+            expect(rpc.mock.calls[1][1]).toMatchObject({ p_area: 'outside' });
+        } finally {
+            delete (supabase as unknown as { rpc?: unknown }).rpc;
+        }
+    });
 });
 
 describe('needsAllStudents', () => {
@@ -55,6 +83,7 @@ describe('needsAllStudents', () => {
         expect(needsAllStudents(NO_FILTERS, DEFAULT_LIST_SORT)).toBe(false);
         expect(needsAllStudents({ ...NO_FILTERS, status: 'invited' }, DEFAULT_LIST_SORT)).toBe(true);
         expect(needsAllStudents({ ...NO_FILTERS, irisStatus: 'in_iris' }, DEFAULT_LIST_SORT)).toBe(true);
+        expect(needsAllStudents({ ...NO_FILTERS, area: 'outside' }, DEFAULT_LIST_SORT)).toBe(true);
         expect(needsAllStudents(NO_FILTERS, { key: 'courses', dir: 'desc' })).toBe(true);
     });
 });
@@ -113,7 +142,21 @@ describe('studentExportRows', () => {
             [student('a', { first_name: 'Aoife', phone: '+353871234567', dob: '1990-05-04', iris_id: '26/17-1/00987' })],
             () => [en('x', 'confirmed', 'ECDL')],
         );
-        expect(rows[0]).toEqual(['Aoife', 'Murphy', 'a@example.ie', '087 123 4567', '', '', '04/05/1990', '26/17-1/00987', '01/01/2026', 'ECDL – Confirmed']);
+        expect(rows[0]).toEqual(['Aoife', 'Murphy', 'a@example.ie', '087 123 4567', '', '', '', '04/05/1990', '26/17-1/00987', '01/01/2026', 'ECDL – Confirmed']);
+    });
+
+    it('says whether each student lives in Cork City', () => {
+        const rows = studentExportRows(
+            [
+                student('a', { area: 'inside' }),
+                student('b', { area: 'outside' }),
+                student('c', { area: 'approved' }),
+                student('d', { area: 'unknown' }),
+                student('e', { area: null }),
+            ],
+            () => [],
+        );
+        expect(rows.map(r => r[6])).toEqual(['Yes', 'No', 'No (approved)', 'Unknown', '']);
     });
 });
 

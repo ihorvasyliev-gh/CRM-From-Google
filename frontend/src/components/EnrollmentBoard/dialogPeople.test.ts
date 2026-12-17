@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { describePeople, invitedForLabel } from './dialogPeople';
+import { describePeople, invitedForLabel, outsideInviteQuestion } from './dialogPeople';
+import type { StudentArea } from '../../lib/types';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 
 function row(over: Partial<EnrollmentRow> = {}): EnrollmentRow {
@@ -49,5 +50,40 @@ describe('invitedForLabel', () => {
     it('is null when nobody is invited', () => {
         expect(invitedForLabel([row({ status: 'requested' })])).toBeNull();
         expect(invitedForLabel([row({ invited_date: null })])).toBeNull();
+    });
+});
+
+describe('outsideInviteQuestion', () => {
+    const person = (id: string, first: string) =>
+        row({ id: `e-${id}`, student_id: id, status: 'requested', students: { id, first_name: first, last_name: 'Walsh' } as EnrollmentRow['students'] });
+    const rows = [person('a', 'Anna'), person('b', 'Bob'), person('c', 'Cara'), person('d', 'Dan'), person('e', 'Eve')];
+
+    it('asks nothing when nobody chosen lives outside the area, or they were approved', () => {
+        const areas = new Map<string, StudentArea>([['a', 'approved'], ['b', 'unknown'], ['z', 'outside']]);
+        expect(outsideInviteQuestion(['e-a', 'e-b', 'e-c'], rows, areas)).toBeNull();
+    });
+
+    it('names the person outside and offers to invite the rest without them', () => {
+        const areas = new Map<string, StudentArea>([['a', 'outside']]);
+        const q = outsideInviteQuestion(['e-a', 'e-b', 'e-c'], rows, areas);
+        expect(q?.message).toMatch(/^Anna Walsh lives outside Cork City\. Invite them anyway\?/);
+        expect(q?.confirmLabel).toBe('Invite all');
+        expect(q?.secondaryLabel).toBe('Invite without them');
+        expect(q?.withoutIds).toEqual(['e-b', 'e-c']);
+    });
+
+    it('offers only "invite anyway" when everybody chosen lives outside', () => {
+        const areas = new Map<string, StudentArea>([['a', 'outside'], ['b', 'outside']]);
+        const q = outsideInviteQuestion(['e-a', 'e-b'], rows, areas);
+        expect(q?.message).toMatch(/^Anna Walsh and Bob Walsh live outside Cork City\. Invite them all anyway\?/);
+        expect(q?.confirmLabel).toBe('Invite anyway');
+        expect(q?.secondaryLabel).toBeUndefined();
+        expect(q?.withoutIds).toEqual([]);
+    });
+
+    it('names three people and counts the rest', () => {
+        const areas = new Map<string, StudentArea>(['a', 'b', 'c', 'd', 'e'].map(id => [id, 'outside']));
+        const q = outsideInviteQuestion(rows.map(r => r.id), rows, areas);
+        expect(q?.message).toMatch(/^Anna Walsh, Bob Walsh, Cara Walsh and 2 more live outside/);
     });
 });
