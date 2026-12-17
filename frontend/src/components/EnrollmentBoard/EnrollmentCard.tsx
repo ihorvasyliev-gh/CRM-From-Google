@@ -17,6 +17,8 @@ import { useModalBehavior } from '../../hooks/useModalBehavior';
 import { useDialogMount } from '../../hooks/usePresence';
 import DialogLayer from '../ui/DialogLayer';
 import AreaBadge from '../AreaBadge';
+import EligibilityBadge from '../EligibilityBadge';
+import type { EligibilityMark } from '../../lib/eligibility';
 
 /** Statuses offered by the card's "move to" menu, in menu order. */
 const MOVE_TARGETS: readonly EnrollmentStatus[] = ['requested', 'invited', 'confirmed', 'completed', 'rejected', 'withdrawn'];
@@ -50,6 +52,8 @@ interface EnrollmentCardProps {
     emailOptedOut?: boolean;
     /** Where the student lives, relative to Cork City (marked when outside, approved or unknown) */
     area?: StudentArea | null;
+    /** Not eligible (set by hand) or a hint to check: works or studies full-time (migration 116) */
+    eligibility?: EligibilityMark | null;
     /** Opens the Pending Approvals dialog when clicking a card's completion-requested pill */
     onOpenApprovals?: () => void;
     /** Time, place and days of the course date the student is invited to / confirmed for */
@@ -251,6 +255,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     onCopyWhatsAppMessage,
     emailOptedOut = false,
     area,
+    eligibility,
     onOpenApprovals,
     session,
     dropIn = true,
@@ -758,6 +763,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         </span>
                     )}
                     <AreaBadge area={area} variant="card" />
+                    <EligibilityBadge eligibility={eligibility?.eligibility} reason={eligibility?.reason} variant="card" />
                 </div>
 
                 {/* Row 3: Contacts & date; in a narrow card the date wraps under the phone rather than cutting it off */}
@@ -1243,6 +1249,7 @@ const sameCardData = (prev: EnrollmentCardProps, next: EnrollmentCardProps) =>
     prev.onCopyWhatsAppMessage === next.onCopyWhatsAppMessage &&
     prev.emailOptedOut === next.emailOptedOut &&
     prev.area === next.area &&
+    prev.eligibility === next.eligibility &&
     prev.onOpenApprovals === next.onOpenApprovals &&
     prev.session === next.session &&
     (prev.studentFlags?.length || 0) === (next.studentFlags?.length || 0) &&

@@ -433,6 +433,20 @@ describe('EnrollmentCard Component', () => {
         expect(screen.queryByTestId('area-badge')).not.toBeInTheDocument();
     });
 
+    it('marks students not eligible in red, and hints to check in amber', () => {
+        const { rerender } = render(<EnrollmentCard {...defaultProps} eligibility={{ eligibility: 'not_eligible', reason: 'working' }} />);
+        const badge = screen.getByTestId('eligibility-badge');
+        expect(badge).toHaveTextContent('Not eligible');
+        expect(badge).toHaveAttribute('data-eligibility', 'not_eligible');
+        expect(badge).toHaveAttribute('title', 'Marked not eligible (working). Check before inviting.');
+
+        rerender(<EnrollmentCard {...defaultProps} eligibility={{ eligibility: 'maybe', reason: 'student' }} />);
+        expect(screen.getByTestId('eligibility-badge')).toHaveTextContent('Student?');
+
+        rerender(<EnrollmentCard {...defaultProps} eligibility={null} />);
+        expect(screen.queryByTestId('eligibility-badge')).not.toBeInTheDocument();
+    });
+
     it('shows Unsub and No email badges and copies email on desktop click', async () => {
         const writeText = vi.fn().mockResolvedValue(undefined);
         Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });

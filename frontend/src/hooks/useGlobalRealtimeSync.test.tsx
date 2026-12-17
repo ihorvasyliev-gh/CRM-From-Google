@@ -109,8 +109,8 @@ describe('useGlobalRealtimeSync', () => {
                 'viewer_courses', 'viewer_course_roster', 'viewer_upcoming_courses', 'viewer_students_directory', 'restricted_student_detail',
                 // Every other list showing students' details
                 'palette_students', 'enrollment_modal_students', 'analytics_enrollments_v2',
-                // Cork City badges on the Enrollment Board
-                'student_areas',
+                // Cork City and eligibility badges on the Enrollment Board
+                'student_areas', 'student_eligibility',
             ].sort()
         );
     });

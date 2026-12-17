@@ -89,6 +89,7 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 - Full profile drawer (`J`/`K` Prev/Next, flags, enrollment notes, opt-out badge, linked To-Dos, inline `/c/:token` copy, 1-click `.docx` document generation)
 - Bulk copy emails/phones and merge 2 selected; international phone formatting (`+353…`, `+44…`, `+380…`) and shared unsubscribe list
 - **Cork City check** (migration 115): who lives outside the Cork City Council boundary, from the Eircode or address. A red **Outside** mark on the profile, the board cards and the student list, filters for it, a question before a bulk invite that includes them, and **Take anyway** in the profile. Nobody is rejected automatically
+- **Not eligible** (migration 116): a hand-set mark with a reason (working, student or other) for people who work or study full-time. It shows on the profile, the board cards and the student list, has its own filters (plus **Hide not ours**, which hides both this and Outside) and is named in the bulk-invite question. Amber **Works?** / **Student?** hints come from the person's own answer on the confirmation page, a full-time job in the outcome survey, a college email or a student-accommodation address; they are only hints, and **They're fine** in the profile hides them. Nobody is rejected automatically. The confirmation page also asks everyone **Your current situation**, and the form's **How did you hear about us?** answer is kept on the profile
 
 </td>
 <td valign="top">
@@ -312,7 +313,7 @@ Roles live in Supabase `auth.users.app_metadata.role`. New sign-ups join as **vi
 | **PDF forms** | `pdf-lib` (+ `@pdf-lib/fontkit`, Arimo font), `pdfjs-dist` |
 | **Invoice OCR** | `tesseract.js` (WebAssembly, English model shipped with the app) for scanned and photographed invoices |
 | **Backend** | Supabase: PostgreSQL, Row Level Security, RPCs, Realtime, Storage, an Edge Function for web push |
-| **Automation** | Google Apps Script v2.8 (registration form sync, CRM Mirror sheet, sync run telemetry, Cork City check) |
+| **Automation** | Google Apps Script v2.9 (registration form sync, CRM Mirror sheet, sync run telemetry, Cork City check, "How did you hear about us?") |
 | **Quality** | Vitest 5 + Testing Library (VM pool, ~20 s), ESLint 10 (zero warnings), `tsc` strict, GitHub Actions CI on every pull request |
 | **Build & hosting** | Vite 8 (Rolldown, long-lived vendor chunks), Cloudflare Pages with strict security headers and a CSP |
 | **Backups** | Nightly encrypted Supabase backup to Cloudflare R2 (GitHub Actions) |
@@ -349,7 +350,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-public-key
 </details>
 
 <details>
-<summary><b>⚙️ Google Apps Script (v2.8)</b></summary>
+<summary><b>⚙️ Google Apps Script (v2.9)</b></summary>
 
 <br/>
 
@@ -366,6 +367,10 @@ VITE_SUPABASE_ANON_KEY=your-anon-public-key
 - It reads the CRM, not the sheet, so students added by hand in the CRM are checked too, within 10 minutes; a changed Eircode or address is checked again.
 - It is free: no API key or billing. Google allows 1,000 lookups a day on a personal account (10,000 on Workspace); if the quota runs out, it pauses 3 hours and goes on. Only the Eircode or address is sent, never a name.
 - **🔄 CRM Sync → 📍 Check who lives in Cork City now** runs it at once (use it after applying migration 115 to check everyone); **📍 Re-check every address** checks everyone again.
+
+**"How did you hear about us?" (v2.9, migration 116):**
+- The sync keeps the first answer to a form question titled like *How did you hear about us?* in the student's profile (`students.heard_about`). It is never treated as a course.
+- Order matters: apply migration 116, paste Code.gs v2.9, and only then add the question to the form. An older Code.gs turns every unknown column into a course.
 
 **Built-in reliability & observability (v2.6):**
 - Every run logs status, counts and errors to `sync_runs` (migration 107), visible in **Settings → Data & Hygiene → Sync Health** and as stale/error banners on the Dashboard.
@@ -484,7 +489,7 @@ CRM-From-Google/
 │   ├── NN_*.sql                   numbered migrations, applied in order
 │   └── functions/                 send-push-notification Edge Function
 ├── google-apps-script/
-│   ├── Code.gs                    v2.8 registration form ⇄ Supabase ⇄ CRM Mirror + sync logs + Cork City check
+│   ├── Code.gs                    v2.9 registration form ⇄ Supabase ⇄ CRM Mirror + sync logs + Cork City check
 │   └── legacy/
 │       └── EmploymentFormSync.gs  archived employment form sync (replaced by /status)
 ├── docs/

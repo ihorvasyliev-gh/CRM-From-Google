@@ -1,5 +1,6 @@
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
-import { cleanVariant, type StudentArea, type StudentFlag } from '../../lib/types';
+import { cleanVariant, type StudentArea, type StudentEligibility, type StudentFlag } from '../../lib/types';
+import type { EligibilityMark } from '../../lib/eligibility';
 import { courseDatesOf } from '../../lib/courseDates';
 import { normalizeEmail } from '../../lib/emailOptOut';
 import { formatDayDateShort } from '../../lib/dateUtils';
@@ -7,14 +8,26 @@ import type { SortOrder } from './boardSort';
 
 export type FlagFilter = 'all' | 'flagged' | 'unflagged';
 export type EmailStatusFilter = 'all' | 'unreachable' | 'emailable';
-/** Cork City (migration 115): 'outside' = red marks only; 'hide_outside' = everyone else; 'unknown' = couldn't be placed */
-export type AreaFilter = 'all' | 'outside' | 'hide_outside' | 'unknown';
+/**
+ * Who is ours: Cork City (migration 115) and eligibility (migration 116).
+ * 'outside' = red Cork City marks only; 'hide_outside' = everyone else; 'unknown' = couldn't be placed;
+ * 'not_eligible' = marked by hand; 'maybe' = a hint to check;
+ * 'hide_not_ours' = everyone but those outside or marked not eligible.
+ */
+export type AreaFilter = 'all' | 'outside' | 'hide_outside' | 'unknown' | 'not_eligible' | 'maybe' | 'hide_not_ours';
 
-/** Does a student with this area pass the area filter? */
-export function matchesAreaFilter(area: StudentArea | null | undefined, filter: AreaFilter): boolean {
+/** Does a student with this area (and eligibility mark) pass the filter? */
+export function matchesAreaFilter(
+    area: StudentArea | null | undefined,
+    filter: AreaFilter,
+    eligibility?: StudentEligibility | null,
+): boolean {
     if (filter === 'outside') return area === 'outside';
     if (filter === 'hide_outside') return area !== 'outside';
     if (filter === 'unknown') return area === 'unknown';
+    if (filter === 'not_eligible') return eligibility === 'not_eligible';
+    if (filter === 'maybe') return eligibility === 'maybe';
+    if (filter === 'hide_not_ours') return area !== 'outside' && eligibility !== 'not_eligible';
     return true;
 }
 
@@ -148,6 +161,7 @@ export function matchesAttributeFilters(
     flagsByStudentId: ReadonlyMap<string, StudentFlag[]>,
     optedOutEmails: ReadonlySet<string>,
     areasByStudentId?: ReadonlyMap<string, StudentArea>,
+    eligibilityByStudentId?: ReadonlyMap<string, EligibilityMark>,
 ): boolean {
     if (filters.priorityOnly && !enrollment.is_priority) return false;
     if (filters.pendingApprovalOnly && enrollment.completion_request_status !== 'pending') return false;
@@ -163,7 +177,8 @@ export function matchesAttributeFilters(
         if (filters.emailFilter === 'emailable' && unreachable) return false;
     }
     if (filters.areaFilter && filters.areaFilter !== 'all') {
-        if (!matchesAreaFilter(areasByStudentId?.get(enrollment.student_id), filters.areaFilter)) return false;
+        const eligibility = eligibilityByStudentId?.get(enrollment.student_id)?.eligibility;
+        if (!matchesAreaFilter(areasByStudentId?.get(enrollment.student_id), filters.areaFilter, eligibility)) return false;
     }
     return true;
 }

@@ -14,7 +14,8 @@ import {
 import { isMultiDay, sessionFromRow, sessionHasSchedule, type CourseSession } from '../lib/courseSessions';
 import { emailProblem } from '../lib/emailValidation';
 import { sanitizePublicCourseHtml, useOrgContact } from '../lib/orgContact';
-import { fullName } from '../lib/types';
+import { fullName, type StudentSituation } from '../lib/types';
+import { savePublicSituation, SITUATION_OPTIONS } from '../lib/eligibility';
 import {
     ContactFooter,
     PublicAlert,
@@ -44,7 +45,7 @@ import {
 import { ConfirmedSuccessView } from './ConfirmationPage/ConfirmedSuccessView';
 
 type PageState = 'loading' | 'form' | 'pick' | 'success' | 'invalid' | 'error' | 'decline' | 'full';
-type Field = 'email';
+type Field = 'email' | 'situation';
 
 /** How often the confirmed-places counter is refreshed while the page is open. */
 const CAPACITY_REFRESH_MS = 30_000;
@@ -84,6 +85,8 @@ export default function ConfirmationPage() {
     const [courseDetails, setCourseDetails] = useState('');
     const [requiresEnglish, setRequiresEnglish] = useState(false);
     const [email, setEmail] = useState('');
+    // "Your current situation" (migration 116): asked of everyone who confirms, stored on their profile
+    const [situation, setSituation] = useState<StudentSituation | ''>('');
     const [resultMessage, setResultMessage] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
     // Under a field ("Enter your email address")
@@ -401,6 +404,11 @@ export default function ConfirmationPage() {
             focusField('input[name="course-date"]:not(:disabled)');
             return;
         }
+        if (!situation) {
+            setErrors({ situation: 'Choose the answer that fits you best.' });
+            focusField('input[name="situation"]');
+            return;
+        }
 
         const trimmedEmail = email.trim().toLowerCase();
         submittingRef.current = true;
@@ -444,7 +452,10 @@ export default function ConfirmationPage() {
                         ? `Confirmed for ${confirmedPerson}. ${baseMessage}`
                         : baseMessage;
                     setResultMessage(messageWithName);
-                    await loadConfirmedSession(trimmedEmail, students?.[0]?.student_id ?? null);
+                    await Promise.all([
+                        loadConfirmedSession(trimmedEmail, students?.[0]?.student_id ?? null),
+                        saveSituation(trimmedEmail, students?.[0]?.student_id ?? null),
+                    ]);
                     goTo('success');
                 } else if (data?.code === 'course_full') {
                     await handleCourseFull();
@@ -543,6 +554,12 @@ export default function ConfirmationPage() {
         }
     }
 
+    /** Stores their answer on their profile; best effort, so a failure never blocks the confirmation. */
+    async function saveSituation(trimmedEmail: string, studentId: string | null) {
+        if (!situation || !courseId) return;
+        await savePublicSituation({ email: trimmedEmail, courseId, studentId, situation });
+    }
+
     function toggleStudent(studentId: string) {
         setSelectedStudentIds(prev => {
             const next = new Set(prev);
@@ -591,7 +608,12 @@ export default function ConfirmationPage() {
                         ? ` Unfortunately the course filled up before everyone could be confirmed — please email ${orgContact.organizerEmail} about the next course.`
                         : '';
                 setResultMessage(`Attendance confirmed for: ${confirmedNames}.${note}`);
-                await loadConfirmedSession(trimmedEmail, results.find(r => r.success)?.id ?? null);
+                const confirmedIds = results.filter(r => r.success).map(r => r.id);
+                await Promise.all([
+                    loadConfirmedSession(trimmedEmail, confirmedIds[0] ?? null),
+                    // One answer was given for the whole family: it's only theirs when one person confirmed
+                    confirmedIds.length === 1 ? saveSituation(trimmedEmail, confirmedIds[0]) : Promise.resolve(),
+                ]);
                 goTo('success');
             } else if (results.some(r => r.code === 'course_full')) {
                 await handleCourseFull();
@@ -769,6 +791,41 @@ export default function ConfirmationPage() {
                             error={errors.email}
                             hint="Please use the same email address that received the invitation."
                         />
+
+                        <fieldset aria-describedby={errors.situation ? 'situation-hint situation-error' : 'situation-hint'}>
+                            <legend className={publicLabelCls}>Your current situation</legend>
+                            <p id="situation-hint" className="text-xs text-muted -mt-1 mb-2.5 leading-normal">
+                                We ask everyone this. It helps us plan our free courses.
+                            </p>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {SITUATION_OPTIONS.map(option => {
+                                    const selected = situation === option.value;
+                                    return (
+                                        <label
+                                            key={option.value}
+                                            data-testid="situation-option"
+                                            className={`${optionCardCls(selected)} items-center ${option.value === 'other' ? 'sm:col-span-2' : ''}`}
+                                        >
+                                            <input
+                                                type="radio"
+                                                name="situation"
+                                                value={option.value}
+                                                checked={selected}
+                                                disabled={isSubmitting}
+                                                onChange={() => { setSituation(option.value); clearError('situation'); }}
+                                                className="w-4 h-4 accent-emerald-700 shrink-0"
+                                            />
+                                            <span className="text-sm font-medium text-primary leading-snug">{option.label}</span>
+                                        </label>
+                                    );
+                                })}
+                            </div>
+                            {errors.situation && (
+                                <div id="situation-error" className="mt-2.5">
+                                    <PublicAlert>{errors.situation}</PublicAlert>
+                                </div>
+                            )}
+                        </fieldset>
 
                         <div className="space-y-2.5">
                             {inlineError && <PublicAlert action={retryable && <RetryButton onClick={() => handleSubmit()} />}>{inlineError}</PublicAlert>}

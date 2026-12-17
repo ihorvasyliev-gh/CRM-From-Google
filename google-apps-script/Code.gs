@@ -140,7 +140,7 @@ function syncAllRecentRetry_(e) {
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('🔄 CRM Sync (v2.8)')
+    .createMenu('🔄 CRM Sync (v2.9)')
     .addItem('⬇️ Refresh CRM Mirror now', 'syncFromSupabase')
     .addItem('♻️ Force Rebuild CRM Mirror', 'forceRebuildMirror')
     .addItem('🩺 Sync Health Check', 'runSyncHealthCheck')
@@ -222,7 +222,9 @@ var FIELD_MATCHERS_ = [
   ['phone',     isPhoneHeader_],
   ['dob',       function (h) { return /dob|birth|рождения/.test(h); }],
   ['eircode',   function (h) { return /eircode|postcode|zip|индекс|postal/.test(h); }],
-  ['address',   function (h) { return /address|адрес|street/.test(h); }]
+  ['address',   function (h) { return /address|адрес|street/.test(h); }],
+  // "How did you hear about us?" (v2.9): stored on the student, never a course
+  ['heardAbout', function (h) { return /hear about|heard about|how did you (hear|find|learn)|звідки ви|откуда вы|як ви дізна|как вы узна/.test(h); }]
 ];
 // Other questions that are not courses.
 var OTHER_NON_COURSE_RE_ = /@|score|балл|full ?name|consent|gdpr|agreement|согласие|gender|пол|age|возраст|pps|comment|notes|комментар|feedback|nationality|гражданство/;
@@ -248,7 +250,7 @@ function isNonCourseHeader_(header) {
 function getSourceHeaderMap_(headers) {
   var map = {
     timestamp: -1, firstName: -1, lastName: -1, phone: -1, email: -1,
-    address: -1, eircode: -1, dob: -1, emailIndices: [], courseIndices: []
+    address: -1, eircode: -1, dob: -1, heardAbout: -1, emailIndices: [], courseIndices: []
   };
   var known = {};
 
@@ -575,6 +577,7 @@ function syncRowsRange(sheet, startRow, endRow, sharedContext) {
     var rawEircode = headerMap.eircode !== -1 ? rowData[headerMap.eircode] : "";
     var rawDob = headerMap.dob !== -1 ? rowData[headerMap.dob] : "";
     var rawTimestamp = headerMap.timestamp !== -1 ? rowData[headerMap.timestamp] : "";
+    var heardAbout = headerMap.heardAbout !== -1 ? String(rowData[headerMap.heardAbout] || "").trim() : "";
 
     studentsToUpsert.push({
       first_name: fName,
@@ -591,7 +594,8 @@ function syncRowsRange(sheet, startRow, endRow, sharedContext) {
     rowMap.push({
       key: fName.toLowerCase() + "|" + lName.toLowerCase() + "|" + eMail,
       rowData: rowData,
-      rawTimestamp: rawTimestamp
+      rawTimestamp: rawTimestamp,
+      heardAbout: heardAbout
     });
   }
 
@@ -699,6 +703,8 @@ function syncRowsRange(sheet, startRow, endRow, sharedContext) {
     }
   }
 
+  recordHeardAbout_(rowMap, keyToIdMap);
+
   // Build Enrollments: one per language ticked. A student can queue in several languages of a
   // course at once, each enrollment with the date of the answer that asked for it; a language
   // they already have an active (not withdrawn/rejected) enrollment in is left as it is, and a
@@ -794,6 +800,34 @@ function syncRowsRange(sheet, startRow, endRow, sharedContext) {
     enrollmentsCount: enrollmentsToUpsert.length,
     createdCourses: Object.keys(createdCoursesMap)
   };
+}
+
+/**
+ * "How did you hear about us?" → students.heard_about (migration 116), first answer kept.
+ * Best effort: before migration 116 (or on any error) the registration still syncs as usual.
+ */
+var HEARD_ABOUT_WARNED_ = false;
+function recordHeardAbout_(rowMap, keyToIdMap) {
+  var rows = [];
+  var seen = {};
+  for (var i = 0; i < rowMap.length; i++) {
+    var answer = rowMap[i].heardAbout;
+    var id = keyToIdMap[rowMap[i].key];
+    if (!answer || !id || seen[id]) continue;
+    seen[id] = true;
+    rows.push({ id: id, heard_about: answer.slice(0, 200) });
+  }
+  if (rows.length === 0) return;
+  for (var off = 0; off < rows.length; off += 500) {
+    var res = _fetch('rpc/record_students_heard_about', 'post', { p_rows: rows.slice(off, off + 500) });
+    if (res === null) {
+      if (!HEARD_ABOUT_WARNED_) {
+        HEARD_ABOUT_WARNED_ = true;
+        log_('Could not store "How did you hear about us?" answers. Run supabase/116_eligibility.sql.', 'WARN');
+      }
+      return;
+    }
+  }
 }
 
 /**
@@ -2078,7 +2112,7 @@ function runSyncHealthCheck() {
   }
 
   ui.alert(
-    'CRM Sync Health Check (v2.8)',
+    'CRM Sync Health Check (v2.9)',
     lines.join('\n') + '\n\nOverall: ' + (overall === 'ok' ? 'HEALTHY' : overall === 'warn' ? 'ATTENTION NEEDED' : 'ERROR'),
     ui.ButtonSet.OK
   );

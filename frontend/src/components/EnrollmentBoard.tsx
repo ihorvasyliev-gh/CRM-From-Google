@@ -17,6 +17,7 @@ import { useSentReminders } from '../lib/reminders';
 import { triggerBoardUndo } from '../lib/statusUndo';
 import { useStudentFlags } from '../hooks/useStudentFlags';
 import { useStudentAreas } from '../hooks/useStudentAreas';
+import { useStudentEligibility } from '../hooks/useStudentEligibility';
 import { cleanVariant, fullName, getCoursePill, isEnrollmentStatus, PIPELINE_STATUSES, SECONDARY_STATUSES, Student, type EnrollmentStatus } from '../lib/types';
 import { formatDayDateShort, todayISO } from '../lib/dateUtils';
 import { STATUS_CONFIG } from '../lib/statusConfig';
@@ -183,12 +184,20 @@ export default function EnrollmentBoard({
     useEffect(() => {
         studentAreasRef.current = studentAreas;
     }, [studentAreas]);
+    // Who is marked not eligible or has a hint to check (migration 116): the same marks, filters and question
+    const studentEligibility = useStudentEligibility();
+    const studentEligibilityRef = useRef(studentEligibility);
+    useEffect(() => {
+        studentEligibilityRef.current = studentEligibility;
+    }, [studentEligibility]);
     const [outsideInvite, setOutsideInvite] = useState<{ ids: string[]; bulk: boolean; question: OutsideInviteQuestion } | null>(null);
     const shownOutsideInvite = useLastPresent(outsideInvite);
 
     const openInviteModalProxy = useCallback((ids: string[], bulk: boolean) => {
         // Only bulk invites are asked about: one card is invited knowingly
-        const question = bulk ? outsideInviteQuestion(ids, enrollmentsRef.current, studentAreasRef.current) : null;
+        const question = bulk
+            ? outsideInviteQuestion(ids, enrollmentsRef.current, studentAreasRef.current, studentEligibilityRef.current)
+            : null;
         if (question) {
             setOutsideInvite({ ids, bulk, question });
             return;
@@ -315,6 +324,7 @@ export default function EnrollmentBoard({
         flagsByStudentId: studentFlagsHook.flagsByStudentId,
         optedOutEmails,
         areasByStudentId: studentAreas,
+        eligibilityByStudentId: studentEligibility,
         initialCourseFilter,
         initialCourseDate,
         initialInviteFilter,
@@ -1077,6 +1087,7 @@ export default function EnrollmentBoard({
                                         queueDetails={queueDetails}
                                         flagsByStudentId={studentFlagsHook.flagsByStudentId}
                                         areasByStudentId={studentAreas}
+                                        eligibilityByStudentId={studentEligibility}
                                         completedCoursesByStudentId={completedCoursesByStudentId}
                                         onFlagClick={openFlagModal}
                                         emptyFlags={EMPTY_FLAGS}

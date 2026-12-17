@@ -3,6 +3,7 @@ import { usePersistentState } from '../../hooks/usePersistentState';
 import { useNowMinute } from '../../hooks/useNow';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import { ALL_STATUSES, cleanVariant, PIPELINE_STATUSES, type StudentArea, type StudentFlag } from '../../lib/types';
+import type { EligibilityMark } from '../../lib/eligibility';
 import { todayISO } from '../../lib/dateUtils';
 import { prepareSearchQuery, matchesPreparedSearch } from '../../lib/searchUtils';
 import { getInviteDeadline, matchesInviteFilter, type InviteFilter } from '../../lib/inviteDeadline';
@@ -28,8 +29,10 @@ const isFlagFilter = (v: unknown): v is FlagFilter =>
 const isEmailStatusFilter = (v: unknown): v is EmailStatusFilter =>
     v === 'all' || v === 'unreachable' || v === 'emailable';
 const isAreaFilter = (v: unknown): v is AreaFilter =>
-    v === 'all' || v === 'outside' || v === 'hide_outside' || v === 'unknown';
+    v === 'all' || v === 'outside' || v === 'hide_outside' || v === 'unknown'
+    || v === 'not_eligible' || v === 'maybe' || v === 'hide_not_ours';
 const NO_AREAS: ReadonlyMap<string, StudentArea> = new Map();
+const NO_ELIGIBILITY: ReadonlyMap<string, EligibilityMark> = new Map();
 const isSortOrder = (v: unknown): v is SortOrder =>
     v === 'date-asc' || v === 'date-desc' || v === 'name';
 
@@ -39,6 +42,8 @@ export interface UseBoardFiltersOptions {
     optedOutEmails: ReadonlySet<string>;
     /** Students marked outside Cork City / approved / unknown (migration 115) */
     areasByStudentId?: ReadonlyMap<string, StudentArea>;
+    /** Students marked not eligible / with a hint to check (migration 116) */
+    eligibilityByStudentId?: ReadonlyMap<string, EligibilityMark>;
     initialCourseFilter?: string;
     initialCourseDate?: string;
     initialInviteFilter?: InviteFilter;
@@ -51,6 +56,7 @@ export function useBoardFilters({
     flagsByStudentId,
     optedOutEmails,
     areasByStudentId = NO_AREAS,
+    eligibilityByStudentId = NO_ELIGIBILITY,
     initialCourseFilter,
     initialCourseDate,
     initialInviteFilter,
@@ -254,6 +260,8 @@ export function useBoardFilters({
         let unreachableEmail = 0;
         let outsideArea = 0;
         let unknownArea = 0;
+        let notEligible = 0;
+        let maybeNotEligible = 0;
         for (const e of scopeFilteredEnrollments) {
             if (e.is_priority) priority++;
             if ((flagsByStudentId.get(e.student_id)?.length ?? 0) > 0) flagged++;
@@ -263,9 +271,12 @@ export function useBoardFilters({
             const area = areasByStudentId.get(e.student_id);
             if (area === 'outside') outsideArea++;
             else if (area === 'unknown') unknownArea++;
+            const eligibility = eligibilityByStudentId.get(e.student_id)?.eligibility;
+            if (eligibility === 'not_eligible') notEligible++;
+            else if (eligibility === 'maybe') maybeNotEligible++;
         }
-        return { priority, flagged, pendingApproval, hasNote, unreachableEmail, outsideArea, unknownArea };
-    }, [scopeFilteredEnrollments, flagsByStudentId, optedOutEmails, areasByStudentId]);
+        return { priority, flagged, pendingApproval, hasNote, unreachableEmail, outsideArea, unknownArea, notEligible, maybeNotEligible };
+    }, [scopeFilteredEnrollments, flagsByStudentId, optedOutEmails, areasByStudentId, eligibilityByStudentId]);
 
     // Step 2: Apply quick attribute filters (still before invite-deadline filter so expired/soon counts follow active filters)
     const baseFilteredEnrollments = useMemo(() => {
@@ -280,9 +291,10 @@ export function useBoardFilters({
                 flagsByStudentId,
                 optedOutEmails,
                 areasByStudentId,
+                eligibilityByStudentId,
             ),
         );
-    }, [scopeFilteredEnrollments, shownFilters, flagsByStudentId, optedOutEmails, areasByStudentId]);
+    }, [scopeFilteredEnrollments, shownFilters, flagsByStudentId, optedOutEmails, areasByStudentId, eligibilityByStudentId]);
 
     const hasInvited = useMemo(
         () => baseFilteredEnrollments.some(e => e.status === 'invited'),

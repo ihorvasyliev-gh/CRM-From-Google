@@ -33,11 +33,35 @@ export interface Student {
     area_lat?: number | null;
     area_lng?: number | null;
     area_checked_at?: string | null;
+    /** Their own answer to "Your current situation" on the confirmation page (migration 116) */
+    situation?: StudentSituation | null;
+    situation_at?: string | null;
+    /** "How did you hear about us?" from the registration form (migration 116) */
+    heard_about?: string | null;
+    /** Marked by hand as not one of ours, and why (migration 116) */
+    not_eligible?: NotEligibleReason | null;
+    /** What the data suggests (their answer, the outcome survey, a college email, the address) */
+    eligibility_hint?: EligibilityHint | null;
+    eligibility_hint_source?: EligibilityHintSource | null;
+    /** The hint was checked by hand: they're fine */
+    eligibility_ok?: boolean | null;
+    /** What the app shows: 'not_eligible' (by hand), 'maybe' (a hint to check) or NULL */
+    eligibility?: StudentEligibility | null;
     created_at: string;
 }
 
 /** Where a student lives, relative to Cork City (students.area, migration 115). */
 export type StudentArea = 'inside' | 'outside' | 'approved' | 'unknown';
+
+/** Their answer to "Your current situation" (students.situation, migration 116). */
+export type StudentSituation = 'unemployed' | 'part_time' | 'full_time' | 'student' | 'home' | 'retired' | 'other';
+/** Why someone was marked not eligible by hand (students.not_eligible, migration 116). */
+export type NotEligibleReason = 'working' | 'student' | 'other';
+/** What the data suggests about someone (students.eligibility_hint, migration 116). */
+export type EligibilityHint = 'working' | 'student';
+export type EligibilityHintSource = 'situation' | 'outcome' | 'email' | 'address';
+/** The eligibility mark the app shows (students.eligibility, migration 116). */
+export type StudentEligibility = 'not_eligible' | 'maybe';
 
 export interface Course {
     id: string;

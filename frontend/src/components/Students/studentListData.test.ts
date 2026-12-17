@@ -59,6 +59,17 @@ describe('matchesFilters', () => {
         expect(pick('hide_outside')).toEqual(['ok', 'unknown', 'inside']);
         expect(pick('unknown')).toEqual(['unknown']);
     });
+    it('filters by eligibility, and hides everyone not ours at once', () => {
+        const out = student('out', { area: 'outside', eligibility: null });
+        const marked = student('marked', { area: 'inside', eligibility: 'not_eligible', not_eligible: 'student' });
+        const maybe = student('maybe', { area: 'inside', eligibility: 'maybe', eligibility_hint: 'working' });
+        const fine = student('fine', { area: 'approved', eligibility: null });
+        const pick = (area: 'not_eligible' | 'maybe' | 'hide_not_ours') =>
+            [out, marked, maybe, fine].filter(s => matchesFilters(list, { ...NO_FILTERS, area }, s)).map(s => s.id);
+        expect(pick('not_eligible')).toEqual(['marked']);
+        expect(pick('maybe')).toEqual(['maybe']);
+        expect(pick('hide_not_ours')).toEqual(['maybe', 'fine']);
+    });
 });
 
 describe('fetchAdminStudentsRpcPage', () => {
@@ -142,7 +153,25 @@ describe('studentExportRows', () => {
             [student('a', { first_name: 'Aoife', phone: '+353871234567', dob: '1990-05-04', iris_id: '26/17-1/00987' })],
             () => [en('x', 'confirmed', 'ECDL')],
         );
-        expect(rows[0]).toEqual(['Aoife', 'Murphy', 'a@example.ie', '087 123 4567', '', '', '', '04/05/1990', '26/17-1/00987', '01/01/2026', 'ECDL – Confirmed']);
+        expect(rows[0]).toEqual(['Aoife', 'Murphy', 'a@example.ie', '087 123 4567', '', '', '', '', '', '', '04/05/1990', '26/17-1/00987', '01/01/2026', 'ECDL – Confirmed']);
+    });
+
+    it('says whether each student is eligible, their situation and how they heard about us', () => {
+        const rows = studentExportRows(
+            [
+                student('a', { eligibility: 'not_eligible', not_eligible: 'working', situation: 'full_time', situation_at: '2026-12-01T10:00:00Z', heard_about: 'Facebook' }),
+                student('b', { eligibility: 'maybe', eligibility_hint: 'student', eligibility_hint_source: 'email' }),
+                student('c', { eligibility: null, eligibility_hint: 'working', eligibility_ok: true, situation: 'unemployed' }),
+                student('d', { eligibility: null }),
+            ],
+            () => [],
+        );
+        expect(rows.map(r => r.slice(7, 10))).toEqual([
+            ['No (working)', 'Working full-time', 'Facebook'],
+            ['Check (may be a student)', '', ''],
+            ['Yes (checked: may work full-time)', 'Unemployed or looking for work', ''],
+            ['', '', ''],
+        ]);
     });
 
     it('says whether each student lives in Cork City', () => {
