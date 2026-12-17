@@ -18,8 +18,7 @@ import { useDialogMount } from '../../hooks/usePresence';
 import DialogLayer from '../ui/DialogLayer';
 import AreaBadge from '../AreaBadge';
 import EligibilityBadge from '../EligibilityBadge';
-import { areaBadgeInfo } from '../../lib/serviceArea';
-import { eligibilityBadgeInfo, type EligibilityMark } from '../../lib/eligibility';
+import type { EligibilityMark } from '../../lib/eligibility';
 
 /** Statuses offered by the card's "move to" menu, in menu order. */
 const MOVE_TARGETS: readonly EnrollmentStatus[] = ['requested', 'invited', 'confirmed', 'completed', 'rejected', 'withdrawn'];
@@ -97,10 +96,10 @@ const iconBtnBase = `w-8 lg:w-6 ${iconBtnCore}`;
 const iconBtn = `${iconBtnBase} text-muted hover:text-brand-500 hover:bg-surface-elevated`;
 const desktopHoverBtnCore = 'h-6 items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
 const desktopHoverIconTone = 'text-muted hover:text-brand-500 hover:bg-surface-elevated';
-// Contact action buttons (WhatsApp, email) in the full-width card footer
-const contactBtn = 'hit-area w-6 h-6 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
-// Left out of the contact row only when the card is genuinely very narrow (<228px)
-const narrowHidden = '@max-[228px]:hidden';
+// Contact action buttons (WhatsApp, email) in the compact contact row
+const contactBtn = 'hit-area w-5 h-5 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
+// Left out of the contact row only when the card body is very narrow (<225px) so phone + date stay on one line
+const narrowHidden = '@max-[225px]:hidden';
 
 /** The invitation timer under the avatar: as narrow as the avatar allows */
 const timerChip = 'card-timer inline-flex items-center justify-center h-4 px-1 rounded-md text-[10px] leading-none font-bold whitespace-nowrap tabular-nums';
@@ -194,7 +193,7 @@ function OverlayCardPreview({
         <div
             role="group"
             aria-label={fullName}
-            className={`enrollment-card @container flex flex-col gap-2 p-2.5 rounded-xl border cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu ${
+            className={`enrollment-card flex flex-col gap-1.5 p-2 rounded-lg md:rounded-xl border cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu ${
                 isSelected
                     ? 'border-brand-500 bg-brand-50/80 dark:bg-brand-500/10'
                     : manyFlags
@@ -211,13 +210,13 @@ function OverlayCardPreview({
                     </div>
                 </div>
                 <div className="flex-1 min-w-0">
-                    <div className="flex items-center min-h-[26px] min-w-0">
-                        <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13.5px] md:text-sm leading-snug truncate">
+                    <div className="flex items-center min-h-[24px] min-w-0">
+                        <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13px] md:text-sm leading-tight truncate">
                             {fullName}
                         </p>
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
-                        <span className={`min-w-0 line-clamp-2 break-words text-xs font-semibold leading-snug ${cfg.color}`}>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
+                        <span className={`min-w-0 line-clamp-2 break-words text-xs font-semibold leading-tight ${cfg.color}`}>
                             {courseLabel}
                         </span>
                         {scheduleNote && (
@@ -226,17 +225,17 @@ function OverlayCardPreview({
                             </span>
                         )}
                     </div>
+                    <div className="card-contact mt-1 flex items-center gap-x-1 text-xs min-w-0">
+                        {enrollment.students?.phone && (
+                            <span className="truncate font-medium tabular-nums text-primary">
+                                {formatPhoneDisplay(enrollment.students.phone)}
+                            </span>
+                        )}
+                        <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0">
+                            {stageDateLabel}
+                        </span>
+                    </div>
                 </div>
-            </div>
-            <div className="card-contact flex items-center gap-x-1 pt-1.5 border-t border-border-subtle/50 text-xs min-w-0">
-                {enrollment.students?.phone && (
-                    <span className="truncate font-medium tabular-nums text-primary">
-                        {formatPhoneDisplay(enrollment.students.phone)}
-                    </span>
-                )}
-                <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0">
-                    {stageDateLabel}
-                </span>
             </div>
         </div>
     );
@@ -571,9 +570,6 @@ const EnrollmentCardBody = function EnrollmentCardBody({
 
     const hasEmail = Boolean(enrollment.students?.email?.trim());
     const courseLabel = getCoursePill(enrollment);
-    const hasAreaBadge = Boolean(area && area !== 'inside' && areaBadgeInfo(area));
-    const hasEligibilityBadge = Boolean(eligibility?.eligibility && eligibilityBadgeInfo(eligibility.eligibility, eligibility.reason));
-    const hasBadges = completedCourses.length > 0 || !hasEmail || (hasEmail && emailOptedOut) || hasAreaBadge || hasEligibilityBadge;
 
     return (
         // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-noninteractive-element-interactions -- pointer shortcut to select card; keyboard selection uses the avatar checkbox inside
@@ -584,7 +580,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             // A group, not a button: the card holds buttons of its own, and the avatar selects it
             role="group"
             aria-label={fullName}
-            className={`group relative enrollment-card @container ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-2 p-2.5 rounded-xl border ${
+            className={`group relative enrollment-card ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-1.5 p-2 rounded-lg md:rounded-xl border ${
                 isOverlay
                     ? 'cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu'
                     : isMobile
@@ -602,7 +598,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             onTouchEnd={handleTouchEnd}
             onClick={handleClick}
         >
-            {/* Top section: Left rail (Avatar + queue/timer) & Main info (Name/Actions, Course, Badges) */}
+            {/* Top block: Left rail (Avatar + queue/timer) & Right column (Name/Actions, Course+Badges, Contacts+Date) */}
             <div className="flex items-start gap-2.5 min-w-0">
                 <div className="card-rail w-9 shrink-0 flex flex-col items-center gap-1">
                     {/* Avatar — initials, doubles as the selection checkbox */}
@@ -634,7 +630,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     {status === 'requested' && queuePosition !== undefined && (
                         <span
                             title={queueDetail ? `Position in queue: ${queueDetail}` : 'Position in queue for this course'}
-                            className="card-queue inline-flex items-center justify-center h-[17px] min-w-[26px] max-w-full px-1 rounded-md text-[10px] leading-none font-bold font-mono tabular-nums border border-violet-500/20 bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300"
+                            className="card-queue inline-flex items-center justify-center h-4 min-w-[24px] max-w-full px-1 rounded-md text-[10px] leading-none font-bold font-mono tabular-nums border border-violet-500/20 bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300"
                         >
                             #{queuePosition}
                         </span>
@@ -653,9 +649,10 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     )}
                 </div>
 
-                <div className="flex-1 min-w-0">
+                {/* A size container: in narrow 4-column boards the contact row drops decorative icons (@max-2xs) so phone + date stay on one line */}
+                <div className="flex-1 min-w-0 @container">
                     {/* Row 1: Name & in-flow actions (locked height so hover never overlaps Row 2 or shifts vertically) */}
-                    <div className="flex items-center gap-1.5 min-h-[26px] min-w-0">
+                    <div className="flex items-center gap-1 min-h-6 min-w-0">
                         <div className="min-w-0 flex-1 flex items-center">
                             {onShowDetail && !isOverlay ? (
                                 <button
@@ -664,19 +661,19 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                     onPointerDown={e => e.stopPropagation()}
                                     onTouchStart={e => e.stopPropagation()}
                                     title={`${fullName} — open student details`}
-                                    className="card-title min-w-0 max-w-full text-left font-bold text-primary text-[13.5px] md:text-sm leading-snug truncate hover:text-brand-600 dark:hover:text-brand-400 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 rounded-xs cursor-pointer"
+                                    className="card-title min-w-0 max-w-full text-left font-bold text-primary text-[13px] md:text-sm leading-tight truncate hover:text-brand-600 dark:hover:text-brand-400 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 rounded-xs cursor-pointer"
                                 >
                                     {fullName}
                                 </button>
                             ) : (
-                                <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13.5px] md:text-sm leading-snug truncate" title={fullName}>
+                                <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13px] md:text-sm leading-tight truncate" title={fullName}>
                                     {fullName}
                                 </p>
                             )}
                         </div>
 
                         <div
-                            className={`card-actions-col flex items-center shrink-0 h-8 lg:h-[26px] rounded-lg ring-1 ring-inset transition-colors ${
+                            className={`card-actions-col flex items-center shrink-0 h-8 lg:h-6 rounded-lg ring-1 ring-inset transition-colors -my-1 lg:my-0 ${
                                 showQuickMove
                                     ? 'ring-transparent lg:bg-surface-elevated/95 lg:ring-border-subtle/80 lg:px-0.5 lg:shadow-2xs'
                                     : 'ring-transparent lg:group-hover:bg-surface-elevated/95 lg:group-hover:ring-border-subtle/80 lg:group-hover:px-0.5 lg:group-hover:shadow-2xs lg:group-focus-within:bg-surface-elevated/95 lg:group-focus-within:ring-border-subtle/80 lg:group-focus-within:px-0.5 lg:group-focus-within:shadow-2xs'
@@ -749,12 +746,12 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         </div>
                     </div>
 
-                    {/* Row 2: Course (coloured text) & session schedule */}
-                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+                    {/* Row 2: Course (coloured text), schedule & uniform inline status pills (wraps cleanly, never covered by Row 1 actions) */}
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
                         {/* Up to two lines: a long course name still shows its language */}
                         <span
                             title={courseLabel}
-                            className={`min-w-0 line-clamp-2 break-words text-xs font-semibold leading-snug ${cfg.color}`}
+                            className={`min-w-0 line-clamp-2 break-words text-xs font-semibold leading-tight ${cfg.color}`}
                         >
                             {courseLabel}
                         </span>
@@ -765,164 +762,158 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                 </span>
                             </CustomTooltip>
                         )}
+                        {completedCourses.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setShowCompleted(true); }}
+                                onPointerDown={e => e.stopPropagation()}
+                                title={`Completed ${completedCourses.length} course${completedCourses.length > 1 ? 's' : ''}. Click to view.`}
+                                className="card-pill hit-area inline-flex items-center justify-center gap-0.5 h-[18px] px-1.5 text-[10px] leading-none font-semibold tabular-nums rounded-md text-status-requested bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 cursor-pointer shrink-0 transition-colors"
+                            >
+                                <Award size={10} strokeWidth={2.5} className="shrink-0" />
+                                {completedCourses.length}
+                            </button>
+                        )}
+                        {!hasEmail && (
+                            <span
+                                className="card-pill inline-flex items-center gap-0.5 h-[18px] px-1.5 rounded-md bg-warning/15 text-status-requested border border-warning/25 text-[10px] leading-none font-semibold whitespace-nowrap shrink-0"
+                                title="No email address on file — skipped by email actions"
+                            >
+                                <AlertCircle size={10} className="shrink-0" /> No email
+                            </span>
+                        )}
+                        {hasEmail && emailOptedOut && (
+                            <span
+                                className="card-pill inline-flex items-center gap-0.5 h-[18px] px-1.5 rounded-md bg-danger/12 text-status-rejected border border-danger/20 text-[10px] leading-none font-semibold whitespace-nowrap shrink-0"
+                                title="Unsubscribed from emails — skipped automatically"
+                            >
+                                <MailX size={10} className="shrink-0" /> Unsub
+                            </span>
+                        )}
+                        <AreaBadge area={area} variant="card" />
+                        <EligibilityBadge eligibility={eligibility?.eligibility} reason={eligibility?.reason} variant="card" />
                     </div>
 
-                    {/* Row 2b: Status & warning pills — uniform height, dedicated strip, never covered on hover */}
-                    {hasBadges && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1 empty:hidden">
-                            {completedCourses.length > 0 && (
-                                <button
-                                    type="button"
-                                    onClick={(e) => { e.stopPropagation(); setShowCompleted(true); }}
-                                    onPointerDown={e => e.stopPropagation()}
-                                    title={`Completed ${completedCourses.length} course${completedCourses.length > 1 ? 's' : ''}. Click to view.`}
-                                    className="card-pill hit-area inline-flex items-center justify-center gap-1 h-5 px-1.5 text-[10.5px] leading-none font-semibold tabular-nums rounded-md text-status-requested bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 cursor-pointer shrink-0 transition-colors"
-                                >
-                                    <Award size={10} strokeWidth={2.5} className="shrink-0" />
-                                    {completedCourses.length}
-                                </button>
-                            )}
-                            {!hasEmail && (
-                                <span
-                                    className="card-pill inline-flex items-center gap-1 h-5 px-1.5 rounded-md bg-warning/15 text-status-requested border border-warning/25 text-[10.5px] leading-none font-semibold whitespace-nowrap shrink-0"
-                                    title="No email address on file — skipped by email actions"
-                                >
-                                    <AlertCircle size={10} className="shrink-0" /> No email
-                                </span>
-                            )}
-                            {hasEmail && emailOptedOut && (
-                                <span
-                                    className="card-pill inline-flex items-center gap-1 h-5 px-1.5 rounded-md bg-danger/12 text-status-rejected border border-danger/20 text-[10.5px] leading-none font-semibold whitespace-nowrap shrink-0"
-                                    title="Unsubscribed from emails — skipped automatically"
-                                >
-                                    <MailX size={10} className="shrink-0" /> Unsub
-                                </span>
-                            )}
-                            <AreaBadge area={area} variant="card" />
-                            <EligibilityBadge eligibility={eligibility?.eligibility} reason={eligibility?.reason} variant="card" />
-                        </div>
-                    )}
-                </div>
-            </div>
+                    {/* Row 3: Contacts & stage date */}
+                    <div className="card-contact mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs min-w-0">
+                        {enrollment.students?.phone && (() => {
+                            const rawPhone = enrollment.students.phone;
+                            const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
+                            const hasWaTemplate = status === 'confirmed' || status === 'invited';
+                            const telUrl = formatPhoneForCall(rawPhone);
+                            const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+                                e.stopPropagation();
+                                if (!hasWaTemplate) return;
+                                const waTemplateText = status === 'confirmed'
+                                    ? formatWhatsAppReminderMessage({
+                                        courseName: courseLabel,
+                                        date: enrollment.confirmed_date || enrollment.invited_date,
+                                        session,
+                                    })
+                                    : formatWhatsAppInviteMessage({
+                                        courseName: courseLabel,
+                                        dates: enrollment.invited_dates?.length
+                                            ? enrollment.invited_dates
+                                            : enrollment.invited_date ? [enrollment.invited_date] : [],
+                                        sessions: session ? [session] : null,
+                                        responseDays: enrollment.response_days,
+                                        isFollowUp: true,
+                                    });
+                                if (!waTemplateText) return;
+                                const templatedUrl = formatWhatsAppUrlWithText(rawPhone, waTemplateText);
+                                if (templatedUrl) {
+                                    e.preventDefault();
+                                    window.open(templatedUrl, '_blank', 'noopener,noreferrer');
+                                }
+                            };
+                            return (
+                                <>
+                                    {telUrl ? (
+                                        <a
+                                            href={telUrl}
+                                            onClick={e => {
+                                                e.stopPropagation();
+                                                // A computer has nothing to call with: the number is copied instead
+                                                if (copiesContact) {
+                                                    e.preventDefault();
+                                                    copyPhone(formatPhoneDisplay(rawPhone));
+                                                }
+                                            }}
+                                            onPointerDown={e => e.stopPropagation()}
+                                            onTouchStart={e => e.stopPropagation()}
+                                            className={`hit-area flex items-center gap-1 min-w-0 h-5 font-medium tabular-nums hover:underline transition-colors mr-0.5 @max-2xs:mr-0 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
+                                            title={copiesContact ? 'Click to copy the number' : 'Click to call'}
+                                        >
+                                            <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
+                                            <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
+                                        </a>
+                                    ) : (
+                                        <span className="flex items-center gap-1 min-w-0 h-5 tabular-nums text-primary mr-0.5 @max-2xs:mr-0" title={rawPhone}>
+                                            <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
+                                            <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
+                                        </span>
+                                    )}
+                                    {baseWaUrl && (
+                                        <CustomTooltip content={hasWaTemplate ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
+                                            <a
+                                                href={baseWaUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                onClick={handleWhatsAppClick}
+                                                onPointerDown={e => e.stopPropagation()}
+                                                onTouchStart={e => e.stopPropagation()}
+                                                className={`${contactBtn} text-status-confirmed hover:bg-emerald-500/15`}
+                                                aria-label="Chat on WhatsApp"
+                                            >
+                                                <MessageSquare size={12.5} />
+                                            </a>
+                                        </CustomTooltip>
+                                    )}
+                                </>
+                            );
+                        })()}
 
-            {/* Footer row: Full-width contacts & stage date */}
-            <div className="card-contact flex flex-wrap items-center gap-x-1 gap-y-1 pt-1.5 border-t border-border-subtle/50 text-xs min-w-0">
-                {enrollment.students?.phone && (() => {
-                    const rawPhone = enrollment.students.phone;
-                    const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
-                    const hasWaTemplate = status === 'confirmed' || status === 'invited';
-                    const telUrl = formatPhoneForCall(rawPhone);
-                    const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-                        e.stopPropagation();
-                        if (!hasWaTemplate) return;
-                        const waTemplateText = status === 'confirmed'
-                            ? formatWhatsAppReminderMessage({
-                                courseName: courseLabel,
-                                date: enrollment.confirmed_date || enrollment.invited_date,
-                                session,
-                            })
-                            : formatWhatsAppInviteMessage({
-                                courseName: courseLabel,
-                                dates: enrollment.invited_dates?.length
-                                    ? enrollment.invited_dates
-                                    : enrollment.invited_date ? [enrollment.invited_date] : [],
-                                sessions: session ? [session] : null,
-                                responseDays: enrollment.response_days,
-                                isFollowUp: true,
-                            });
-                        if (!waTemplateText) return;
-                        const templatedUrl = formatWhatsAppUrlWithText(rawPhone, waTemplateText);
-                        if (templatedUrl) {
-                            e.preventDefault();
-                            window.open(templatedUrl, '_blank', 'noopener,noreferrer');
-                        }
-                    };
-                    return (
-                        <>
-                            {telUrl ? (
+                        {enrollment.students?.email && (
+                            <CustomTooltip content={emailCopied ? 'Copied!' : copiesContact ? `${enrollment.students.email} (click to copy)` : enrollment.students.email}>
                                 <a
-                                    href={telUrl}
+                                    href={`mailto:${enrollment.students.email}`}
                                     onClick={e => {
                                         e.stopPropagation();
-                                        // A computer has nothing to call with: the number is copied instead
                                         if (copiesContact) {
                                             e.preventDefault();
-                                            copyPhone(formatPhoneDisplay(rawPhone));
+                                            copyEmail(enrollment.students!.email!);
                                         }
                                     }}
                                     onPointerDown={e => e.stopPropagation()}
                                     onTouchStart={e => e.stopPropagation()}
-                                    className={`flex items-center gap-1.5 min-w-0 h-6 font-medium tabular-nums hover:underline transition-colors mr-0.5 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
-                                    title={copiesContact ? 'Click to copy the number' : 'Click to call'}
+                                    className={`${contactBtn} ${emailCopied ? 'text-status-confirmed bg-success/10' : 'text-primary/60 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-surface-elevated'}`}
+                                    aria-label={copiesContact ? `Copy email ${enrollment.students.email}` : `Send email to ${enrollment.students.email}`}
                                 >
-                                    <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                    <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
+                                    {emailCopied ? <Check size={12.5} strokeWidth={2.5} /> : <Mail size={12.5} />}
                                 </a>
-                            ) : (
-                                <span className="flex items-center gap-1.5 min-w-0 h-6 tabular-nums text-primary mr-0.5" title={rawPhone}>
-                                    <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                    <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
-                                </span>
-                            )}
-                            {baseWaUrl && (
-                                <CustomTooltip content={hasWaTemplate ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
-                                    <a
-                                        href={baseWaUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        onClick={handleWhatsAppClick}
-                                        onPointerDown={e => e.stopPropagation()}
-                                        onTouchStart={e => e.stopPropagation()}
-                                        className={`${contactBtn} text-status-confirmed hover:bg-emerald-500/15`}
-                                        aria-label="Chat on WhatsApp"
-                                    >
-                                        <MessageSquare size={13} />
-                                    </a>
-                                </CustomTooltip>
-                            )}
-                        </>
-                    );
-                })()}
+                            </CustomTooltip>
+                        )}
 
-                {enrollment.students?.email && (
-                    <CustomTooltip content={emailCopied ? 'Copied!' : copiesContact ? `${enrollment.students.email} (click to copy)` : enrollment.students.email}>
-                        <a
-                            href={`mailto:${enrollment.students.email}`}
-                            onClick={e => {
-                                e.stopPropagation();
-                                if (copiesContact) {
-                                    e.preventDefault();
-                                    copyEmail(enrollment.students!.email!);
-                                }
-                            }}
-                            onPointerDown={e => e.stopPropagation()}
-                            onTouchStart={e => e.stopPropagation()}
-                            className={`${contactBtn} ${emailCopied ? 'text-status-confirmed bg-success/10' : 'text-primary/60 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-surface-elevated'}`}
-                            aria-label={copiesContact ? `Copy email ${enrollment.students.email}` : `Send email to ${enrollment.students.email}`}
-                        >
-                            {emailCopied ? <Check size={13} strokeWidth={2.5} /> : <Mail size={13} />}
-                        </a>
-                    </CustomTooltip>
-                )}
-
-                {/* Stage date — the most relevant date for the current status; all dates in the tooltip */}
-                <CustomTooltip content={dateTooltip}>
-                    <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0 flex items-center gap-1">
-                        {stageDate}
-                    </span>
-                </CustomTooltip>
+                        {/* Stage date — the most relevant date for the current status; all dates in the tooltip */}
+                        <CustomTooltip content={dateTooltip}>
+                            <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0 flex items-center gap-1">
+                                {stageDate}
+                            </span>
+                        </CustomTooltip>
+                    </div>
+                </div>
             </div>
 
-            {/* Full-width Note strip (wraps cleanly up to 2 lines; hover shows full text) */}
+            {/* Full-width Note strip (wraps cleanly up to 3 lines; hover shows full text) */}
             {enrollment.notes && !isEditingNote && (
                 <CustomTooltip content={<><span className="whitespace-pre-wrap">{enrollment.notes}</span>{'\n'}<span className="text-xs text-primary/50">Click to edit</span></>}>
                     <button
                         type="button"
                         onClick={handleStartEditNote}
                         onPointerDown={e => e.stopPropagation()}
-                        className="card-note group/note w-full flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/18 border border-amber-500/20 hover:border-amber-500/35 text-xs leading-snug text-status-requested transition-colors text-left cursor-pointer min-w-0"
+                        className="card-note group/note w-full flex items-start gap-1.5 px-2 py-1 rounded-md bg-amber-500/10 hover:bg-amber-500/18 border border-amber-500/20 hover:border-amber-500/35 text-[11.5px] leading-snug text-status-requested transition-colors text-left cursor-pointer min-w-0"
                     >
-                        <Pencil size={11} className="shrink-0 mt-[2.5px] opacity-80 group-hover/note:opacity-100 text-status-requested" />
+                        <Pencil size={10.5} className="shrink-0 mt-[2.5px] opacity-80 group-hover/note:opacity-100 text-status-requested" />
                         <span className="min-w-0 flex-1 line-clamp-3 break-words">{enrollment.notes}</span>
                     </button>
                 </CustomTooltip>
@@ -932,7 +923,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             {isEditingNote && (
                 // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-static-element-interactions -- event-bubbling barrier so clicks inside the editor do not select the card
                 <div
-                    className="p-2.5 rounded-xl bg-surface-elevated border border-amber-500/40 shadow-card animate-fadeIn cursor-default select-text"
+                    className="p-2 rounded-lg bg-surface-elevated border border-amber-500/40 shadow-card animate-fadeIn cursor-default select-text"
                     onClick={e => e.stopPropagation()}
                     onPointerDown={e => e.stopPropagation()}
                 >
@@ -951,7 +942,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         rows={2}
                         className="w-full text-xs p-2 bg-background border border-border-subtle rounded-lg text-primary placeholder:text-muted focus:outline-hidden focus:border-brand-500 focus:ring-1 focus:ring-brand-500 resize-none font-sans"
                     />
-                    <div className="flex items-center justify-end gap-1.5 mt-2">
+                    <div className="flex items-center justify-end gap-1.5 mt-1.5">
                         <button
                             type="button"
                             onClick={handleCancelNote}
@@ -982,7 +973,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         onPointerDown={e => e.stopPropagation()}
                         onTouchStart={e => e.stopPropagation()}
                         title="Review pending completion approvals"
-                        className="w-full flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 rounded-lg text-status-requested text-xs font-semibold shadow-2xs transition-colors text-left cursor-pointer"
+                        className="w-full flex items-center gap-1.5 px-2 py-1 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 rounded-md text-status-requested text-xs font-semibold shadow-2xs transition-colors text-left cursor-pointer"
                     >
                         <Clock size={11} className="shrink-0" />
                         <span className="truncate">
@@ -991,7 +982,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         </span>
                     </button>
                 ) : (
-                    <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-amber-500/15 border border-amber-500/40 rounded-lg text-status-requested text-xs font-semibold shadow-2xs">
+                    <div className="flex items-center gap-1.5 px-2 py-1 bg-amber-500/15 border border-amber-500/40 rounded-md text-status-requested text-xs font-semibold shadow-2xs">
                         <Clock size={11} className="shrink-0" />
                         <span className="truncate">
                             Completion requested for <strong>{formatDisplayDate(enrollment.pending_completion_date)}</strong>

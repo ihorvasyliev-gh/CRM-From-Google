@@ -39,7 +39,7 @@ export default function MarkBadge({
     if (variant === 'card') {
         return (
             <span
-                className={`card-pill inline-flex items-center gap-1 h-5 px-1.5 rounded-md text-[10.5px] leading-none font-semibold whitespace-nowrap shrink-0 ${CARD_TONES[tone]} ${className}`}
+                className={`card-pill inline-flex items-center gap-0.5 h-[18px] px-1.5 rounded-md text-[10px] leading-none font-semibold whitespace-nowrap shrink-0 ${CARD_TONES[tone]} ${className}`}
                 title={title}
                 data-testid={testId}
                 {...dataAttrs}
