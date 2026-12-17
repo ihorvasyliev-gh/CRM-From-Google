@@ -1,5 +1,5 @@
 import { Children, isValidElement, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Archive, ChevronLeft, ChevronRight, Link2, Search, X, UserPlus, Globe, SlidersHorizontal, ArrowDownUp, Calendar, GraduationCap, Timer, Star, AlertTriangle, Clock, Pencil, MailX, MapPinX, MapPinSearch } from 'lucide-react';
+import { Archive, ChevronLeft, ChevronRight, Link2, Search, X, UserPlus, Globe, SlidersHorizontal, ArrowDownUp, Calendar, GraduationCap, Timer, Star, AlertTriangle, Clock, Pencil, MailX, MapPinX, MapPinSearch, UserRoundX, UserRoundSearch } from 'lucide-react';
 import { formatDayDateShort, formatShortDate } from '../../lib/dateUtils';
 import DateCalendarPicker from './DateCalendarPicker';
 import { useIsSmallScreen } from '../../hooks/useScreenSize';
@@ -21,6 +21,9 @@ export interface AttributeFilterCounts {
     /** Students marked outside Cork City / area unknown (migration 115) */
     outsideArea?: number;
     unknownArea?: number;
+    /** Students marked not eligible / with a hint to check (migration 116) */
+    notEligible?: number;
+    maybeNotEligible?: number;
 }
 
 interface FilterBarProps {
@@ -456,8 +459,15 @@ function FilterBar({
     if (areaFilter !== 'all' && setAreaFilter) {
         activeFilters.push({
             id: 'area',
-            label: 'Area',
-            value: { outside: 'Outside Cork City', hide_outside: 'Hide outside', unknown: 'Unknown' }[areaFilter],
+            label: 'Who',
+            value: {
+                outside: 'Outside Cork City',
+                hide_outside: 'Hide outside',
+                unknown: 'Area unknown',
+                not_eligible: 'Not eligible',
+                maybe: 'Maybe not eligible',
+                hide_not_ours: 'Hide not ours',
+            }[areaFilter],
             onRemove: () => setAreaFilter('all'),
         });
     }
@@ -927,13 +937,35 @@ function FilterBar({
                                         <MapPinX size={12} /> Outside Cork City
                                     </Chip>
                                     <Chip
+                                        tone="red"
+                                        size="lg"
+                                        active={areaFilter === 'not_eligible'}
+                                        count={attributeCounts?.notEligible}
+                                        title="People marked not eligible: working or studying full-time"
+                                        onClick={() => setAreaFilter(areaFilter === 'not_eligible' ? 'all' : 'not_eligible')}
+                                    >
+                                        <UserRoundX size={12} /> Not eligible
+                                    </Chip>
+                                    {((attributeCounts?.maybeNotEligible ?? 0) > 0 || areaFilter === 'maybe') && (
+                                        <Chip
+                                            tone="amber"
+                                            size="lg"
+                                            active={areaFilter === 'maybe'}
+                                            count={attributeCounts?.maybeNotEligible}
+                                            title="May work or study full-time (their answer, the outcome survey, a college email or a student address): check in the profile"
+                                            onClick={() => setAreaFilter(areaFilter === 'maybe' ? 'all' : 'maybe')}
+                                        >
+                                            <UserRoundSearch size={12} /> Maybe not eligible
+                                        </Chip>
+                                    )}
+                                    <Chip
                                         tone="brand"
                                         size="lg"
-                                        active={areaFilter === 'hide_outside'}
-                                        title="Hide people who live outside Cork City (approved ones stay)"
-                                        onClick={() => setAreaFilter(areaFilter === 'hide_outside' ? 'all' : 'hide_outside')}
+                                        active={areaFilter === 'hide_not_ours' || areaFilter === 'hide_outside'}
+                                        title="Hide people who live outside Cork City or are marked not eligible (approved ones stay)"
+                                        onClick={() => setAreaFilter(areaFilter === 'hide_not_ours' || areaFilter === 'hide_outside' ? 'all' : 'hide_not_ours')}
                                     >
-                                        Hide outside
+                                        Hide not ours
                                     </Chip>
                                     {((attributeCounts?.unknownArea ?? 0) > 0 || areaFilter === 'unknown') && (
                                         <Chip

@@ -9,6 +9,11 @@ vi.mock('../lib/supabase', () => ({
     },
 }));
 
+/** "Your current situation" is required before confirming */
+function chooseSituation(label = /unemployed or looking for work/i) {
+    fireEvent.click(screen.getByRole('radio', { name: label }));
+}
+
 describe('ConfirmationPage Component', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -190,6 +195,7 @@ describe('ConfirmationPage Component', () => {
 
         const input = await screen.findByLabelText(/your email/i);
         fireEvent.change(input, { target: { value: 'a@b.com' } });
+        chooseSituation();
         fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
 
         expect(await screen.findByText(/all places for this date have been taken/i)).toBeInTheDocument();
@@ -268,6 +274,7 @@ describe('ConfirmationPage Component', () => {
         render(<ConfirmationPage />);
 
         fireEvent.change(await screen.findByLabelText(/your email/i), { target: { value: 'a@b.com' } });
+        chooseSituation();
         fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
 
         expect(await screen.findByText(/you're all set/i)).toBeInTheDocument();
@@ -371,6 +378,7 @@ describe('ConfirmationPage multi-date invitation', () => {
         const radios = await screen.findAllByRole('radio');
         fireEvent.click(radios[1]);
         fireEvent.change(screen.getByLabelText(/your email/i), { target: { value: 'a@b.com' } });
+        chooseSituation();
         fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
 
         expect(await screen.findByText(/you're all set/i)).toBeInTheDocument();
@@ -436,6 +444,7 @@ describe('ConfirmationPage multi-date invitation', () => {
         const radios = await screen.findAllByRole('radio');
         fireEvent.click(radios[0]);
         fireEvent.change(screen.getByLabelText(/your email/i), { target: { value: 'a@b.com' } });
+        chooseSituation();
         fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
 
         expect(await screen.findByText(/the date you selected has just filled up/i)).toBeInTheDocument();
@@ -501,6 +510,7 @@ describe('ConfirmationPage course date schedule', () => {
         await screen.findByTestId('session-details');
 
         fireEvent.change(screen.getByLabelText(/your email/i), { target: { value: 'a@b.com' } });
+        chooseSituation();
         fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
 
         expect(await screen.findByText(/you're all set/i)).toBeInTheDocument();
@@ -517,5 +527,88 @@ describe('ConfirmationPage course date schedule', () => {
         render(<ConfirmationPage />);
         expect(await screen.findByText('Safe Pass')).toBeInTheDocument();
         expect(screen.queryByTestId('session-details')).not.toBeInTheDocument();
+    });
+});
+
+describe('ConfirmationPage current situation', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        window.history.pushState({}, 'Test', '/confirm?course_id=test-course-123&date=2026-10-15');
+    });
+
+    function mockConfirm({ matches = [{ student_id: 's1', first_name: 'A', last_name: 'B' }], saveFails = false } = {}) {
+        (supabase.rpc as any).mockImplementation(async (name: string) => {
+            if (name === 'get_public_course_info') return { data: [{ course_name: 'Python for Beginners' }], error: null };
+            if (name === 'find_students_by_email') return { data: matches, error: null };
+            if (name === 'public_confirm_enrollment') return { data: { success: true, message: 'Your attendance has been confirmed!' }, error: null };
+            if (name === 'public_save_situation') {
+                return saveFails ? { data: null, error: { code: 'PGRST202', message: 'not found' } } : { data: { success: true }, error: null };
+            }
+            return { data: null, error: null };
+        });
+    }
+
+    it('asks everyone for their current situation before confirming', async () => {
+        mockConfirm();
+        render(<ConfirmationPage />);
+
+        fireEvent.change(await screen.findByLabelText(/your email/i), { target: { value: 'a@b.com' } });
+        expect(screen.getAllByTestId('situation-option')).toHaveLength(7);
+        fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
+
+        expect(await screen.findByText('Choose the answer that fits you best.')).toBeInTheDocument();
+        expect(supabase.rpc).not.toHaveBeenCalledWith('public_confirm_enrollment', expect.anything());
+
+        chooseSituation(/full-time student/i);
+        expect(screen.queryByText('Choose the answer that fits you best.')).not.toBeInTheDocument();
+    });
+
+    it('stores the answer on the profile of the person who confirmed', async () => {
+        mockConfirm();
+        render(<ConfirmationPage />);
+
+        fireEvent.change(await screen.findByLabelText(/your email/i), { target: { value: 'A@B.com ' } });
+        chooseSituation(/working full-time/i);
+        fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
+
+        expect(await screen.findByText(/you're all set/i)).toBeInTheDocument();
+        expect(supabase.rpc).toHaveBeenCalledWith('public_save_situation', {
+            p_email: 'a@b.com',
+            p_course_id: 'test-course-123',
+            p_student_id: 's1',
+            p_situation: 'full_time',
+        });
+    });
+
+    it('still confirms when the answer cannot be stored (migration 116 not applied)', async () => {
+        mockConfirm({ saveFails: true });
+        render(<ConfirmationPage />);
+
+        fireEvent.change(await screen.findByLabelText(/your email/i), { target: { value: 'a@b.com' } });
+        chooseSituation();
+        fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
+
+        expect(await screen.findByText(/you're all set/i)).toBeInTheDocument();
+    });
+
+    it('keeps one answer for a shared email only when one person confirms', async () => {
+        mockConfirm({
+            matches: [
+                { student_id: 's1', first_name: 'Anna', last_name: 'B' },
+                { student_id: 's2', first_name: 'Ivan', last_name: 'B' },
+            ],
+        });
+        render(<ConfirmationPage />);
+
+        fireEvent.change(await screen.findByLabelText(/your email/i), { target: { value: 'a@b.com' } });
+        chooseSituation();
+        fireEvent.click(screen.getByRole('button', { name: /confirm my participation/i }));
+
+        fireEvent.click(await screen.findByRole('checkbox', { name: /anna b/i }));
+        fireEvent.click(screen.getByRole('checkbox', { name: /ivan b/i }));
+        fireEvent.click(screen.getByRole('button', { name: /confirm 2 people/i }));
+
+        expect(await screen.findByText(/you're all set/i)).toBeInTheDocument();
+        expect(supabase.rpc).not.toHaveBeenCalledWith('public_save_situation', expect.anything());
     });
 });

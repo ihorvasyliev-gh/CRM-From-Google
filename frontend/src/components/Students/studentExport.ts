@@ -4,8 +4,13 @@ import { formatPhoneDisplay } from '../../lib/contactUtils';
 import { cleanVariant, type Student } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
+import { eligibilityExportText, situationLabel } from '../../lib/eligibility';
 
-export const STUDENT_EXPORT_HEADERS = ['First name', 'Last name', 'Email', 'Phone', 'Address', 'Eircode', 'Cork City', 'Date of birth', 'IRIS ID', 'Added', 'Courses'];
+export const STUDENT_EXPORT_HEADERS = [
+    'First name', 'Last name', 'Email', 'Phone', 'Address', 'Eircode', 'Cork City',
+    'Eligible', 'Their situation', 'Heard about us',
+    'Date of birth', 'IRIS ID', 'Added', 'Courses',
+];
 
 /** The Cork City column (migration 115): blank until the Eircode has been checked */
 export function areaExportText(area: Student['area']): string {
@@ -38,6 +43,9 @@ export function studentExportRows(students: Student[], enrollmentsOf: (id: strin
         s.address || '',
         s.eircode || '',
         areaExportText(s.area),
+        eligibilityExportText(s),
+        situationLabel(s.situation) ?? '',
+        s.heard_about?.trim() || '',
         s.dob ? formatDateDMY(s.dob) : '',
         s.iris_id || '',
         s.created_at ? formatDateDMY(s.created_at) : '',

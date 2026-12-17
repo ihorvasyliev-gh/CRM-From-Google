@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { describePeople, invitedForLabel, outsideInviteQuestion } from './dialogPeople';
 import type { StudentArea } from '../../lib/types';
+import type { EligibilityMark } from '../../lib/eligibility';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 
 function row(over: Partial<EnrollmentRow> = {}): EnrollmentRow {
@@ -85,5 +86,31 @@ describe('outsideInviteQuestion', () => {
         const areas = new Map<string, StudentArea>(['a', 'b', 'c', 'd', 'e'].map(id => [id, 'outside']));
         const q = outsideInviteQuestion(rows.map(r => r.id), rows, areas);
         expect(q?.message).toMatch(/^Anna Walsh, Bob Walsh, Cara Walsh and 2 more live outside/);
+    });
+
+    it('names people marked not eligible, with the reason, and leaves hints alone', () => {
+        const marks = new Map<string, EligibilityMark>([
+            ['b', { eligibility: 'not_eligible', reason: 'working' }],
+            ['c', { eligibility: 'maybe', reason: 'student' }],
+        ]);
+        const q = outsideInviteQuestion(['e-a', 'e-b', 'e-c'], rows, new Map(), marks);
+        expect(q?.title).toBe('Not eligible');
+        expect(q?.message).toBe('Bob Walsh (working) is marked not eligible. Invite them anyway? (To stop this question for someone, take the mark off in their profile.)');
+        expect(q?.withoutIds).toEqual(['e-a', 'e-c']);
+        expect(outsideInviteQuestion(['e-a', 'e-c'], rows, new Map(), marks)).toBeNull();
+    });
+
+    it('asks once about people outside and people not eligible', () => {
+        const areas = new Map<string, StudentArea>([['a', 'outside'], ['b', 'outside']]);
+        const marks = new Map<string, EligibilityMark>([
+            ['b', { eligibility: 'not_eligible', reason: 'student' }],
+            ['c', { eligibility: 'not_eligible', reason: 'student' }],
+            ['d', { eligibility: 'not_eligible', reason: null }],
+        ]);
+        const q = outsideInviteQuestion(['e-a', 'e-b', 'e-c', 'e-d', 'e-e'], rows, areas, marks);
+        expect(q?.title).toBe('Outside Cork City or not eligible');
+        expect(q?.message).toMatch(/^Anna Walsh and Bob Walsh live outside Cork City\. Cara Walsh \(student\) and Dan Walsh are marked not eligible\. Invite them all anyway\?/);
+        expect(q?.message).toMatch(/approve them or take the mark off in their profile/);
+        expect(q?.withoutIds).toEqual(['e-e']);
     });
 });

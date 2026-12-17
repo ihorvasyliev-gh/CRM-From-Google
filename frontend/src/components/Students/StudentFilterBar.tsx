@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowDownUp, Check, MapPinSearch, MapPinX, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownUp, Check, MapPinSearch, MapPinX, UserRoundSearch, UserRoundX, X } from 'lucide-react';
 import { ALL_STATUSES, isEnrollmentStatus, type Course } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
 import { firstDirection, hasFilters, NO_FILTERS, type AreaListFilter, type IrisStatusFilter, type ListSort, type MissingFieldFilter, type StudentFilters } from './studentListData';
@@ -18,12 +18,19 @@ const IRIS_STATUS_CHIPS: { value: IrisStatusFilter; label: string }[] = [
     { value: 'not_in_iris', label: 'Not in IRIS' },
 ];
 
-/** Cork City, our area of work (migration 115) */
+/** Who is ours: Cork City, our area of work (migration 115), and eligibility (migration 116) */
 const AREA_CHIPS: { value: AreaListFilter; label: string; title: string; activeCls: string }[] = [
     { value: 'outside', label: 'Outside Cork City', title: 'People who live outside Cork City, our area of work', activeCls: 'bg-red-600 border-red-600 text-white' },
-    { value: 'hide_outside', label: 'Hide outside', title: 'Hide people who live outside Cork City (approved ones stay)', activeCls: 'bg-slate-600 border-slate-600 text-white' },
+    { value: 'not_eligible', label: 'Not eligible', title: 'People marked not eligible: working or studying full-time', activeCls: 'bg-red-600 border-red-600 text-white' },
+    { value: 'maybe', label: 'Maybe not eligible', title: 'May work or study full-time (their answer, the outcome survey, a college email or a student address): check in the profile', activeCls: 'bg-amber-500 border-amber-500 text-white' },
+    { value: 'hide_not_ours', label: 'Hide not ours', title: 'Hide people who live outside Cork City or are marked not eligible (approved ones stay)', activeCls: 'bg-slate-600 border-slate-600 text-white' },
     { value: 'unknown', label: 'Area unknown', title: "Couldn't tell from the Eircode or address: check by hand in the profile", activeCls: 'bg-amber-500 border-amber-500 text-white' },
 ];
+/** Still understood when an older link or saved view asks for it */
+const AREA_LABELS: Record<AreaListFilter, string> = {
+    ...Object.fromEntries(AREA_CHIPS.map(c => [c.value, c.label])) as Record<AreaListFilter, string>,
+    hide_outside: 'Hide outside',
+};
 
 interface Props {
     filters: StudentFilters;
@@ -164,6 +171,8 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                         >
                             {chip.value === 'outside' && <MapPinX size={11} aria-hidden />}
                             {chip.value === 'unknown' && <MapPinSearch size={11} aria-hidden />}
+                            {chip.value === 'not_eligible' && <UserRoundX size={11} aria-hidden />}
+                            {chip.value === 'maybe' && <UserRoundSearch size={11} aria-hidden />}
                             {chip.label}
                         </button>
                     );
@@ -223,8 +232,8 @@ export default function StudentFilterBar({ filters, onChange, courses, sort, onS
                     {filters.hasFlags && <FilterChip label="Flags" value="Has flags" onRemove={() => onChange({ ...filters, hasFlags: false })} />}
                     {filters.area && (
                         <FilterChip
-                            label="Area"
-                            value={AREA_CHIPS.find(c => c.value === filters.area)?.label ?? filters.area}
+                            label="Who"
+                            value={AREA_LABELS[filters.area] ?? filters.area}
                             onRemove={() => onChange({ ...filters, area: null })}
                         />
                     )}

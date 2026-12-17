@@ -24,8 +24,11 @@ export function firstDirection(key: ListSort['key']): ListSort['dir'] {
 
 export type MissingFieldFilter = 'email' | 'phone' | 'eircode' | 'dob';
 export type IrisStatusFilter = 'in_iris' | 'not_in_iris';
-/** Cork City (migration 115): outside only, everyone but them, or couldn't be placed */
-export type AreaListFilter = 'outside' | 'hide_outside' | 'unknown';
+/**
+ * Who is ours: Cork City (migration 115) — outside only, everyone but them, or couldn't be placed —
+ * and eligibility (migration 116) — marked not eligible, a hint to check, or everyone but those not ours.
+ */
+export type AreaListFilter = 'outside' | 'hide_outside' | 'unknown' | 'not_eligible' | 'maybe' | 'hide_not_ours';
 
 export interface StudentFilters {
     /** On this course (any status unless `status` is set too) */
@@ -73,6 +76,9 @@ export function matchesFilters(
         if (f.area === 'outside' && student.area !== 'outside') return false;
         if (f.area === 'hide_outside' && student.area === 'outside') return false;
         if (f.area === 'unknown' && student.area !== 'unknown') return false;
+        if (f.area === 'not_eligible' && student.eligibility !== 'not_eligible') return false;
+        if (f.area === 'maybe' && student.eligibility !== 'maybe') return false;
+        if (f.area === 'hide_not_ours' && (student.area === 'outside' || student.eligibility === 'not_eligible')) return false;
     }
     const list = enrollments ?? [];
     if (f.noCourses) return list.length === 0;

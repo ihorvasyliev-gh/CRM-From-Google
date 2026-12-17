@@ -23,6 +23,7 @@ export const STUDENT_VIEW_KEYS = [
     'analytics_enrollments_v2',
     'dashboard_stats',
     'student_areas',
+    'student_eligibility',
 ] as const;
 
 /**

@@ -19,6 +19,8 @@ import { useDebounce } from '../hooks/useDebounce';
 import SearchInput from './ui/SearchInput';
 import Badge from './ui/Badge';
 import AreaBadge from './AreaBadge';
+import EligibilityBadge from './EligibilityBadge';
+import { studentEligibilityReason } from '../lib/eligibility';
 import { Toolbar } from './ui/Card';
 import { Button, IconButton } from './ui/Button';
 import { EmptyState, SkeletonRows } from './ui/States';
@@ -242,6 +244,8 @@ const StudentMobileCard = memo(function StudentMobileCard({
                                         {student.first_name} {student.last_name}
                                     </p>
                                     <AreaBadge area={student.area} className="shrink-0" />
+                            <EligibilityBadge eligibility={student.eligibility} reason={studentEligibilityReason(student)} className="shrink-0" />
+                                    <EligibilityBadge eligibility={student.eligibility} reason={studentEligibilityReason(student)} className="shrink-0" />
                                 </div>
                                 <p className="text-xs text-muted truncate mt-0.5">{student.email}</p>
                                 {student.created_at && (
@@ -385,6 +389,7 @@ const StudentDesktopRow = memo(function StudentDesktopRow({
                                 {student.first_name} {student.last_name}
                             </p>
                             <AreaBadge area={student.area} className="shrink-0" />
+                            <EligibilityBadge eligibility={student.eligibility} reason={studentEligibilityReason(student)} className="shrink-0" />
                         </div>
                         {student.email && (
                             <div className="flex items-center gap-1 max-w-[320px] group/email">

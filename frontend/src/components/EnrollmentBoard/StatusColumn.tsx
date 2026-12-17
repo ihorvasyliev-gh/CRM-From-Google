@@ -6,6 +6,7 @@ import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import type { EnrollmentStatus, StudentArea, StudentFlag } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
 import EnrollmentCard from './EnrollmentCard';
+import type { EligibilityMark } from '../../lib/eligibility';
 import { sessionForEnrollment, type CourseSession } from '../../lib/courseSessions';
 import { CustomTooltip } from '../ui/Tooltip';
 import Menu, { type MenuItem } from '../ui/Menu';
@@ -115,6 +116,8 @@ interface StatusColumnProps {
     flagsByStudentId: Map<string, StudentFlag[]>;
     /** Students marked outside Cork City / approved / area unknown (migration 115) */
     areasByStudentId?: ReadonlyMap<string, StudentArea>;
+    /** Students marked not eligible / with a hint to check (migration 116) */
+    eligibilityByStudentId?: ReadonlyMap<string, EligibilityMark>;
     completedCoursesByStudentId: Map<string, Array<{id: string, name: string}>>;
     onFlagClick: (enrollment: EnrollmentRow) => void;
     emptyFlags: StudentFlag[];
@@ -187,6 +190,7 @@ const StatusColumn = function StatusColumn({
     queueDetails,
     flagsByStudentId,
     areasByStudentId,
+    eligibilityByStudentId,
     completedCoursesByStudentId,
     onFlagClick,
     emptyFlags,
@@ -473,6 +477,7 @@ const StatusColumn = function StatusColumn({
                 onCopyWhatsAppMessage={onCopyWhatsAppMessage}
                 emailOptedOut={!!emailNorm && optedOutEmails.has(emailNorm)}
                 area={areasByStudentId?.get(enrollment.student_id)}
+                eligibility={eligibilityByStudentId?.get(enrollment.student_id)}
                 onOpenApprovals={onOpenApprovals}
                 session={sessionForEnrollment(enrollment, sessions)}
                 dropIn={!refiltered && !virtualized}
@@ -974,6 +979,7 @@ export default memo(StatusColumn, (prev, next) => {
     if (prev.onMoveStatus !== next.onMoveStatus) return false;
     if (prev.optedOutEmails !== next.optedOutEmails) return false;
     if (prev.areasByStudentId !== next.areasByStudentId) return false;
+    if (prev.eligibilityByStudentId !== next.eligibilityByStudentId) return false;
     if (prev.onOpenApprovals !== next.onOpenApprovals) return false;
     if (prev.sessions !== next.sessions) return false;
     if (prev.filters !== next.filters) return false;

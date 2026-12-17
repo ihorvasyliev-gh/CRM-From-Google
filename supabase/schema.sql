@@ -50,6 +50,20 @@ CREATE TABLE IF NOT EXISTS students (
             ELSE COALESCE(area_override, area_auto)
         END
     ) STORED,
+    -- Not ours? Working or studying full-time (migration 116: the hints, triggers and RPCs live there)
+    situation               TEXT    CONSTRAINT students_situation_valid CHECK (situation IS NULL OR situation IN ('unemployed', 'part_time', 'full_time', 'student', 'home', 'retired', 'other')), -- said on the confirmation page
+    situation_at            TIMESTAMPTZ,
+    heard_about             TEXT    CONSTRAINT students_heard_about_length CHECK (heard_about IS NULL OR char_length(heard_about) <= 200), -- "How did you hear about us?" (registration form)
+    not_eligible            TEXT    CONSTRAINT students_not_eligible_valid CHECK (not_eligible IS NULL OR not_eligible IN ('working', 'student', 'other')), -- set by hand
+    eligibility_hint        TEXT    CONSTRAINT students_eligibility_hint_valid CHECK (eligibility_hint IS NULL OR eligibility_hint IN ('working', 'student')), -- what the data suggests
+    eligibility_hint_source TEXT    CONSTRAINT students_eligibility_hint_source_valid CHECK (eligibility_hint_source IS NULL OR eligibility_hint_source IN ('situation', 'outcome', 'email', 'address')),
+    eligibility_ok          BOOLEAN NOT NULL DEFAULT false,        -- hint checked by hand: they're fine
+    eligibility             TEXT    GENERATED ALWAYS AS (
+        CASE
+            WHEN not_eligible IS NOT NULL THEN 'not_eligible'
+            WHEN eligibility_hint IS NOT NULL AND NOT eligibility_ok THEN 'maybe'
+        END
+    ) STORED,
     search_text        TEXT        GENERATED ALWAYS AS (
         lower(
             COALESCE(first_name, '') || ' ' ||
@@ -453,6 +467,7 @@ CREATE INDEX IF NOT EXISTS idx_students_updated_at         ON students (updated_
 CREATE INDEX IF NOT EXISTS idx_students_search_text_trgm   ON students USING gin (search_text gin_trgm_ops); -- migration 109
 CREATE INDEX IF NOT EXISTS idx_students_phone_digits_trgm  ON students USING gin (phone_digits gin_trgm_ops); -- migration 109
 CREATE INDEX IF NOT EXISTS idx_students_iris_id            ON students (lower(btrim(iris_id))) WHERE iris_id IS NOT NULL AND btrim(iris_id) <> ''; -- migration 112
+CREATE INDEX IF NOT EXISTS idx_students_eligibility        ON students (eligibility) WHERE eligibility IS NOT NULL; -- migration 116
 
 -- Courses (unique index on name enforces uniqueness; duplicate idx_courses_name dropped in migration 109)
 CREATE INDEX IF NOT EXISTS idx_courses_active              ON courses (name) WHERE archived_at IS NULL; -- migration 100

@@ -9,6 +9,7 @@ import {
     pickTopN,
 } from './boardFilters';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
+import type { EligibilityMark } from '../../lib/eligibility';
 import type { StudentArea, StudentFlag } from '../../lib/types';
 
 function makeRow(id: string, over: Partial<EnrollmentRow> = {}): EnrollmentRow {
@@ -179,6 +180,23 @@ describe('matchesAttributeFilters', () => {
         expect(matchesAttributeFilters(out, { ...defaults, areaFilter: 'outside' }, flags, optedOut)).toBe(false);
         expect(matchesAttributeFilters(out, { ...defaults, areaFilter: 'hide_outside' }, flags, optedOut)).toBe(true);
     });
+
+    it('filters by eligibility, and hides everyone not ours at once', () => {
+        const areas = new Map<string, StudentArea>([['st-out', 'outside'], ['st-ok', 'approved']]);
+        const marks = new Map<string, EligibilityMark>([
+            ['st-marked', { eligibility: 'not_eligible', reason: 'student' }],
+            ['st-maybe', { eligibility: 'maybe', reason: 'working' }],
+        ]);
+        const rows = ['out', 'ok', 'marked', 'maybe', 'inside'].map(id => makeRow(id));
+        const pick = (areaFilter: 'not_eligible' | 'maybe' | 'hide_not_ours') =>
+            rows
+                .filter(row => matchesAttributeFilters(row, { ...defaults, areaFilter }, flags, optedOut, areas, marks))
+                .map(row => row.id);
+
+        expect(pick('not_eligible')).toEqual(['marked']);
+        expect(pick('maybe')).toEqual(['maybe']);
+        expect(pick('hide_not_ours')).toEqual(['ok', 'maybe', 'inside']);
+    });
 });
 
 describe('matchesAreaFilter', () => {
@@ -188,6 +206,13 @@ describe('matchesAreaFilter', () => {
         expect(matchesAreaFilter(null, 'hide_outside')).toBe(true);
         expect(matchesAreaFilter(undefined, 'unknown')).toBe(false);
         expect(matchesAreaFilter('outside', 'all')).toBe(true);
+    });
+
+    it('hides people outside or marked not eligible, but keeps hints', () => {
+        expect(matchesAreaFilter('inside', 'hide_not_ours', 'not_eligible')).toBe(false);
+        expect(matchesAreaFilter('outside', 'hide_not_ours', null)).toBe(false);
+        expect(matchesAreaFilter('approved', 'hide_not_ours', 'maybe')).toBe(true);
+        expect(matchesAreaFilter(null, 'not_eligible')).toBe(false);
     });
 });
 

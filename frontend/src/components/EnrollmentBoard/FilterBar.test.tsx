@@ -316,12 +316,30 @@ describe('FilterBar Component - Date Filter', () => {
         expect(within(dialog).queryByRole('button', { name: /Area unknown/ })).not.toBeInTheDocument();
         fireEvent.click(within(dialog).getByRole('button', { name: /Outside Cork City\s*4/ }));
         expect(setAreaFilter).toHaveBeenCalledWith('outside');
-        fireEvent.click(within(dialog).getByRole('button', { name: /Hide outside/ }));
-        expect(setAreaFilter).toHaveBeenCalledWith('hide_outside');
+        fireEvent.click(within(dialog).getByRole('button', { name: /Hide not ours/ }));
+        expect(setAreaFilter).toHaveBeenCalledWith('hide_not_ours');
 
         rerender(<FilterBar {...defaultProps} areaFilter="outside" setAreaFilter={setAreaFilter} attributeCounts={counts} />);
         fireEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('button', { name: /Outside Cork City\s*4/ }));
         expect(setAreaFilter).toHaveBeenLastCalledWith('all');
+    });
+
+    it('filters people marked not eligible, and those with a hint only when there are any', () => {
+        const setAreaFilter = vi.fn();
+        const counts = { priority: 0, flagged: 0, pendingApproval: 0, hasNote: 0, unreachableEmail: 0, notEligible: 2, maybeNotEligible: 0 };
+        const { rerender } = render(
+            <FilterBar {...defaultProps} areaFilter="all" setAreaFilter={setAreaFilter} attributeCounts={counts} />
+        );
+        fireEvent.click(screen.getByRole('button', { name: /Open filters/i }));
+        let dialog = screen.getByRole('dialog', { name: 'Filters' });
+        expect(within(dialog).queryByRole('button', { name: /Maybe not eligible/ })).not.toBeInTheDocument();
+        fireEvent.click(within(dialog).getByRole('button', { name: /Not eligible\s*2/ }));
+        expect(setAreaFilter).toHaveBeenCalledWith('not_eligible');
+
+        rerender(<FilterBar {...defaultProps} areaFilter="all" setAreaFilter={setAreaFilter} attributeCounts={{ ...counts, maybeNotEligible: 3 }} />);
+        dialog = screen.getByRole('dialog', { name: 'Filters' });
+        fireEvent.click(within(dialog).getByRole('button', { name: /Maybe not eligible\s*3/ }));
+        expect(setAreaFilter).toHaveBeenLastCalledWith('maybe');
     });
 });
 
