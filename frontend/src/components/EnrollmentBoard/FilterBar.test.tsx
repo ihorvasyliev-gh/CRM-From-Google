@@ -302,6 +302,27 @@ describe('FilterBar Component - Date Filter', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: /No email \/ unsub/ }));
         expect(setEmailFilter).toHaveBeenCalledWith('unreachable');
     });
+
+    it('filters people living outside Cork City from the Filters modal and shows the choice as a chip', () => {
+        const setAreaFilter = vi.fn();
+        const counts = { priority: 0, flagged: 0, pendingApproval: 0, hasNote: 0, unreachableEmail: 0, outsideArea: 4, unknownArea: 0 };
+        const { rerender } = render(
+            <FilterBar {...defaultProps} areaFilter="all" setAreaFilter={setAreaFilter} attributeCounts={counts} />
+        );
+        fireEvent.click(screen.getByRole('button', { name: /Open filters/i }));
+        const dialog = screen.getByRole('dialog', { name: 'Filters' });
+
+        // Nobody unknown: no chip for them
+        expect(within(dialog).queryByRole('button', { name: /Area unknown/ })).not.toBeInTheDocument();
+        fireEvent.click(within(dialog).getByRole('button', { name: /Outside Cork City\s*4/ }));
+        expect(setAreaFilter).toHaveBeenCalledWith('outside');
+        fireEvent.click(within(dialog).getByRole('button', { name: /Hide outside/ }));
+        expect(setAreaFilter).toHaveBeenCalledWith('hide_outside');
+
+        rerender(<FilterBar {...defaultProps} areaFilter="outside" setAreaFilter={setAreaFilter} attributeCounts={counts} />);
+        fireEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('button', { name: /Outside Cork City\s*4/ }));
+        expect(setAreaFilter).toHaveBeenLastCalledWith('all');
+    });
 });
 
 describe('FilterBar search', () => {

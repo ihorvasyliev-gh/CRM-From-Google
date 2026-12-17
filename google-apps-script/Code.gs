@@ -140,7 +140,7 @@ function syncAllRecentRetry_(e) {
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('🔄 CRM Sync (v2.7)')
+    .createMenu('🔄 CRM Sync (v2.8)')
     .addItem('⬇️ Refresh CRM Mirror now', 'syncFromSupabase')
     .addItem('♻️ Force Rebuild CRM Mirror', 'forceRebuildMirror')
     .addItem('🩺 Sync Health Check', 'runSyncHealthCheck')
@@ -151,6 +151,9 @@ function onOpen() {
     .addSeparator()
     .addItem('🌐 Find missing languages (preview)', 'previewMissingLanguages')
     .addItem('🌐 Add missing languages', 'addMissingLanguages')
+    .addSeparator()
+    .addItem('📍 Check who lives in Cork City now', 'checkStudentAreasNow')
+    .addItem('📍 Re-check every address', 'recheckAllStudentAreas')
     .addSeparator()
     .addItem('🛠 Settings: Triggers (Automation)', 'setupTriggers')
     .addToUi();
@@ -332,6 +335,13 @@ function onFormSubmit(e) {
       });
     }
   });
+
+  // Cork City check for the new registration (outside the lock; the 10-minute trigger catches anything left)
+  try {
+    checkPendingAreas_({ budgetMs: AREA_FORM_SUBMIT_BUDGET_MS_ });
+  } catch (areaErr) {
+    log_('onFormSubmit: Cork City check failed: ' + areaErr, 'WARN');
+  }
 }
 
 /**
@@ -1920,7 +1930,8 @@ var MANAGED_TRIGGERS_ = {
   syncFromSupabase: true,
   onFormSubmit: true,
   syncAllRecent: true,
-  syncAllRecentRetry_: true
+  syncAllRecentRetry_: true,
+  checkStudentAreas: true
 };
 
 function setupTriggers() {
@@ -1941,7 +1952,10 @@ function setupTriggers() {
   // Form → Supabase on every new answer
   ScriptApp.newTrigger('onFormSubmit').forSpreadsheet(SpreadsheetApp.getActiveSpreadsheet()).onFormSubmit().create();
 
-  SpreadsheetApp.getActiveSpreadsheet().toast('Hourly mirror refresh, hourly catch-up, and form-submit sync are on.', 'CRM Setup ✅');
+  // Cork City check for new and edited students (migration 115)
+  ScriptApp.newTrigger('checkStudentAreas').timeBased().everyMinutes(10).create();
+
+  SpreadsheetApp.getActiveSpreadsheet().toast('Hourly mirror refresh, hourly catch-up, form-submit sync and the 10-minute Cork City check are on.', 'CRM Setup ✅');
 }
 
 /**
@@ -1976,10 +1990,10 @@ function runSyncHealthCheck() {
   for (var i = 0; i < triggers.length; i++) {
     activeHandlers[triggers[i].getHandlerFunction()] = true;
   }
-  var requiredTriggers = ['onFormSubmit', 'syncFromSupabase', 'syncAllRecent'];
+  var requiredTriggers = ['onFormSubmit', 'syncFromSupabase', 'syncAllRecent', 'checkStudentAreas'];
   var missingTriggers = requiredTriggers.filter(function (fn) { return !activeHandlers[fn]; });
   if (missingTriggers.length === 0) {
-    lines.push('✅ Automation triggers: all 3 active (' + requiredTriggers.join(', ') + ')');
+    lines.push('✅ Automation triggers: all ' + requiredTriggers.length + ' active (' + requiredTriggers.join(', ') + ')');
   } else {
     hasWarnings = true;
     lines.push('⚠️ Missing triggers: ' + missingTriggers.join(', ') + ' — run Settings: Triggers');
@@ -2019,6 +2033,20 @@ function runSyncHealthCheck() {
     }
   }
 
+  // 3b. Cork City check queue (migration 115)
+  if (dbConnected) {
+    var areaQueue = _fetch('rpc/get_area_check_queue', 'post', { p_limit: 1 });
+    if (Array.isArray(areaQueue)) {
+      var waiting = areaQueue.length ? Number(areaQueue[0].pending_total) || 1 : 0;
+      lines.push(waiting === 0
+        ? '✅ Cork City check: nobody waiting'
+        : '📍 Cork City check: ' + waiting + ' student(s) waiting (checked every 10 minutes)');
+    } else {
+      hasWarnings = true;
+      lines.push('⚠️ Cork City check not set up — run supabase/115_service_area.sql');
+    }
+  }
+
   // 4. Recent ERROR rows in SystemLogs (last 24h)
   var recentErrors = 0;
   try {
@@ -2050,7 +2078,7 @@ function runSyncHealthCheck() {
   }
 
   ui.alert(
-    'CRM Sync Health Check (v2.7)',
+    'CRM Sync Health Check (v2.8)',
     lines.join('\n') + '\n\nOverall: ' + (overall === 'ok' ? 'HEALTHY' : overall === 'warn' ? 'ATTENTION NEEDED' : 'ERROR'),
     ui.ButtonSet.OK
   );
@@ -2471,4 +2499,322 @@ function writeMissingLanguagesSheet_(missing) {
   sheet.getRange(1, 1, 1, rows[0].length).setFontWeight('bold');
   sheet.setFrozenRows(1);
   if (missing.length) sheet.getRange(2, 5, missing.length, 1).setNumberFormat('dd/MM/yyyy HH:mm');
+}
+
+// ==========================================
+// SERVICE AREA: WHO LIVES INSIDE CORK CITY (migration 115)
+// ==========================================
+//
+// The database answers at once for routing keys far from the city (D08, V94, P51...).
+// Everyone else waits in a queue (students.area_auto IS NULL) until this script finds
+// their Eircode (or, failing that, their address) on Google Maps and sends the point
+// back; the database then tests it against the Cork City Council boundary.
+//
+// Uses Apps Script's built-in Maps service: no API key and no billing, but a daily
+// limit (1,000 lookups on a gmail.com account, 10,000 on Google Workspace). Only the
+// Eircode or the address goes to Google, never a name.
+//
+// Runs every 10 minutes (Settings: Triggers), right after each form submission, and
+// from the menu. New, edited and hand-added students are all picked up, since the
+// queue lives in the database, not in this sheet.
+
+var AREA_QUEUE_BATCH_ = 100;
+var AREA_RECORD_BATCH_ = 25;                      // answers stored together: open CRM pages reload once per batch
+var AREA_RUN_BUDGET_MS_ = 4 * 60 * 1000;         // stay well under the 6-minute limit
+var AREA_FORM_SUBMIT_BUDGET_MS_ = 30 * 1000;      // a quick look right after a registration
+var AREA_LOOKUP_PAUSE_MS_ = 100;                  // gentle with Google Maps
+var AREA_GUARD_CACHE_KEY_ = 'CRM_AREA_CHECK_RUNNING';
+var AREA_GUARD_TTL_SEC_ = 300;
+var AREA_QUOTA_PROP_ = 'AREA_GEOCODE_QUOTA_HIT_AT';
+var AREA_QUOTA_PAUSE_MS_ = 3 * 60 * 60 * 1000;    // after Google's daily limit, try again in 3 hours
+
+// Leans lookups towards Cork (a bias, not a fence: "Dublin 8" still finds Dublin)
+var AREA_BIAS_BOUNDS_ = { south: 51.70, west: -8.90, north: 52.05, east: -8.10 };
+
+// Result types precise enough to place someone on the right side of the boundary
+var AREA_PRECISE_TYPES_ = [
+  'street_address', 'premise', 'subpremise', 'route', 'intersection', 'establishment',
+  'point_of_interest', 'neighborhood', 'sublocality', 'sublocality_level_1',
+  'sublocality_level_2', 'locality', 'postal_town', 'colloquial_area', 'postal_code',
+  'townland'
+];
+
+// "Cork" on its own is the whole city (or county): too vague to tell
+var AREA_VAGUE_PLACE_RE_ = /^(cork|cork city|county cork|co\.? cork|corcaigh)$/i;
+
+// What people type when they don't want to give an address
+var AREA_NOT_AN_ADDRESS_RE_ = /^(yes|yeah|no|none|nope|n\/?a|na|-+|\.+|x+|ok|okay|test|cork|cork city|co\.? cork|county cork|ireland|cork,? ireland)$/i;
+
+function AreaQuotaError_(message) {
+  this.name = 'AreaQuotaError_';
+  this.message = message;
+}
+
+/** Time trigger (every 10 minutes): checks everyone waiting in the queue. */
+function checkStudentAreas() {
+  checkPendingAreas_({ budgetMs: AREA_RUN_BUDGET_MS_ });
+}
+
+/** Menu: check now and say what happened. */
+function checkStudentAreasNow() {
+  var stats = checkPendingAreas_({ budgetMs: AREA_RUN_BUDGET_MS_, ignoreQuotaPause: true });
+  SpreadsheetApp.getActiveSpreadsheet().toast(describeAreaStats_(stats), 'Cork City check', 15);
+}
+
+/** Menu: put everyone checked on the map back in the queue, then start checking. */
+function recheckAllStudentAreas() {
+  var ui = SpreadsheetApp.getUi();
+  var answer = ui.alert(
+    'Re-check every address?',
+    'Everyone whose area was found on the map is checked again, a few hundred at a time ' +
+    '(Google allows 1,000 lookups a day on a gmail.com account). Hand-set answers stay as they are.',
+    ui.ButtonSet.YES_NO
+  );
+  if (answer !== ui.Button.YES) return;
+  var queued = _fetch('rpc/requeue_student_area_checks', 'post', {});
+  if (queued === null) {
+    ui.alert('Could not reach the database. Is migration 115 applied?');
+    return;
+  }
+  log_('Cork City check: ' + queued + ' student(s) queued for a new check.', 'INFO');
+  checkStudentAreasNow();
+}
+
+function describeAreaStats_(stats) {
+  if (stats.error) return 'Could not check: ' + stats.error;
+  if (stats.busy) return 'A check is already running. Try again in a few minutes.';
+  if (stats.quotaPaused) return 'Google\'s daily limit was reached. Checking continues later today.';
+  var parts = [];
+  if (stats.processed === 0) parts.push('Nobody was waiting for a check.');
+  else parts.push('Checked ' + stats.processed + ': ' + stats.inside + ' in Cork City, ' + stats.outside + ' outside, ' + stats.unknown + ' unknown.');
+  if (stats.quotaReached) parts.push('Google\'s daily limit was reached; the rest continue later.');
+  if (stats.pendingLeft > 0) parts.push(stats.pendingLeft + ' still waiting (checked every 10 minutes).');
+  return parts.join(' ');
+}
+
+/**
+ * Works through the queue until it is empty, the time budget runs out or Google's daily
+ * limit is reached. Overlapping runs are skipped, not queued.
+ */
+function checkPendingAreas_(options) {
+  var opts = options || {};
+  var startedAt = new Date().toISOString();
+  var startMs = Date.now();
+  var budgetMs = opts.budgetMs || AREA_RUN_BUDGET_MS_;
+  var stats = { processed: 0, inside: 0, outside: 0, unknown: 0, stale: 0, failed: 0, pendingLeft: 0, quotaReached: false };
+
+  var props = PropertiesService.getScriptProperties();
+  if (!opts.ignoreQuotaPause) {
+    var hitAt = parseInt(props.getProperty(AREA_QUOTA_PROP_) || '0', 10);
+    if (hitAt && Date.now() - hitAt < AREA_QUOTA_PAUSE_MS_) {
+      stats.quotaPaused = true;
+      return stats;
+    }
+  }
+
+  var cache = CacheService.getScriptCache();
+  if (cache.get(AREA_GUARD_CACHE_KEY_)) {
+    stats.busy = true;
+    return stats;
+  }
+  cache.put(AREA_GUARD_CACHE_KEY_, String(Date.now()), AREA_GUARD_TTL_SEC_);
+
+  // Answers waiting to be stored; stored AREA_RECORD_BATCH_ at a time
+  var answers = [];
+  var storeAnswers = function () {
+    if (!answers.length) return true;
+    var sent = answers;
+    answers = [];
+    var results = _fetch('rpc/record_student_areas', 'post', { p_results: sent });
+    if (!Array.isArray(results) || results.length !== sent.length) {
+      stats.error = 'the answers could not be stored (is migration 115 applied?)';
+      return false;
+    }
+    for (var r = 0; r < results.length; r++) {
+      stats.processed++;
+      stats.pendingLeft = Math.max(0, stats.pendingLeft - 1);
+      if (results[r] === 'inside') stats.inside++;
+      else if (results[r] === 'outside') stats.outside++;
+      else if (results[r] === 'unknown') stats.unknown++;
+      else stats.stale++;
+    }
+    return true;
+  };
+
+  try {
+    var seen = {};
+    while (Date.now() - startMs < budgetMs && !stats.quotaReached) {
+      var queue = _fetch('rpc/get_area_check_queue', 'post', { p_limit: AREA_QUEUE_BATCH_ });
+      if (!Array.isArray(queue)) {
+        stats.error = 'the area check queue could not be read (is migration 115 applied?)';
+        break;
+      }
+      if (!queue.length) {
+        stats.pendingLeft = 0;
+        break;
+      }
+      stats.pendingLeft = Number(queue[0].pending_total) || queue.length;
+
+      var looked = 0;
+      var stored = true;
+      for (var i = 0; i < queue.length; i++) {
+        if (Date.now() - startMs >= budgetMs) break;
+        var row = queue[i];
+        // A student whose lookup failed is not tried again in this run
+        var seenKey = row.id + '|' + (row.eircode || '') + '|' + (row.address || '');
+        if (seen[seenKey]) continue;
+        seen[seenKey] = true;
+
+        var point = null;
+        try {
+          point = locateForArea_(row);
+        } catch (err) {
+          if (err instanceof AreaQuotaError_) {
+            stats.quotaReached = true;
+            props.setProperty(AREA_QUOTA_PROP_, String(Date.now()));
+            log_('Cork City check: Google Maps daily limit reached (' + err.message + '). Continuing later.', 'WARN');
+            break;
+          }
+          stats.failed++;
+          log_('Cork City check: lookup failed for student ' + row.id + ': ' + err, 'WARN');
+          if (stats.failed >= 5) break;
+          continue;
+        }
+
+        looked++;
+        answers.push({
+          student_id: row.id,
+          eircode: row.eircode,
+          address: row.address,
+          lat: point ? point.lat : null,
+          lng: point ? point.lng : null,
+          source: point ? point.source : null
+        });
+        if (answers.length >= AREA_RECORD_BATCH_ && !(stored = storeAnswers())) break;
+      }
+
+      // Whatever was found before a stop is stored too
+      if (stored) stored = storeAnswers();
+      // Checked students leave the queue, so the next read brings the next ones
+      if (!stored || !looked || stats.failed >= 5) break;
+    }
+  } finally {
+    try { cache.remove(AREA_GUARD_CACHE_KEY_); } catch (ignore) {}
+  }
+
+  if (stats.processed > 0 || stats.error || stats.failed > 0) {
+    recordSyncRun_('checkStudentAreas', stats.error || stats.failed > 0 ? 'warn' : 'ok', startedAt, {
+      processedCount: stats.processed,
+      skippedCount: stats.stale + stats.failed,
+      errorMessage: stats.error || (stats.failed > 0 ? stats.failed + ' lookup(s) failed' : null),
+      details: {
+        inside: stats.inside,
+        outside: stats.outside,
+        unknown: stats.unknown,
+        pendingLeft: stats.pendingLeft,
+        quotaReached: stats.quotaReached
+      }
+    });
+  }
+  return stats;
+}
+
+/**
+ * Where does this student live? Tries the Eircode, then the address.
+ * Returns { lat, lng, source } or null when neither can be placed precisely.
+ * Throws AreaQuotaError_ when Google's daily limit is reached.
+ */
+function locateForArea_(row) {
+  var eircode = String(row.eircode_found || '').toUpperCase();
+  if (eircode.length === 7) {
+    var spaced = eircode.slice(0, 3) + ' ' + eircode.slice(3);
+    var byCode = geocodeForArea_(spaced + ', Ireland', function (result) {
+      return resultHasEircode_(result, eircode);
+    });
+    if (byCode) return { lat: byCode.lat, lng: byCode.lng, source: 'eircode' };
+  }
+
+  // A sane length for Google (an address is never this long; a pasted note might be)
+  var address = String(row.address || '').replace(/\s+/g, ' ').trim().substring(0, 200);
+  if (looksLikeAddress_(address)) {
+    var byAddress = geocodeForArea_(address, isPreciseAreaResult_);
+    if (byAddress) return { lat: byAddress.lat, lng: byAddress.lng, source: 'address' };
+  }
+  return null;
+}
+
+function looksLikeAddress_(text) {
+  if (!text || text.length < 4) return false;
+  if (!/[A-Za-z\u00C0-\u024F\u0400-\u04FF]{3}/.test(text)) return false;
+  return !AREA_NOT_AN_ADDRESS_RE_.test(text.replace(/[.,!]+$/, '').trim());
+}
+
+/** First result that `accept` takes, as { lat, lng }; null when there is none. */
+function geocodeForArea_(query, accept) {
+  var response;
+  try {
+    response = Maps.newGeocoder()
+      .setRegion('ie')
+      .setLanguage('en')
+      .setBounds(AREA_BIAS_BOUNDS_.south, AREA_BIAS_BOUNDS_.west, AREA_BIAS_BOUNDS_.north, AREA_BIAS_BOUNDS_.east)
+      .geocode(query);
+  } catch (err) {
+    if (/too many times|quota|rate limit|OVER_QUERY_LIMIT/i.test(String(err))) {
+      throw new AreaQuotaError_(String(err).substring(0, 200));
+    }
+    throw err;
+  } finally {
+    Utilities.sleep(AREA_LOOKUP_PAUSE_MS_);
+  }
+
+  var status = response && response.status;
+  if (status === 'OVER_QUERY_LIMIT' || status === 'OVER_DAILY_LIMIT') {
+    throw new AreaQuotaError_(status);
+  }
+  if (status !== 'OK' || !response.results) return null;
+
+  for (var i = 0; i < response.results.length; i++) {
+    var result = response.results[i];
+    var loc = result.geometry && result.geometry.location;
+    if (!loc || typeof loc.lat !== 'number' || typeof loc.lng !== 'number') continue;
+    if (accept(result)) return { lat: loc.lat, lng: loc.lng };
+  }
+  return null;
+}
+
+/** Google found exactly this Eircode (not just its routing area). */
+function resultHasEircode_(result, compactEircode) {
+  var parts = result.address_components || [];
+  for (var i = 0; i < parts.length; i++) {
+    var types = parts[i].types || [];
+    if (types.indexOf('postal_code') === -1) continue;
+    var code = String(parts[i].long_name || parts[i].short_name || '').replace(/\s+/g, '').toUpperCase();
+    if (code === compactEircode) return true;
+  }
+  return false;
+}
+
+/** A street, building, estate, neighbourhood or town: precise enough; "Cork" or a county is not. */
+function isPreciseAreaResult_(result) {
+  var types = result.types || [];
+  var precise = false;
+  for (var i = 0; i < types.length; i++) {
+    if (AREA_PRECISE_TYPES_.indexOf(types[i]) !== -1) { precise = true; break; }
+  }
+  if (!precise) return false;
+
+  var isTownLevel = types.indexOf('locality') !== -1 || types.indexOf('postal_town') !== -1 || types.indexOf('colloquial_area') !== -1;
+  if (isTownLevel) {
+    var name = '';
+    var parts = result.address_components || [];
+    for (var j = 0; j < parts.length; j++) {
+      var t = parts[j].types || [];
+      if (t.indexOf('locality') !== -1 || t.indexOf('postal_town') !== -1 || t.indexOf('colloquial_area') !== -1) {
+        name = String(parts[j].long_name || '');
+        break;
+      }
+    }
+    if (AREA_VAGUE_PLACE_RE_.test(name.trim())) return false;
+  }
+  return true;
 }

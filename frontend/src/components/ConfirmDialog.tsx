@@ -11,9 +11,12 @@ interface Props {
     /** May return a promise — the dialog then shows a spinner and blocks double submits until it settles. */
     onConfirm: () => void | Promise<unknown>;
     onCancel: () => void;
+    /** An optional third choice, between Cancel and the main action (e.g. "Invite without them") */
+    secondaryLabel?: string;
+    onSecondary?: () => void;
 }
 
-export default function ConfirmDialog({ open, title, message, confirmLabel = 'Delete', variant = 'danger', onConfirm, onCancel }: Props) {
+export default function ConfirmDialog({ open, title, message, confirmLabel = 'Delete', variant = 'danger', onConfirm, onCancel, secondaryLabel, onSecondary }: Props) {
     const [busy, setBusy] = useState(false);
     const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -72,6 +75,15 @@ export default function ConfirmDialog({ open, title, message, confirmLabel = 'De
                 >
                     Cancel
                 </button>
+                {secondaryLabel && onSecondary && (
+                    <button
+                        onClick={onSecondary}
+                        disabled={busy}
+                        className="h-9 px-3.5 text-xs font-semibold text-primary bg-surface hover:bg-surface-elevated border border-border-strong rounded-xl transition-colors disabled:opacity-50"
+                    >
+                        {secondaryLabel}
+                    </button>
+                )}
                 <button
                     onClick={handleConfirm}
                     disabled={busy}

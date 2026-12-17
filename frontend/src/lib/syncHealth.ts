@@ -8,7 +8,8 @@ export type SyncJobName =
     | 'syncFromSupabase'
     | 'syncMissingPhoneNumbers'
     | 'syncAllRowsBatched'
-    | 'healthCheck';
+    | 'healthCheck'
+    | 'checkStudentAreas';
 
 export type SyncRunStatus = 'ok' | 'warn' | 'error';
 
@@ -52,6 +53,7 @@ export const SYNC_JOB_LABELS: Record<SyncJobName, string> = {
     syncMissingPhoneNumbers: 'Missing Phones Sync',
     syncAllRowsBatched: 'Full Sheet Export',
     healthCheck: 'Health Check',
+    checkStudentAreas: 'Cork City Check',
 };
 
 function isMissingSyncTable(error: { code?: string; message?: string } | null | undefined): boolean {

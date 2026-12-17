@@ -24,6 +24,8 @@ export function firstDirection(key: ListSort['key']): ListSort['dir'] {
 
 export type MissingFieldFilter = 'email' | 'phone' | 'eircode' | 'dob';
 export type IrisStatusFilter = 'in_iris' | 'not_in_iris';
+/** Cork City (migration 115): outside only, everyone but them, or couldn't be placed */
+export type AreaListFilter = 'outside' | 'hide_outside' | 'unknown';
 
 export interface StudentFilters {
     /** On this course (any status unless `status` is set too) */
@@ -38,12 +40,14 @@ export interface StudentFilters {
     hasFlags?: boolean;
     /** IRIS sync filter: students already linked in IRIS vs not yet in IRIS */
     irisStatus?: IrisStatusFilter | null;
+    /** Cork City: who lives outside our area (migration 115) */
+    area?: AreaListFilter | null;
 }
 
-export const NO_FILTERS: StudentFilters = { courseId: null, status: null, noCourses: false, missingField: null, hasFlags: false, irisStatus: null };
+export const NO_FILTERS: StudentFilters = { courseId: null, status: null, noCourses: false, missingField: null, hasFlags: false, irisStatus: null, area: null };
 
 export function hasFilters(f: StudentFilters): boolean {
-    return !!f.courseId || !!f.status || f.noCourses || !!f.missingField || !!f.hasFlags || !!f.irisStatus;
+    return !!f.courseId || !!f.status || f.noCourses || !!f.missingField || !!f.hasFlags || !!f.irisStatus || !!f.area;
 }
 
 /** Does a student with these enrollments pass the filters? */
@@ -64,6 +68,11 @@ export function matchesFilters(
         const inIris = Boolean(student.iris_id && student.iris_id.trim() !== '');
         if (f.irisStatus === 'in_iris' && !inIris) return false;
         if (f.irisStatus === 'not_in_iris' && inIris) return false;
+    }
+    if (f.area && student) {
+        if (f.area === 'outside' && student.area !== 'outside') return false;
+        if (f.area === 'hide_outside' && student.area === 'outside') return false;
+        if (f.area === 'unknown' && student.area !== 'unknown') return false;
     }
     const list = enrollments ?? [];
     if (f.noCourses) return list.length === 0;
@@ -171,7 +180,7 @@ export async function fetchStudentsListPage(context: { pageParam?: number; query
 }
 
 /**
- * Server-paginated filtered/sorted student list via get_admin_students_page (migrations 101, 106, 110 & 112).
+ * Server-paginated filtered/sorted student list via get_admin_students_page (migrations 101, 106, 110, 112 & 115).
  * Returns null if the RPC is not yet installed (PGRST202 / 42883), letting StudentList fall back
  * to client-side filtering without breaking pre-migration environments.
  */
@@ -201,10 +210,12 @@ export async function fetchAdminStudentsRpcPage({
     };
     const needsHygiene = !!filters.missingField || !!filters.hasFlags;
     const needsIris = !!filters.irisStatus;
+    const needsArea = !!filters.area;
     const rpcArgs = {
         ...baseArgs,
         ...(needsHygiene ? { p_missing_field: filters.missingField ?? null, p_has_flags: filters.hasFlags ? true : null } : {}),
         ...(needsIris ? { p_iris_status: filters.irisStatus } : {}),
+        ...(needsArea ? { p_area: filters.area } : {}),
     };
     const { data, error } = await supabase.rpc('get_admin_students_page', rpcArgs);
     if (error) {

@@ -22,6 +22,7 @@ export const STUDENT_VIEW_KEYS = [
     'viewer_course_roster',
     'analytics_enrollments_v2',
     'dashboard_stats',
+    'student_areas',
 ] as const;
 
 /**

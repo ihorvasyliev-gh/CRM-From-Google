@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, Star, Pencil, Send, CheckCircle, GraduationCap, AlertTriangle, AlertCircle, Mail, MailX, Phone, Award, Info, Clock, MapPin, MessageSquare, ArrowRightLeft, X, MoreHorizontal, Calendar, Globe } from 'lucide-react';
 import { useDraggable, type DraggableSyntheticListeners } from '@dnd-kit/core';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
-import { getCoursePill, type EnrollmentStatus, type StudentFlag } from '../../lib/types';
+import { getCoursePill, type EnrollmentStatus, type StudentArea, type StudentFlag } from '../../lib/types';
 import { formatDateChoiceList, formatLocalDate, formatShortDate, formatShortDateList, formatDisplayDate } from '../../lib/dateUtils';
 import { formatPhoneForWhatsApp, formatPhoneForCall, formatPhoneDisplay, formatWhatsAppUrlWithText, formatWhatsAppInviteMessage, formatWhatsAppReminderMessage } from '../../lib/contactUtils';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
@@ -16,6 +16,7 @@ import { sessionShortNote, sessionTooltip, type CourseSession } from '../../lib/
 import { useModalBehavior } from '../../hooks/useModalBehavior';
 import { useDialogMount } from '../../hooks/usePresence';
 import DialogLayer from '../ui/DialogLayer';
+import AreaBadge from '../AreaBadge';
 
 /** Statuses offered by the card's "move to" menu, in menu order. */
 const MOVE_TARGETS: readonly EnrollmentStatus[] = ['requested', 'invited', 'confirmed', 'completed', 'rejected', 'withdrawn'];
@@ -47,6 +48,8 @@ interface EnrollmentCardProps {
     onCopyWhatsAppMessage?: (enrollment: EnrollmentRow) => void;
     /** True when the student's email is in the email_opt_outs table */
     emailOptedOut?: boolean;
+    /** Where the student lives, relative to Cork City (marked when outside, approved or unknown) */
+    area?: StudentArea | null;
     /** Opens the Pending Approvals dialog when clicking a card's completion-requested pill */
     onOpenApprovals?: () => void;
     /** Time, place and days of the course date the student is invited to / confirmed for */
@@ -247,6 +250,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     onChangeVariant,
     onCopyWhatsAppMessage,
     emailOptedOut = false,
+    area,
     onOpenApprovals,
     session,
     dropIn = true,
@@ -753,6 +757,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                             <MailX size={10} className="shrink-0" /> Unsub
                         </span>
                     )}
+                    <AreaBadge area={area} variant="card" />
                 </div>
 
                 {/* Row 3: Contacts & date; in a narrow card the date wraps under the phone rather than cutting it off */}
@@ -1237,6 +1242,7 @@ const sameCardData = (prev: EnrollmentCardProps, next: EnrollmentCardProps) =>
     prev.onChangeVariant === next.onChangeVariant &&
     prev.onCopyWhatsAppMessage === next.onCopyWhatsAppMessage &&
     prev.emailOptedOut === next.emailOptedOut &&
+    prev.area === next.area &&
     prev.onOpenApprovals === next.onOpenApprovals &&
     prev.session === next.session &&
     (prev.studentFlags?.length || 0) === (next.studentFlags?.length || 0) &&

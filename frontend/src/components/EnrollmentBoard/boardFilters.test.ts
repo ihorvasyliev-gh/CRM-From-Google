@@ -4,11 +4,12 @@ import {
     computeColumnGroups,
     computeCourseActiveCounts,
     computeCourseActivePeopleCounts,
+    matchesAreaFilter,
     matchesAttributeFilters,
     pickTopN,
 } from './boardFilters';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
-import type { StudentFlag } from '../../lib/types';
+import type { StudentArea, StudentFlag } from '../../lib/types';
 
 function makeRow(id: string, over: Partial<EnrollmentRow> = {}): EnrollmentRow {
     return {
@@ -152,6 +153,41 @@ describe('matchesAttributeFilters', () => {
         expect(matchesAttributeFilters(noEmail, { ...defaults, emailFilter: 'unreachable' }, flags, optedOut)).toBe(true);
         expect(matchesAttributeFilters(normal, { ...defaults, emailFilter: 'emailable' }, flags, optedOut)).toBe(true);
         expect(matchesAttributeFilters(unsub, { ...defaults, emailFilter: 'emailable' }, flags, optedOut)).toBe(false);
+    });
+
+    it('filters by where the student lives (Cork City)', () => {
+        const areas = new Map<string, StudentArea>([
+            ['st-out', 'outside'],
+            ['st-ok', 'approved'],
+            ['st-unknown', 'unknown'],
+        ]);
+        const out = makeRow('out');
+        const ok = makeRow('ok');
+        const unknown = makeRow('unknown');
+        const inside = makeRow('inside');
+
+        const pick = (areaFilter: 'all' | 'outside' | 'hide_outside' | 'unknown') =>
+            [out, ok, unknown, inside]
+                .filter(row => matchesAttributeFilters(row, { ...defaults, areaFilter }, flags, optedOut, areas))
+                .map(row => row.id);
+
+        expect(pick('all')).toEqual(['out', 'ok', 'unknown', 'inside']);
+        expect(pick('outside')).toEqual(['out']);
+        expect(pick('hide_outside')).toEqual(['ok', 'unknown', 'inside']);
+        expect(pick('unknown')).toEqual(['unknown']);
+        // Before the areas load, nobody is outside
+        expect(matchesAttributeFilters(out, { ...defaults, areaFilter: 'outside' }, flags, optedOut)).toBe(false);
+        expect(matchesAttributeFilters(out, { ...defaults, areaFilter: 'hide_outside' }, flags, optedOut)).toBe(true);
+    });
+});
+
+describe('matchesAreaFilter', () => {
+    it('keeps approved people when outsiders are hidden', () => {
+        expect(matchesAreaFilter('approved', 'hide_outside')).toBe(true);
+        expect(matchesAreaFilter('approved', 'outside')).toBe(false);
+        expect(matchesAreaFilter(null, 'hide_outside')).toBe(true);
+        expect(matchesAreaFilter(undefined, 'unknown')).toBe(false);
+        expect(matchesAreaFilter('outside', 'all')).toBe(true);
     });
 });
 

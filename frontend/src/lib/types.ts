@@ -17,8 +17,27 @@ export interface Student {
     iris_id?: string | null;
     /** Direct HTTPS link to this person's Dynamics 365 IRIS record (migration 112). */
     iris_url?: string | null;
+    /**
+     * Lives inside Cork City, our service area? (migration 115). What the app shows: a hand-set
+     * answer wins over the automatic one; NULL = not checked yet (or the migration isn't applied).
+     */
+    area?: StudentArea | null;
+    /** The automatic answer, from the Eircode / address (NULL = waiting for the check) */
+    area_auto?: 'inside' | 'outside' | 'unknown' | null;
+    /** What the automatic answer was based on */
+    area_source?: 'eircode' | 'address' | 'routing_key' | null;
+    /** Set by hand in the profile; wins over area_auto */
+    area_override?: 'inside' | 'outside' | null;
+    /** Lives outside, but we take them anyway */
+    area_approved?: boolean | null;
+    area_lat?: number | null;
+    area_lng?: number | null;
+    area_checked_at?: string | null;
     created_at: string;
 }
+
+/** Where a student lives, relative to Cork City (students.area, migration 115). */
+export type StudentArea = 'inside' | 'outside' | 'approved' | 'unknown';
 
 export interface Course {
     id: string;

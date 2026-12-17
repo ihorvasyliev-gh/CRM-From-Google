@@ -1,5 +1,5 @@
 import { Children, isValidElement, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Archive, ChevronLeft, ChevronRight, Link2, Search, X, UserPlus, Globe, SlidersHorizontal, ArrowDownUp, Calendar, GraduationCap, Timer, Star, AlertTriangle, Clock, Pencil, MailX } from 'lucide-react';
+import { Archive, ChevronLeft, ChevronRight, Link2, Search, X, UserPlus, Globe, SlidersHorizontal, ArrowDownUp, Calendar, GraduationCap, Timer, Star, AlertTriangle, Clock, Pencil, MailX, MapPinX, MapPinSearch } from 'lucide-react';
 import { formatDayDateShort, formatShortDate } from '../../lib/dateUtils';
 import DateCalendarPicker from './DateCalendarPicker';
 import { useIsSmallScreen } from '../../hooks/useScreenSize';
@@ -9,7 +9,7 @@ import Modal from '../ui/Modal';
 import { buttonCls } from '../ui/buttonStyles';
 import type { InviteFilter } from '../../lib/inviteDeadline';
 import { SORT_HINT, type SortOrder } from './boardSort';
-import type { CourseDateChip, EmailStatusFilter, FlagFilter } from './boardFilters';
+import type { AreaFilter, CourseDateChip, EmailStatusFilter, FlagFilter } from './boardFilters';
 import { showToast } from '../../lib/toast';
 
 export interface AttributeFilterCounts {
@@ -18,6 +18,9 @@ export interface AttributeFilterCounts {
     pendingApproval: number;
     hasNote: number;
     unreachableEmail: number;
+    /** Students marked outside Cork City / area unknown (migration 115) */
+    outsideArea?: number;
+    unknownArea?: number;
 }
 
 interface FilterBarProps {
@@ -69,6 +72,9 @@ interface FilterBarProps {
     setHasNoteOnly?: (v: boolean) => void;
     emailFilter?: EmailStatusFilter;
     setEmailFilter?: (v: EmailStatusFilter) => void;
+    /** Cork City: who lives outside our area (migration 115) */
+    areaFilter?: AreaFilter;
+    setAreaFilter?: (v: AreaFilter) => void;
     attributeCounts?: AttributeFilterCounts;
     /** Withdrawn + rejected enrollments left by the filters; their dialog opens from the bar */
     secondaryCount?: number;
@@ -352,6 +358,8 @@ function FilterBar({
     setHasNoteOnly,
     emailFilter = 'all',
     setEmailFilter,
+    areaFilter = 'all',
+    setAreaFilter,
     attributeCounts,
     secondaryCount = 0,
     onOpenSecondary,
@@ -366,7 +374,7 @@ function FilterBar({
     // Language chips only help when there is something to choose between (or one is already picked)
     const showLanguages = selectedCourse !== 'all' && (uniqueVariants.length > 1 || selectedVariant !== 'all');
     const datesTotal = courseDatesTotal ?? availableCourseDates.reduce((sum, d) => sum + d.count, 0);
-    const hasAttributeControls = !!(setPriorityOnly || setFlagFilter || setPendingApprovalOnly || setHasNoteOnly || setEmailFilter);
+    const hasAttributeControls = !!(setPriorityOnly || setFlagFilter || setPendingApprovalOnly || setHasNoteOnly || setEmailFilter || setAreaFilter);
 
     const selectCourse = (id: string) => {
         setSelectedCourse(id === selectedCourse ? 'all' : id);
@@ -388,6 +396,7 @@ function FilterBar({
         setPendingApprovalOnly?.(false);
         setHasNoteOnly?.(false);
         setEmailFilter?.('all');
+        setAreaFilter?.('all');
     };
 
     const activeFilters: { id: string; label: string; value: string; onRemove: () => void }[] = [];
@@ -442,6 +451,14 @@ function FilterBar({
             label: 'Email',
             value: emailFilter === 'unreachable' ? 'No email / unsub' : 'Can email',
             onRemove: () => setEmailFilter('all'),
+        });
+    }
+    if (areaFilter !== 'all' && setAreaFilter) {
+        activeFilters.push({
+            id: 'area',
+            label: 'Area',
+            value: { outside: 'Outside Cork City', hide_outside: 'Hide outside', unknown: 'Unknown' }[areaFilter],
+            onRemove: () => setAreaFilter('all'),
         });
     }
     // Desktop: the course has its own chip row, and with a course chosen its languages and dates stay
@@ -895,6 +912,41 @@ function FilterBar({
                                     >
                                         Can email
                                     </Chip>
+                                </>
+                            )}
+                            {setAreaFilter && (
+                                <>
+                                    <Chip
+                                        tone="red"
+                                        size="lg"
+                                        active={areaFilter === 'outside'}
+                                        count={attributeCounts?.outsideArea}
+                                        title="People who live outside Cork City, our area of work"
+                                        onClick={() => setAreaFilter(areaFilter === 'outside' ? 'all' : 'outside')}
+                                    >
+                                        <MapPinX size={12} /> Outside Cork City
+                                    </Chip>
+                                    <Chip
+                                        tone="brand"
+                                        size="lg"
+                                        active={areaFilter === 'hide_outside'}
+                                        title="Hide people who live outside Cork City (approved ones stay)"
+                                        onClick={() => setAreaFilter(areaFilter === 'hide_outside' ? 'all' : 'hide_outside')}
+                                    >
+                                        Hide outside
+                                    </Chip>
+                                    {((attributeCounts?.unknownArea ?? 0) > 0 || areaFilter === 'unknown') && (
+                                        <Chip
+                                            tone="amber"
+                                            size="lg"
+                                            active={areaFilter === 'unknown'}
+                                            count={attributeCounts?.unknownArea}
+                                            title="Couldn't tell from the Eircode or address: check by hand in the profile"
+                                            onClick={() => setAreaFilter(areaFilter === 'unknown' ? 'all' : 'unknown')}
+                                        >
+                                            <MapPinSearch size={12} /> Area unknown
+                                        </Chip>
+                                    )}
                                 </>
                             )}
                         </div>

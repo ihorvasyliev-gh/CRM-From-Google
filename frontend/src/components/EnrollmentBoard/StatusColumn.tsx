@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Check, Copy, Loader2, ListChecks, ChevronLeft, ChevronRight, Calendar, Star, Timer, AlertTriangle, Pencil, MoreHorizontal, BellRing, MailCheck, GraduationCap, Link2, ListTodo, FileArchive, Users } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
-import type { EnrollmentStatus, StudentFlag } from '../../lib/types';
+import type { EnrollmentStatus, StudentArea, StudentFlag } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
 import EnrollmentCard from './EnrollmentCard';
 import { sessionForEnrollment, type CourseSession } from '../../lib/courseSessions';
@@ -113,6 +113,8 @@ interface StatusColumnProps {
     /** Places of students queued in several languages of a course */
     queueDetails: Map<string, string>;
     flagsByStudentId: Map<string, StudentFlag[]>;
+    /** Students marked outside Cork City / approved / area unknown (migration 115) */
+    areasByStudentId?: ReadonlyMap<string, StudentArea>;
     completedCoursesByStudentId: Map<string, Array<{id: string, name: string}>>;
     onFlagClick: (enrollment: EnrollmentRow) => void;
     emptyFlags: StudentFlag[];
@@ -184,6 +186,7 @@ const StatusColumn = function StatusColumn({
     queuePositions,
     queueDetails,
     flagsByStudentId,
+    areasByStudentId,
     completedCoursesByStudentId,
     onFlagClick,
     emptyFlags,
@@ -469,6 +472,7 @@ const StatusColumn = function StatusColumn({
                 onChangeVariant={onChangeVariant}
                 onCopyWhatsAppMessage={onCopyWhatsAppMessage}
                 emailOptedOut={!!emailNorm && optedOutEmails.has(emailNorm)}
+                area={areasByStudentId?.get(enrollment.student_id)}
                 onOpenApprovals={onOpenApprovals}
                 session={sessionForEnrollment(enrollment, sessions)}
                 dropIn={!refiltered && !virtualized}
@@ -969,6 +973,7 @@ export default memo(StatusColumn, (prev, next) => {
     if (prev.onShowDetail !== next.onShowDetail) return false;
     if (prev.onMoveStatus !== next.onMoveStatus) return false;
     if (prev.optedOutEmails !== next.optedOutEmails) return false;
+    if (prev.areasByStudentId !== next.areasByStudentId) return false;
     if (prev.onOpenApprovals !== next.onOpenApprovals) return false;
     if (prev.sessions !== next.sessions) return false;
     if (prev.filters !== next.filters) return false;
