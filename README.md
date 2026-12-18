@@ -77,6 +77,7 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 - **Capacity**: a live "places left" count, and the form closes when the course is full
 - Google Calendar and `.ics` once confirmed; the place links to Google Maps
 - Shared 7-day & day-before session reminders on the dashboard (synced with the board, with Undo)
+- **Upcoming courses page** (`/schedule`, migration 117): every course date from today, also the empty ones, with its places, how many people are confirmed and each course's waiting queue (per language too). Pending invitations are not shown, and only counts leave the database. Refreshes every minute; the link is under **Links to share** on the dashboard
 
 </td>
 </tr>
@@ -249,7 +250,7 @@ flowchart LR
         Admin["🧑‍💼 Admin"]
         Viewer["👀 Viewer"]
         Outreach["📋 External Lists"]
-        Public["🌐 /c/:token · /status"]
+        Public["🌐 /c/:token · /status · /schedule"]
     end
 
     GAS <-->|REST upsert / mirror| DB
@@ -294,7 +295,7 @@ Roles live in Supabase `auth.users.app_metadata.role`. New sign-ups join as **vi
 | 🧾 **PDF Forms** | PDF Forms | Set up PDF form templates (forms, new revisions, column links) and fill them; edit own display name |
 
 > [!NOTE]
-> Public pages (`/confirm`, `/c/:token`, `/status`) never touch tables directly. They call hardened `SECURITY DEFINER` functions with a pinned `search_path`, and anonymous `EXECUTE` is revoked everywhere else. The public cheque requisition page (`/cheque`) makes no database calls at all; `/certificates` only reads the certificate templates switched on in Settings (migration 89), signed out.
+> Public pages (`/confirm`, `/c/:token`, `/status`, `/schedule`) never touch tables directly. They call hardened `SECURITY DEFINER` functions with a pinned `search_path`, and anonymous `EXECUTE` is revoked everywhere else. The public cheque requisition page (`/cheque`) makes no database calls at all; `/certificates` only reads the certificate templates switched on in Settings (migration 89), signed out.
 
 ---
 
