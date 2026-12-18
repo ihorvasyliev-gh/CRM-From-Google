@@ -62,6 +62,7 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 - Drag cards from **Requested → Invited → Confirmed → Completed**; **Withdrawn** and **Rejected** stay to one side
 - Live for every coordinator (Supabase Realtime)
 - One queue per language with in-place language editing (`course_variant`) and shareable cohort URL filters
+- **Ukrainian only for Manual Handling** (migration 118, from 2027): the Ukrainian queues of every other course moved to English by registration date, and a new Ukrainian enrollment there (also an old form answer read again by Apps Script) is saved as English
 - **Session schedule manager**: edit or remove saved course dates, add consecutive multi-day dates, and smart completion dates
 - Bulk & cohort actions: invite with live email preview, follow-up for invited / due-in-48h students, reminders synced with the dashboard, WhatsApp/SMS templates, Excel roster export, documents, `/certificates` handoff, delete — with **Undo** (<kbd>Ctrl</kbd> <kbd>Z</kbd>)
 - Priority stars, notes, queue positions and preset student flags
