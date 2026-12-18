@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react';
-import { Award, Briefcase, Check, ClipboardList, Copy, ExternalLink, Globe, Receipt } from 'lucide-react';
+import { Award, Briefcase, CalendarDays, Check, ClipboardList, Copy, ExternalLink, Globe, Receipt } from 'lucide-react';
 
 export const GOOGLE_FORM_URL = 'https://forms.gle/9U4DsSe5UYnsakJZ8';
 
@@ -19,6 +19,7 @@ interface PublicLink {
 function publicLinks(origin: string = window.location.origin): PublicLink[] {
     return [
         { key: 'form', name: 'Registration form', hint: 'New students sign up', url: GOOGLE_FORM_URL, icon: <ClipboardList size={16} /> },
+        { key: 'schedule', name: 'Upcoming courses', hint: 'Every course date, places taken and the queue', url: `${origin}/schedule`, icon: <CalendarDays size={16} /> },
         { key: 'cheque', name: 'Cheque requisition', hint: 'Made from an invoice, nothing saved', url: `${origin}/cheque`, icon: <Receipt size={16} /> },
         { key: 'certificates', name: 'Certificates', hint: 'A Word template filled in for a group', url: `${origin}/certificates`, icon: <Award size={16} /> },
         { key: 'status', name: 'Employment update', hint: 'Graduates tell us if they are working', url: `${origin}/status`, icon: <Briefcase size={16} /> },

@@ -14,6 +14,7 @@ describe('PublicLinksCard', () => {
         const origin = window.location.origin;
         const expected: [string, string][] = [
             ['Registration form', GOOGLE_FORM_URL],
+            ['Upcoming courses', `${origin}/schedule`],
             ['Cheque requisition', `${origin}/cheque`],
             ['Certificates', `${origin}/certificates`],
             ['Employment update', `${origin}/status`],
@@ -24,7 +25,7 @@ describe('PublicLinksCard', () => {
             expect(link).toHaveAttribute('target', '_blank');
             expect(link).toHaveAttribute('rel', 'noopener noreferrer');
         }
-        expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(4);
+        expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(5);
     });
 
     it('copies the chosen link and shows it was copied', async () => {

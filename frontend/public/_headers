@@ -26,6 +26,10 @@
 /certificates
   X-Robots-Tag: noindex, nofollow
 
+# The public page of upcoming courses: open to anyone with the link, kept out of search engines
+/schedule
+  X-Robots-Tag: noindex, nofollow
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
