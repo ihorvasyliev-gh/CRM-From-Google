@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
-import { Plus, Edit2, Trash2, Users, BookOpen, Languages, Globe, ArrowRight, FileText, Archive, ArchiveRestore, Copy, ArrowUpDown } from 'lucide-react';
+import { Plus, Edit2, Trash2, Users, BookOpen, Languages, Globe, ArrowRight, FileOutput, FileText, Archive, ArchiveRestore, Copy, ArrowUpDown } from 'lucide-react';
 import SearchInput from './ui/SearchInput';
 import Badge from './ui/Badge';
 import { Toolbar } from './ui/Card';
@@ -373,13 +373,13 @@ export default function CourseList() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto">
                     <SearchInput
-                        wrapperClassName="flex-1 sm:w-64"
+                        wrapperClassName="flex-1 basis-[calc(100%-4rem)] sm:basis-auto sm:w-64"
                         placeholder="Search courses..."
                         value={search}
                         onChange={setSearch}
                         aria-label="Search courses"
                     />
-                    <div className="relative">
+                    <div className="relative order-2">
                         <ArrowUpDown size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
                         <select
                             aria-label="Sort courses"
@@ -396,7 +396,7 @@ export default function CourseList() {
                         <button
                             type="button"
                             onClick={() => setShowArchived(prev => !prev)}
-                            className={`md:hidden inline-flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                            className={`md:hidden order-2 inline-flex items-center gap-1.5 h-10 px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                                 showArchived
                                     ? 'bg-brand-500/10 border-brand-500/30 text-brand-600 dark:text-brand-400'
                                     : 'bg-surface border-border-subtle text-muted hover:text-primary'
@@ -406,7 +406,7 @@ export default function CourseList() {
                             <span>{showArchived ? 'Hide' : 'Show'} archived ({archivedCount})</span>
                         </button>
                     )}
-                    <Button variant="primary" size="lg" onClick={openCreate} aria-label="Add Course">
+                    <Button variant="primary" size="lg" onClick={openCreate} aria-label="Add Course" className="order-1 sm:order-3">
                         <Plus size={16} /> <span className="hidden sm:inline">Add Course</span>
                     </Button>
                 </div>
@@ -474,7 +474,7 @@ export default function CourseList() {
                                                 </div>
                                                 <p className="text-xs text-muted flex items-center gap-1.5 mt-0.5">
                                                     <Users size={12} />
-                                                    <span className="font-semibold text-primary tabular-nums">{counts?.total || 0}</span> students enrolled
+                                                    <span className="font-semibold text-primary tabular-nums">{counts?.total || 0}</span> {counts?.total === 1 ? 'enrollment' : 'enrollments'}
                                                 </p>
                                             </div>
                                         </div>
@@ -544,12 +544,12 @@ export default function CourseList() {
                                                     }`}
                                                 >
                                                     <FileText size={12} />
-                                                    <span>{preset.state === 'preset' ? `${preset.templates.length} template${preset.templates.length !== 1 ? 's' : ''}` : off ? 'No documents made' : 'All documents'}</span>
+                                                    <span>{preset.state === 'preset' ? `${preset.templates.length} template${preset.templates.length !== 1 ? 's' : ''}` : off ? 'No documents made' : 'All templates'}</span>
                                                 </button>
                                             </CustomTooltip>
                                         );
                                     })()}
-                                    <CustomTooltip content={`Open ${course.name} in Documents Studio`}>
+                                    <CustomTooltip content={`Make documents for people on ${course.name}`}>
                                         <button
                                             type="button"
                                             onClick={(e) => {
@@ -558,8 +558,8 @@ export default function CourseList() {
                                             }}
                                             className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-semibold border bg-surface border-border-subtle text-muted hover:text-brand-600 dark:hover:text-brand-400 hover:border-brand-500/40 transition active:scale-95"
                                         >
-                                            <FileText size={12} />
-                                            <span>Documents</span>
+                                            <FileOutput size={12} />
+                                            <span>Make documents</span>
                                         </button>
                                     </CustomTooltip>
                                     {/* Always there (a touch screen has no hover); brightens on hover */}

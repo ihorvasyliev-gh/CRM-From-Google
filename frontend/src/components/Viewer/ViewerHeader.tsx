@@ -5,7 +5,7 @@ import NetworkStatusIndicator from '../ui/NetworkStatusIndicator';
 import Modal from '../ui/Modal';
 import StaffNameField from '../StaffNameField';
 import { useViewerUpcoming } from './useViewerData';
-import { daysFromToday } from './viewerUtils';
+import { daysFromToday, pluralize } from './viewerUtils';
 import { Kbd } from './ViewerUI';
 import { kbdLabel, shortcutLabel } from '../../lib/platform';
 
@@ -88,7 +88,7 @@ export default function ViewerHeader({
                             <Icon size={15} className={active ? 'text-brand-500' : ''} />
                             {tab.label}
                             {tab.key === 'home' && todayCount > 0 && (
-                                <span className="ml-0.5 px-1.5 rounded-full bg-emerald-500 text-white text-xs font-bold tabular-nums" title={`${todayCount} session(s) today`}>{todayCount}</span>
+                                <span className="ml-0.5 px-1.5 rounded-full bg-emerald-500 text-white text-xs font-bold tabular-nums" title={`${pluralize(todayCount, 'session')} today`}>{todayCount}</span>
                             )}
                             {active && <span className="absolute left-2 right-2 -bottom-px h-0.5 rounded-full bg-brand-500" />}
                         </button>

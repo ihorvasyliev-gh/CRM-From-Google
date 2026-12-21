@@ -436,7 +436,7 @@ export const AdminHeader = memo(function AdminHeader({
     return (
         <header className="flex sticky top-0 z-20 h-14 bg-background/85 backdrop-blur-md backdrop-saturate-150 border-b border-border-subtle px-8 items-center justify-between gap-4">
             <div className="flex items-baseline gap-3 min-w-0">
-                <h2 className="text-lg font-semibold text-primary tracking-tight">{pageTitle}</h2>
+                <h2 className="text-lg font-semibold text-primary tracking-tight whitespace-nowrap shrink-0">{pageTitle}</h2>
                 {subtitle && (
                     <p className="text-[13px] text-muted truncate">{subtitle}</p>
                 )}

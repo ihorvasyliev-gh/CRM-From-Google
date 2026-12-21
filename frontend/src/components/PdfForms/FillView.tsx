@@ -25,6 +25,7 @@ import CrmRosterSource from './CrmRosterSource';
 import PreviewModal from './PreviewModal';
 import SheetPicker from './SheetPicker';
 import RowReviewModal from './RowReviewModal';
+import { todayISO } from '../../lib/dateUtils';
 
 const DocxPreviewModal = lazyWithRetry(() => import('./DocxPreviewModal'));
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -295,7 +296,7 @@ export default function FillView({ template, initialWorkbook = null, initialShee
         setResult(null);
         setProgress({ done: 0, total: 1 });
         try {
-            const baseName = safeFileName(`${template.name} ${new Date().toISOString().slice(0, 10)}`) || 'forms';
+            const baseName = safeFileName(`${template.name} ${todayISO()}`) || 'forms';
             const opts = {
                 separate: output !== 'combined',
                 combined: output !== 'separate',

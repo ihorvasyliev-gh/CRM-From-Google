@@ -66,6 +66,7 @@ import {
     OutcomeFiltersSheet,
     type ActiveOutcomeFilter,
 } from './OutcomeMobileControls';
+import { pluralize } from '../lib/plural';
 
 export interface OutcomesListProps {
     onOpenStudentDetail?: (studentId: string) => void;
@@ -994,7 +995,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                 });
             } else {
                 showToast(
-                    `Marked ${allowed.length} graduate(s) as pending.${skippedText}`,
+                    `Marked ${pluralize(allowed.length, 'graduate')} as pending${skippedText}`,
                     'success',
                     { action: undoAction, duration: OUTCOME_UNDO_MS },
                 );
@@ -1153,9 +1154,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                     hint={
                         displayStats.resentNotWorking > 0
                             ? `incl. ${displayStats.resentNotWorking} follow-up${displayStats.resentNotWorking === 1 ? '' : 's'}`
-                            : displayStats.notContacted > 0
-                                ? `${displayStats.notContacted} not contacted`
-                                : undefined
+                            : 'Emailed, no answer yet'
                     }
                     compactMobile
                     className="shrink-0 w-[148px] snap-start md:w-auto"
@@ -1763,8 +1762,8 @@ const GraduatesTable = memo(function GraduatesTable({
                                 <SortHeader label="Completed" column="completed" sort={sort} onSort={onSort} className="hidden lg:table-cell" />
                                 <SortHeader label="Tracking" column="tracking" sort={sort} onSort={onSort} />
                                 <SortHeader label="Employment" column="employment" sort={sort} onSort={onSort} />
-                                <SortHeader label="Updated" column="updated" sort={sort} onSort={onSort} className="hidden lg:table-cell" />
-                                <th className="py-3 px-4 text-right text-xs font-semibold text-muted uppercase tracking-wider">Actions</th>
+                                <SortHeader label="Updated" column="updated" sort={sort} onSort={onSort} className="hidden min-[1420px]:table-cell" />
+                                <th className="py-3 px-4 lg:px-3 text-right text-xs font-semibold text-muted uppercase tracking-wider">Actions</th>
                             </>
                         )}
                     </tr>
@@ -2022,7 +2021,7 @@ const GraduateTableRow = memo(function GraduateTableRow({
             </td>
             {!isPhone && (
                 <>
-                    <td className="py-3 px-4 hidden md:table-cell">
+                    <td className="py-3 px-4 lg:px-3 hidden md:table-cell">
                         <div className="flex flex-wrap gap-1">
                             {grad.courses.map(c => (
                                 <span key={c} className="text-xs font-medium px-2 py-0.5 rounded-full bg-brand-500/10 text-brand-700 dark:text-brand-300 truncate max-w-[120px]">
@@ -2036,7 +2035,7 @@ const GraduateTableRow = memo(function GraduateTableRow({
                             </p>
                         )}
                     </td>
-                    <td className="py-3 px-4 hidden lg:table-cell whitespace-nowrap">
+                    <td className="py-3 px-4 lg:px-3 hidden lg:table-cell whitespace-nowrap">
                         {completedDate ? (
                             <span className="text-xs text-muted tabular-nums" title={courseDatesTooltip}>
                                 {formatDisplayDate(completedDate)}
@@ -2045,7 +2044,7 @@ const GraduateTableRow = memo(function GraduateTableRow({
                             <span className="text-xs text-muted italic">—</span>
                         )}
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-4 lg:px-3">
                         <TrackingBadge status={grad.tracking_status} />
                         {grad.tracking_status === 'pending' && grad.last_sent_at && (
                             <p className="text-xs text-muted mt-0.5 tabular-nums">
@@ -2074,7 +2073,7 @@ const GraduateTableRow = memo(function GraduateTableRow({
                             </div>
                         )}
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-4 lg:px-3">
                         <EmploymentBadge status={grad.tracking_status} row={grad} />
                         {grad.tracking_status === 'responded' && grad.is_working && grad.started_month && (
                             <p className="text-xs text-muted mt-0.5">
@@ -2082,14 +2081,14 @@ const GraduateTableRow = memo(function GraduateTableRow({
                             </p>
                         )}
                     </td>
-                    <td className="py-3 px-4 hidden lg:table-cell">
+                    <td className="py-3 px-4 lg:px-3 hidden min-[1420px]:table-cell">
                         {grad.status_updated_at ? (
                             <span className="text-xs text-muted">{formatDisplayDate(grad.status_updated_at)}</span>
                         ) : (
                             <span className="text-xs text-muted italic">—</span>
                         )}
                     </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <td className="py-3 px-4 lg:px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
                             {(grad.tracking_status !== 'responded' || claimState.claim) && (
                                 <CallingToggleButton

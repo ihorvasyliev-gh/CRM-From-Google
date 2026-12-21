@@ -49,6 +49,7 @@ import { showToast } from '../lib/toast';
 import type { InviteFilter } from '../lib/inviteDeadline';
 import { computeQueuePositions } from '../lib/queuePositions';
 import { useBoardFilters } from './EnrollmentBoard/useBoardFilters';
+import { pluralize } from '../lib/plural';
 
 const EMPTY_FLAGS: import('../lib/types').StudentFlag[] = [];
 const EMPTY_ITEMS: EnrollmentRow[] = [];
@@ -1395,7 +1396,7 @@ export default function EnrollmentBoard({
             <ConfirmDialog
                 open={bulkDeleteOpen}
                 title="Delete Selected Enrollments"
-                message={`Delete ${bulkActions.selectedIds.size} selected enrollment(s)? This cannot be undone.`}
+                message={`Delete ${pluralize(bulkActions.selectedIds.size, 'selected enrollment')}? This cannot be undone.`}
                 confirmLabel="Delete All"
                 onConfirm={() => { bulkActions.handleBulkDelete(); setBulkDeleteOpen(false); }}
                 onCancel={() => setBulkDeleteOpen(false)}
@@ -1422,8 +1423,8 @@ export default function EnrollmentBoard({
                 const targetLabel = STATUS_CONFIG[shownBulkMove.newStatus]?.label || shownBulkMove.newStatus;
                 const isAllConfirmed = shownBulkMove.confirmedCount === shownBulkMove.totalCount;
                 const message = isAllConfirmed
-                    ? `Are you sure you want to move ${shownBulkMove.totalCount} confirmed enrollment(s) to ${targetLabel}?`
-                    : `Are you sure you want to move ${shownBulkMove.totalCount} enrollment(s) (${shownBulkMove.confirmedCount} currently confirmed) to ${targetLabel}?`;
+                    ? `Are you sure you want to move ${pluralize(shownBulkMove.totalCount, 'confirmed enrollment')} to ${targetLabel}?`
+                    : `Are you sure you want to move ${pluralize(shownBulkMove.totalCount, 'enrollment')} (${shownBulkMove.confirmedCount} currently confirmed) to ${targetLabel}?`;
                 return (
                     <ConfirmDialog
                         open={!!bulkConfirmMoveTarget}

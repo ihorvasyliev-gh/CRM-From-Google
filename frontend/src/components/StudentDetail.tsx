@@ -6,7 +6,7 @@ import { useApproveCompletion, useRejectCompletion } from '../hooks/useApprovals
 import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus, FileText, Hash } from 'lucide-react';
 import { Student, getAvatarGradient, cleanVariant, fullName, type EnrollmentStatus, type EmploymentStatusRow } from '../lib/types';
 import { changeEnrollmentStatus, restoreEnrollments } from '../lib/enrollmentStatus';
-import { formatPhoneForWhatsApp, formatPhoneForCall, formatGoogleMapsUrl, formatStudentContactSummary, normalizePhone, formatEircode, safeIrisUrl } from '../lib/contactUtils';
+import { formatPhoneDisplay, formatPhoneForWhatsApp, formatPhoneForCall, formatGoogleMapsUrl, formatStudentContactSummary, normalizePhone, formatEircode, safeIrisUrl } from '../lib/contactUtils';
 import { emailProblem } from '../lib/emailValidation';
 import { formatDateLongWithWeekday, todayISO, formatDisplayDate, formatLocalDate, formatShortDate } from '../lib/dateUtils';
 import { useCourseSessions } from '../hooks/useCourseSessions';
@@ -285,7 +285,7 @@ function InlineEditField({
                 <span className="text-muted">{icon}</span>
                 <span className="flex-1 min-w-0">
                     <span className="block text-xs text-muted font-medium">{label}</span>
-                    <span className="block text-sm text-primary">{displayValue || value || <span className="text-muted italic">Not set</span>}</span>
+                    <span className="block text-sm text-primary break-words">{displayValue || value || <span className="text-muted italic">Not set</span>}</span>
                 </span>
             </button>
             {extraActions && (
@@ -878,6 +878,31 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
 
                 {/* Header */}
                 <div className="sticky top-0 z-10 bg-surface border-b border-border-subtle px-5 py-3.5 sm:py-4">
+                    {(onPrev || onNext) && (
+                        <div className="flex items-center w-fit mb-2.5 border border-border-subtle rounded-lg overflow-hidden">
+                            <button
+                                type="button"
+                                onClick={onPrev}
+                                disabled={!onPrev}
+                                aria-label="Previous student (K)"
+                                title="Previous student (K)"
+                                className="p-1.5 text-muted hover:text-primary hover:bg-surface-elevated disabled:opacity-30 transition-colors"
+                            >
+                                <ChevronLeft size={14} />
+                            </button>
+                            {navLabel && <span className="px-1.5 text-[11px] font-mono text-muted tabular-nums">{navLabel}</span>}
+                            <button
+                                type="button"
+                                onClick={onNext}
+                                disabled={!onNext}
+                                aria-label="Next student (J)"
+                                title="Next student (J)"
+                                className="p-1.5 text-muted hover:text-primary hover:bg-surface-elevated disabled:opacity-30 transition-colors"
+                            >
+                                <ChevronRight size={14} />
+                            </button>
+                        </div>
+                    )}
                     <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-3 min-w-0 flex-1">
                             <div className={`w-11 h-11 bg-linear-to-br ${getAvatarGradient(student.id)} rounded-full flex items-center justify-center text-white font-bold text-sm ring-2 ring-surface-elevated shadow-md shrink-0`}>
@@ -945,11 +970,11 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                     </form>
                                 ) : (
                                     <div className="flex items-center gap-1 min-w-0 group/name">
-                                        <h2 className="font-bold text-primary truncate">
+                                        <h2 className="font-bold text-primary leading-snug break-words min-w-0">
                                             <button
                                                 type="button"
                                                 onClick={() => handleCopyField(fullName(student), 'Name')}
-                                                className="text-left cursor-pointer hover:text-brand-500 dark:hover:text-brand-400 transition-colors truncate max-w-full"
+                                                className="text-left cursor-pointer hover:text-brand-500 dark:hover:text-brand-400 transition-colors max-w-full"
                                                 title="Click to copy name to clipboard"
                                             >
                                                 {student.first_name} {student.last_name}
@@ -999,32 +1024,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                 </div>
                             </div>
                         </div>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                            {(onPrev || onNext) && (
-                                <div className="flex items-center mr-1 border border-border-subtle rounded-lg overflow-hidden">
-                                    <button
-                                        type="button"
-                                        onClick={onPrev}
-                                        disabled={!onPrev}
-                                        aria-label="Previous student (K)"
-                                        title="Previous student (K)"
-                                        className="p-1.5 text-muted hover:text-primary hover:bg-surface-elevated disabled:opacity-30 transition-colors"
-                                    >
-                                        <ChevronLeft size={14} />
-                                    </button>
-                                    {navLabel && <span className="px-1 text-[10px] font-mono text-muted tabular-nums">{navLabel}</span>}
-                                    <button
-                                        type="button"
-                                        onClick={onNext}
-                                        disabled={!onNext}
-                                        aria-label="Next student (J)"
-                                        title="Next student (J)"
-                                        className="p-1.5 text-muted hover:text-primary hover:bg-surface-elevated disabled:opacity-30 transition-colors"
-                                    >
-                                        <ChevronRight size={14} />
-                                    </button>
-                                </div>
-                            )}
+                        <div className="flex items-center gap-0.5 shrink-0 self-start">
                             <button
                                 type="button"
                                 onClick={() => {
@@ -1164,6 +1164,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                 icon={<Phone size={14} />}
                                 label="Phone"
                                 value={student.phone || ''}
+                                displayValue={formatPhoneDisplay(student.phone)}
                                 field="phone"
                                 type="tel"
                                 studentId={student.id}

@@ -13,6 +13,8 @@ import { formatPhoneDisplay } from '../lib/contactUtils';
 import type { CourseSession } from '../lib/courseSessions';
 import { downloadXlsx, type Row as XlsxRow } from '../lib/excelExport';
 import { cleanVariant, fullName } from '../lib/types';
+import { pluralize } from '../lib/plural';
+import { STATUS_CONFIG } from '../lib/statusConfig';
 
 
 function collectEmails(enrollments: EnrollmentRow[]): string {
@@ -153,6 +155,7 @@ export function useBulkActions({
                 .map(e => saved.has(e.id) ? { ...e, ...saved.get(e.id)! } : e)
             );
             if (!explicitIds) setSelectedIds(new Set());
+            const statusLabel = STATUS_CONFIG[newStatus]?.label ?? newStatus;
 
             const undo = () => undoStatusChange({
                 queryClient, setEnrollments, undo: undoData, removedRows: removed, showToast,
@@ -161,14 +164,14 @@ export function useBulkActions({
 
             if (removeFailed) {
                 queryClient.invalidateQueries({ queryKey: ['enrollments'] });
-                showToast(`${updated.length} enrollment(s) → ${newStatus}, but the requested duplicates could not be removed`, 'error');
+                showToast(`${pluralize(updated.length, 'enrollment')} → ${statusLabel}, but the requested duplicates could not be removed`, 'error');
                 return;
             }
             const removedCount = undoData.removed.length;
-            const extra = removedCount > 0 ? `, removed ${removedCount} requested variant(s)` : '';
+            const extra = removedCount > 0 ? `, removed ${pluralize(removedCount, 'other request')}` : '';
             const runUndo = () => { void undo(); };
             registerBoardUndo(runUndo, UNDO_TOAST_MS);
-            showToast(`${updated.length} enrollment(s) → ${newStatus}${extra}`, 'success', {
+            showToast(`${pluralize(updated.length, 'enrollment')} → ${statusLabel}${extra}`, 'success', {
                 action: { label: 'Undo', kind: 'undo', onClick: runUndo },
                 duration: UNDO_TOAST_MS,
             });
@@ -199,7 +202,7 @@ export function useBulkActions({
         },
         onSuccess: ({ ids, priority }) => {
             setSelectedIds(new Set());
-            showToast(priority ? `${ids.length} enrollment(s) marked as priority` : `Removed priority from ${ids.length} enrollment(s)`, 'success');
+            showToast(priority ? `${pluralize(ids.length, 'enrollment')} marked as priority` : `Removed priority from ${pluralize(ids.length, 'enrollment')}`, 'success');
         },
         onError: (_err, _vars, context) => {
             if (context?.previousEnrollments) {
@@ -263,7 +266,7 @@ export function useBulkActions({
             const byId = new Map(updates.map(u => [u.id, u.notes]));
             setEnrollments(prev => prev.map(e => byId.has(e.id) ? { ...e, notes: byId.get(e.id)! } : e));
             setSelectedIds(new Set());
-            showToast(`Note updated on ${updates.length} enrollment(s)`, 'success');
+            showToast(`Note updated on ${pluralize(updates.length, 'enrollment')}`, 'success');
         },
         onError: (_err, _vars, context) => {
             if (context?.previousEnrollments) {
@@ -350,7 +353,7 @@ export function useBulkActions({
         },
         onSuccess: ({ ids, explicit }) => {
             if (!explicit) setSelectedIds(new Set());
-            showToast(`${ids.length} enrollment(s) deleted`, 'success');
+            showToast(`${pluralize(ids.length, 'enrollment')} deleted`, 'success');
         },
         onError: (_err, _variables, context) => {
             if (context?.previousEnrollments) {
@@ -459,7 +462,7 @@ export function useBulkActions({
                 stickyRows: 1,
                 filterRow: 0,
             }], fileName);
-            showToast(`Exported ${selected.length} enrollment(s) to Excel`, 'success');
+            showToast(`Exported ${pluralize(selected.length, 'enrollment')} to Excel`, 'success');
         } catch (err) {
             console.error('Failed to export roster:', err);
             showToast('Failed to export Excel roster', 'error');

@@ -56,6 +56,7 @@ import {
     OutcomeFiltersSheet,
     type ActiveOutcomeFilter,
 } from './OutcomeMobileControls';
+import { pluralize } from '../lib/plural';
 
 type StatusFilter = 'all' | OutreachContact['status'];
 type EmploymentFilter = 'all' | 'working' | 'not_working';
@@ -1064,7 +1065,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 });
             } else {
                 showToast(
-                    `Marked ${allowed.length} contact(s) as pending${skippedText}`,
+                    `Marked ${pluralize(allowed.length, 'contact')} as pending${skippedText}`,
                     'success',
                     toastOptions,
                 );
@@ -1351,9 +1352,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                     hint={
                         displayStats.resentNotWorking > 0
                             ? `incl. ${displayStats.resentNotWorking} follow-up${displayStats.resentNotWorking === 1 ? '' : 's'}`
-                            : displayStats.notContacted > 0
-                                ? `${displayStats.notContacted} not contacted`
-                                : undefined
+                            : 'Emailed, no answer yet'
                     }
                     compactMobile
                     className="shrink-0 w-[148px] snap-start md:w-auto"

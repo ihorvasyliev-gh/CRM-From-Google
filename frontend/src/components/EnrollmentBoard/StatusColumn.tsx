@@ -18,6 +18,7 @@ import { normalizeEmail } from '../../lib/emailOptOut';
 import type { InviteFilter } from '../../lib/inviteDeadline';
 import type { SortOrder } from './boardSort';
 import { computeColumnGroups, pickTopN, type ColumnGroup } from './boardFilters';
+import { pluralize } from '../../lib/plural';
 
 // Cards rendered at first for short lists; once a column exceeds VIRTUALIZE_THRESHOLD,
 // @tanstack/react-virtual recycles DOM nodes so 500+ card columns stay smooth.
@@ -746,7 +747,7 @@ const StatusColumn = function StatusColumn({
                                     type="button"
                                     onClick={() => onToggleInviteFilter('expired')}
                                     aria-pressed={inviteFilter === 'expired'}
-                                    title={inviteFilter === 'expired' ? 'Showing expired only — click to show all' : `${expiredCount} expired invitation(s) — click to filter`}
+                                    title={inviteFilter === 'expired' ? 'Showing expired only — click to show all' : `${pluralize(expiredCount, 'expired invitation')} — click to filter`}
                                     className={`inline-flex items-center gap-0.5 text-[11px] font-bold px-1.5 py-0.5 rounded-full tabular-nums transition-all cursor-pointer ${
                                         inviteFilter === 'expired'
                                             ? 'bg-red-600 text-white shadow-xs'

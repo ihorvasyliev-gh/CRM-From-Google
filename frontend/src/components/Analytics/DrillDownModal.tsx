@@ -9,7 +9,7 @@ import { PriorityStar } from '../ui/FieldPrimitives';
 import { tableWrapCls, tableCls, theadCls, thCls, tbodyCls, trCls, tdCls } from '../ui/styles';
 import type { EnrollmentWithRelations } from '../../lib/documentUtils';
 import type { EmploymentStatusRow, EnrollmentStatus, Student } from '../../lib/types';
-import { formatDateDMY, formatDisplayDate } from '../../lib/dateUtils';
+import { formatDateDMY, formatDisplayDate, todayISO } from '../../lib/dateUtils';
 import { formatPhoneDisplay } from '../../lib/contactUtils';
 import { cleanVariant, fullName } from '../../lib/types';
 import { STATUS_CONFIG } from '../../lib/statusConfig';
@@ -134,7 +134,7 @@ export default function DrillDownModal({ isOpen, onClose, title, data, employmen
 
     const handleExportCSV = () => {
         const safeTitle = title.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
-        exportCustomCSV(filteredData, `cohort_${safeTitle}_${new Date().toISOString().slice(0, 10)}.csv`);
+        exportCustomCSV(filteredData, `cohort_${safeTitle}_${todayISO()}.csv`);
     };
 
     const handleExportXlsx = async () => {
@@ -161,7 +161,7 @@ export default function DrillDownModal({ isOpen, onClose, title, data, employmen
             const safeTitle = title.replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase().slice(0, 50);
             await downloadXlsx(
                 [{ name: 'Cohort', rows: [darkHeader(headers), ...rows], widths, stickyRows: 1, filterRow: 0 }],
-                `cohort_${safeTitle}_${new Date().toISOString().slice(0, 10)}.xlsx`,
+                `cohort_${safeTitle}_${todayISO()}.xlsx`,
             );
         } catch (err) {
             console.error('Failed to export cohort Excel:', err);

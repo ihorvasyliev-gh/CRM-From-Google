@@ -10,6 +10,7 @@ import { showToast } from '../../lib/toast';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import Modal from '../ui/Modal';
 import { Button } from '../ui/Button';
+import { pluralize } from '../../lib/plural';
 
 const actionCls = 'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12px] font-semibold text-white leading-none whitespace-nowrap transition-colors shadow-xs focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-50 disabled:cursor-not-allowed';
 
@@ -262,7 +263,7 @@ export default function BulkActionBar({
             <ConfirmDialog
                 open={confirmRejectOpen}
                 title="Reject Selected Enrollments"
-                message={`Are you sure you want to reject ${selectedCount} selected enrollment(s)?`}
+                message={`Are you sure you want to reject ${pluralize(selectedCount, 'selected enrollment')}?`}
                 confirmLabel="Reject"
                 onConfirm={() => { bulkUpdateStatus('rejected'); setConfirmRejectOpen(false); }}
                 onCancel={() => setConfirmRejectOpen(false)}
@@ -271,7 +272,7 @@ export default function BulkActionBar({
             <Modal
                 open={noteModalOpen}
                 onClose={() => !savingNote && setNoteModalOpen(false)}
-                title={`Add note to ${selectedCount} enrollment${selectedCount === 1 ? '' : 's'}`}
+                title={`Add note to ${pluralize(selectedCount, 'enrollment')}`}
                 icon={Pencil}
                 tone="warning"
                 size="sm"

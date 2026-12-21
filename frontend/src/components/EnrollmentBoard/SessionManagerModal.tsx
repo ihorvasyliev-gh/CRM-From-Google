@@ -22,6 +22,7 @@ import { scheduleProblem } from '../../hooks/useInviteFlow';
 import { formatDisplayDate, todayISO } from '../../lib/dateUtils';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import { showToast } from '../../lib/toast';
+import { pluralize } from '../../lib/plural';
 
 interface SessionManagerModalProps {
     open: boolean;
@@ -459,7 +460,7 @@ export default function SessionManagerModal({
                 title="Remove saved course date?"
                 message={
                     deleteTarget && deleteTarget.activeCount > 0
-                        ? `${formatDisplayDate(deleteTarget.date)} still has ${deleteTarget.activeCount} active enrollment(s). Removing it deletes only the saved date & schedule template — existing enrollments are not removed.`
+                        ? `${formatDisplayDate(deleteTarget.date)} still has ${pluralize(deleteTarget.activeCount, 'active enrollment')}. Removing it deletes only the saved date & schedule template — existing enrollments are not removed.`
                         : `Remove ${deleteTarget ? formatDisplayDate(deleteTarget.date) : ''} and its saved schedule from ${courseName}?`
                 }
                 confirmLabel="Remove date"
