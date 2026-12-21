@@ -8,6 +8,8 @@ const EXCELJS_FIXTURES = ['src/lib/contactImport.test.ts', 'src/lib/pdfForms/exc
 export default defineConfig({
     plugins: [react()],
     assetsInclude: ['**/*.docx'],
+    // appsScript.test.ts reads the Apps Script next to the frontend folder
+    server: { fs: { allow: ['.', '../google-apps-script'] } },
     test: {
         globals: true,
         environment: 'jsdom',
