@@ -3,7 +3,7 @@ import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-react';
 
 import type { OutcomeSort, OutcomeSortKey } from '../lib/outcomeSort';
 
-const thCls = 'py-3 px-4 text-left text-xs font-semibold text-muted uppercase tracking-wider';
+const thCls = 'py-3 px-4 lg:px-3 text-left text-xs font-semibold text-muted uppercase tracking-wider';
 
 /** A column header that sorts the table; aria-sort tells screen readers which one is in use. */
 export function SortHeader({ label, column, sort, onSort, className = '' }: {

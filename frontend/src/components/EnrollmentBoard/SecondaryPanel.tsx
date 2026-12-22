@@ -9,6 +9,7 @@ import { formatPhoneDisplay, formatPhoneForCall, formatPhoneForWhatsApp } from '
 import { formatDisplayDate } from '../../lib/dateUtils';
 import { useHasMouse, useIsMobile } from '../../hooks/useScreenSize';
 import { normalizeEmail } from '../../lib/emailOptOut';
+import { pluralize } from '../../lib/plural';
 
 const INITIAL_LIMIT = 25;
 const LOAD_STEP = 25;
@@ -521,7 +522,7 @@ export default function SecondaryPanel({
             <ConfirmDialog
                 open={confirmBulkDelete}
                 title="Delete Selected Enrollments"
-                message={`Delete ${selectedItems.length} selected enrollment(s)? This cannot be undone.`}
+                message={`Delete ${pluralize(selectedItems.length, 'selected enrollment')}? This cannot be undone.`}
                 confirmLabel="Delete All"
                 onConfirm={() => {
                     onDeleteMany?.(selectedItems);

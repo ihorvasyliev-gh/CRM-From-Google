@@ -156,8 +156,8 @@ describe('Dashboard Component - Interactive Feed & Needs Attention', () => {
         // Operational KPIs
         const totalStudents = await screen.findAllByText(/Total Students/i, {}, { timeout: 4000 });
         expect(totalStudents.length).toBeGreaterThan(0);
-        expect(screen.getAllByText(/New Requests/i).length).toBeGreaterThan(0);
-        expect(screen.getAllByText(/Pending Invites/i).length).toBeGreaterThan(0);
+        expect(screen.getAllByText('Requested').length).toBeGreaterThan(0);
+        expect(screen.getAllByText('Invited').length).toBeGreaterThan(0);
         expect(screen.getAllByText(/Confirmed/i).length).toBeGreaterThan(0);
 
         // Expired Invites card
@@ -215,7 +215,7 @@ describe('Dashboard Component - Interactive Feed & Needs Attention', () => {
         const mockNavigate = vi.fn();
         renderDashboard({ onNavigate: mockNavigate });
 
-        const requestsKpis = await screen.findAllByRole('button', { name: /New Requests/i }, { timeout: 4000 });
+        const requestsKpis = await screen.findAllByRole('button', { name: /^Requested/ }, { timeout: 4000 });
         expect(requestsKpis.length).toBeGreaterThan(0);
         await waitFor(() => expect(requestsKpis[0]).not.toBeDisabled(), { timeout: 4000 });
         fireEvent.click(requestsKpis[0]);

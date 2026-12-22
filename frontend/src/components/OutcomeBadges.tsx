@@ -18,8 +18,8 @@ function hasMouse(): boolean {
 
 export function TrackingBadge({ status }: { status: OutcomeTrackingStatus }) {
     if (status === 'responded') return <span className={`${pillCls} bg-success/15 text-status-confirmed`}><CheckCircle size={10} /> Responded</span>;
-    if (status === 'pending') return <span className={`${pillCls} bg-info/15 text-status-invited`}><Send size={10} /> Pending</span>;
-    return <span className={`${pillCls} bg-muted/15 text-muted`}><Mail size={10} /> Not Contacted</span>;
+    if (status === 'pending') return <span className={`${pillCls} bg-info/15 text-status-invited whitespace-nowrap`}><Send size={10} /> Pending</span>;
+    return <span className={`${pillCls} bg-muted/15 text-muted whitespace-nowrap`}><Mail size={10} /> Not Contacted</span>;
 }
 
 export function EmploymentBadge({ status, row }: {
@@ -107,9 +107,9 @@ export function CallMarkButton({ status, calledAt, busy, onToggle, name }: {
             aria-pressed="false"
             aria-label={`Mark ${name} as called, no answer`}
             title="Phoned and they didn't pick up? Mark it here (the status stays as it is)"
-            className={`${pillCls} font-semibold border border-dashed border-border-strong text-muted hover:text-primary hover:border-brand-500/50 transition-colors disabled:opacity-60`}
+            className={`${pillCls} whitespace-nowrap font-semibold border border-dashed border-border-strong text-muted hover:text-primary hover:border-brand-500/50 transition-colors disabled:opacity-60`}
         >
-            {busy ? <Loader2 size={10} className="animate-spin" /> : <Phone size={10} />} Called, no answer
+            {busy ? <Loader2 size={10} className="animate-spin" /> : <PhoneMissed size={10} />} Mark no answer
         </button>
     );
 }
@@ -336,7 +336,7 @@ export function CallingToggleButton({
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-emerald-700 dark:hover:text-emerald-300 bg-surface-elevated/60 hover:bg-emerald-500/10 border border-border-subtle hover:border-emerald-500/35 rounded-lg transition-colors disabled:opacity-60 cursor-pointer"
         >
             {busy ? <Loader2 size={12} className="animate-spin" /> : <PhoneOutgoing size={12} />}
-            <span className="hidden lg:inline">Calling</span>
+            <span className="hidden lg:inline">Call</span>
         </button>
     );
 }

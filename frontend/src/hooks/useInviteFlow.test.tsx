@@ -728,7 +728,7 @@ describe('useInviteFlow keeps confirmations made while the dialog is open', () =
         const write = await inviteAndEmail(['en-a', 'en-b'], showToast);
 
         expect(write).toHaveBeenCalledTimes(1);
-        expect(showToast).toHaveBeenCalledWith('1 enrollment(s) → invited · 1 confirmed meanwhile and kept their place', 'success');
+        expect(showToast).toHaveBeenCalledWith('1 enrollment → Invited · 1 confirmed meanwhile and kept their place', 'success');
         expect(showToast).toHaveBeenCalledWith(expect.stringContaining('1 confirmed meanwhile, not emailed'), 'success');
     });
 
@@ -744,7 +744,7 @@ describe('useInviteFlow keeps confirmations made while the dialog is open', () =
         const write = await inviteAndEmail(['en-c', 'en-b'], showToast);
 
         expect(write).toHaveBeenCalledTimes(1);
-        expect(showToast).toHaveBeenCalledWith('2 enrollment(s) → invited', 'success');
+        expect(showToast).toHaveBeenCalledWith('2 enrollments → Invited', 'success');
         expect(showToast).not.toHaveBeenCalledWith(expect.stringContaining('meanwhile'), expect.anything());
     });
 

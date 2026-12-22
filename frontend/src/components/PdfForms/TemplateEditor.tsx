@@ -30,6 +30,7 @@ import RevisionModal from './RevisionModal';
 import { loadPdf, rectStyle, useElementWidth, usePdfDocument } from './pdfHooks';
 import { PdfPage } from './pdfView';
 import { useTemplateHistory } from './useTemplateHistory';
+import { pluralize } from '../../lib/plural';
 
 interface TemplateEditorProps {
     template: PdfFormTemplate | null;
@@ -776,7 +777,7 @@ export default function TemplateEditor({ template, onBack, onSaved, onPickDocx }
                                 <>
                                     <PdfPage doc={pdf.doc} page={0} size={layout.pages[0]} width={200} />
                                     <p className="text-xs text-muted text-center">
-                                        {layout.pages.length} page(s) · {layout.checkboxes.length} checkboxes found
+                                        {pluralize(layout.pages.length, 'page')} · {pluralize(layout.checkboxes.length, 'checkbox', 'checkboxes')} found
                                     </p>
                                 </>
                             ) : pdfError || openError ? (
@@ -968,7 +969,7 @@ export default function TemplateEditor({ template, onBack, onSaved, onPickDocx }
                         </div>
                         {layout && (
                             <p className="px-3 py-2 text-xs text-muted border-t border-border-subtle">
-                                Found {layout.checkboxes.length} checkboxes and {layout.phrases.length} labels in {pageCount} page(s).
+                                Found {pluralize(layout.checkboxes.length, 'checkbox', 'checkboxes')} and {pluralize(layout.phrases.length, 'label')} in {pluralize(pageCount, 'page')}.
                                 {layout.checkboxes.length === 0 && ' No checkboxes found: this PDF may be a scan; text fields still work.'}
                             </p>
                         )}

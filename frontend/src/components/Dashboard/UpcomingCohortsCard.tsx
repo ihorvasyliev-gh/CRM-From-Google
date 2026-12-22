@@ -89,13 +89,13 @@ export default function UpcomingCohortsCard({
                                 className={`relative snap-start shrink-0 w-72 sm:w-auto ${!showAll && idx >= COLLAPSED_COUNT ? 'sm:hidden' : 'sm:flex'} flex items-start gap-3 p-2.5 rounded-xl bg-surface-elevated border border-border-subtle hover:border-brand-500/40 hover:shadow-card-hover transition-all duration-200 ${single ? 'active:scale-[0.98]' : ''}`}
                             >
                                 <span
-                                    className={`flex flex-col items-center justify-center w-12 h-14 rounded-lg shrink-0 leading-none ${
+                                    className={`flex flex-col items-center justify-center w-12 h-14 rounded-lg shrink-0 ${
                                         soon ? 'bg-brand-500 text-white shadow-glow-sm' : 'bg-brand-500/10 text-brand-600 dark:text-brand-400'
                                     }`}
                                 >
-                                    <span className="text-xs font-semibold uppercase">{weekday}</span>
-                                    <span className="text-lg font-bold tabular-nums my-0.5">{day}</span>
-                                    <span className="text-xs font-semibold uppercase">{month}</span>
+                                    <span className="text-[11px] leading-3 font-semibold uppercase">{weekday}</span>
+                                    <span className="text-lg leading-5 font-bold tabular-nums">{day}</span>
+                                    <span className="text-[11px] leading-3 font-semibold uppercase">{month}</span>
                                 </span>
                                 {/* The date stays at the top; the courses under it keep their own height */}
                                 <span className={`flex-1 min-w-0 self-stretch flex flex-col ${single ? 'justify-center' : 'justify-start'} divide-y divide-border-subtle`}>

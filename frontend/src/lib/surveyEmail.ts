@@ -3,6 +3,7 @@ import { fetchOptedOutEmails, partitionByOptOut, skippedNote } from './emailOptO
 import { openMailtoOrHelper } from './mailtoHelper';
 
 import type { ShowToast, ToastData } from './toast';
+import { pluralize } from './plural';
 
 /** Copies the selected addresses ("a; b"), leaving out people who unsubscribed from our emails. */
 export async function copyOptedInEmails(
@@ -18,7 +19,7 @@ export async function copyOptedInEmails(
         if (allowed.length === 0) { showToast('Everyone selected has unsubscribed from emails', 'error'); return; }
         await navigator.clipboard.writeText(allowed.join('; '));
         const note = options?.skippedNoteText ?? skippedNote(skipped.length);
-        showToast(`${allowed.length} email(s) copied!${note}`, 'success');
+        showToast(`${pluralize(allowed.length, 'email')} copied!${note}`, 'success');
     } catch {
         showToast('Could not copy the emails', 'error');
     }
@@ -34,7 +35,7 @@ export async function copyEligibleEmails(
     if (unique.length === 0) { showToast('No emails to copy', 'error'); return; }
     try {
         await navigator.clipboard.writeText(unique.join('; '));
-        showToast(`${unique.length} email(s) copied!${skippedNoteText}`, 'success');
+        showToast(`${pluralize(unique.length, 'email')} copied!${skippedNoteText}`, 'success');
     } catch {
         showToast('Could not copy the emails', 'error');
     }
@@ -88,8 +89,8 @@ export async function copySurveyAndOpenMailto({
     } else {
         showToast(
             copied
-                ? `Status requests sent to ${emails.length} ${noun}(s). Template copied!${note}`
-                : `Marked ${emails.length} ${noun}(s) as pending, but the email template could not be copied${note}`,
+                ? `Status requests sent to ${pluralize(emails.length, noun)}. Template copied!${note}`
+                : `Marked ${pluralize(emails.length, noun)} as pending, but the email template could not be copied${note}`,
             copied ? 'success' : 'error',
             toastOptions,
         );

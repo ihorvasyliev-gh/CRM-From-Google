@@ -197,7 +197,7 @@ describe('PendingApprovalsModal', () => {
             expect(toasts).toContainEqual(
                 expect.objectContaining({
                     type: 'success',
-                    message: 'Approved 2 course completion(s)',
+                    message: 'Approved 2 course completions',
                 }),
             );
         });

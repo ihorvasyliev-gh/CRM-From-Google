@@ -408,7 +408,7 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
                             type="text"
                             autoCapitalize="characters"
                             placeholder="e.g. T12 AB34"
-                            className={`${INPUT_CLASS} uppercase`}
+                            className={`${INPUT_CLASS} uppercase placeholder:normal-case`}
                             value={form.eircode}
                             onChange={e => setForm(prev => ({ ...prev, eircode: e.target.value.toUpperCase() }))}
                             onBlur={() => {

@@ -19,7 +19,7 @@ describe('DashboardKPIs', () => {
         expect(screen.getByText('28')).toBeInTheDocument();
 
         // Click Requested card
-        const requestedCard = screen.getByText(/New Requests/i).closest('button');
+        const requestedCard = screen.getByText('Requested').closest('button');
         if (requestedCard) fireEvent.click(requestedCard);
         expect(mockNavigate).toHaveBeenCalledWith('enrollments', { status: 'requested' });
 
@@ -39,7 +39,7 @@ describe('DashboardKPIs', () => {
             />
         );
 
-        const invitedCard = screen.getByText(/Pending Invites/i).closest('button');
+        const invitedCard = screen.getByText('Invited').closest('button');
         if (invitedCard) fireEvent.click(invitedCard);
         expect(mockNavigate).toHaveBeenCalledWith('enrollments', { status: 'invited' });
 

@@ -446,7 +446,7 @@ describe('OutcomesList', () => {
         expect(copySurveyAndOpenMailto).not.toHaveBeenCalled();
 
         expect(showToast).toHaveBeenCalledWith(
-            'Marked 3 graduate(s) as pending. · 1 already working, 1 unsubscribed, 1 without email skipped',
+            'Marked 3 graduates as pending · 1 already working, 1 unsubscribed, 1 without email skipped',
             'success',
             expect.objectContaining({
                 duration: OUTCOME_UNDO_MS,

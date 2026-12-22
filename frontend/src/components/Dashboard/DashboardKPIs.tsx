@@ -49,8 +49,8 @@ export default function DashboardKPIs({ stats, statusCounts, onNavigate, loading
         },
         {
             key: 'requested',
-            label: 'New Requests',
-            subLabel: 'Awaiting review',
+            label: 'Requested',
+            subLabel: 'Waiting for an invitation',
             value: statusCounts?.['requested'] || 0,
             icon: Clock,
             iconClass: 'text-warning bg-warning/15',
@@ -59,8 +59,8 @@ export default function DashboardKPIs({ stats, statusCounts, onNavigate, loading
         },
         {
             key: 'invited',
-            label: 'Pending Invites',
-            subLabel: 'Sent to students',
+            label: 'Invited',
+            subLabel: 'Waiting for an answer',
             value: statusCounts?.['invited'] || 0,
             icon: Send,
             iconClass: 'text-info bg-info/15',

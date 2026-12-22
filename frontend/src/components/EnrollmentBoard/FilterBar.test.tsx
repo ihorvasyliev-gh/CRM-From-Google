@@ -105,7 +105,7 @@ describe('FilterBar Component - Date Filter', () => {
 
         const sheet = screen.getByRole('dialog');
         expect(sheet).toHaveTextContent('12 of 30 enrollments');
-        expect(sheet).toHaveTextContent('Upcoming dates');
+        expect(sheet).toHaveTextContent('Course dates');
         expect(sheet).toHaveTextContent('Sort');
 
         fireEvent.click(screen.getByRole('button', { name: /Show 12 results/i }));

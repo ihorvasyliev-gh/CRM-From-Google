@@ -1,6 +1,6 @@
 import type { EnrollmentWithRelations } from '../../lib/documentUtils';
 import { cleanVariant, Student } from '../../lib/types';
-import { formatDateDMY } from '../../lib/dateUtils';
+import { formatDateDMY, todayISO } from '../../lib/dateUtils';
 import { normalizeCorkAddress } from './analyticsUtils';
 import { darkHeader, downloadXlsx, valueCells, type Row } from '../../lib/excelExport';
 
@@ -294,6 +294,6 @@ export async function exportMultiCourseExcelReport(
 
     await downloadXlsx(
         [{ name: 'Multi-Course Graduates', rows, widths: columns.map(([, width]) => width) }],
-        `CRM_Graduates_${safeFilenamePrefix}_${new Date().toISOString().slice(0, 10)}.xlsx`
+        `CRM_Graduates_${safeFilenamePrefix}_${todayISO()}.xlsx`
     );
 }

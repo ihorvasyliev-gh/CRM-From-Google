@@ -1,6 +1,6 @@
 import type { OutreachContact } from '../hooks/useOutreach';
 import type { GraduateRow } from '../hooks/useOutcomes';
-import { formatDateDMY, formatLocalDate } from './dateUtils';
+import { formatDateDMY, formatLocalDate, todayISO } from './dateUtils';
 import { employmentTypeLabel, hasOutcomeAnswer } from './employmentTypes';
 import { darkHeader, downloadXlsx, valueCells } from './excelExport';
 
@@ -59,7 +59,7 @@ function outreachExportRow(c: OutreachContact): (string | number)[] {
 }
 
 export async function exportOutreachListToExcel(listName: string, contacts: OutreachContact[]): Promise<void> {
-    const date = new Date().toISOString().slice(0, 10);
+    const date = todayISO();
     await downloadXlsx([{
         name: listName.substring(0, 25) || 'List',
         rows: [
@@ -118,7 +118,7 @@ export async function exportGraduatesToExcel(
     graduates: GraduateRow[],
     options?: { courseFilter?: string; getCompletedDate?: (g: GraduateRow) => string | null },
 ): Promise<void> {
-    const date = new Date().toISOString().slice(0, 10);
+    const date = todayISO();
     const suffix = options?.courseFilter && options.courseFilter !== 'all'
         ? `_${options.courseFilter.replace(/[^\w-]+/g, '_')}`
         : '';

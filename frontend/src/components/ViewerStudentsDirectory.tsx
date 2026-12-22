@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { cleanVariant, fullName, type ViewerStudentDirectoryItem } from '../lib/types';
-import { formatDisplayDate } from '../lib/dateUtils';
+import { formatDisplayDate, todayISO } from '../lib/dateUtils';
 import { formatPhoneDisplay } from '../lib/contactUtils';
 import { downloadXlsx, styledTable } from '../lib/excelExport';
 import { toast } from '../lib/toast';
@@ -20,6 +20,7 @@ import {
 } from './Viewer/ViewerUI';
 import { handleRowArrowKeys } from './Viewer/viewerMeta';
 import { copyList, pluralize, relativeDay } from './Viewer/viewerUtils';
+import { STATUS_CONFIG } from '../lib/statusConfig';
 
 export type { ViewerStudentDirectoryItem };
 export type SortOption = 'date_desc' | 'date_asc' | 'queue' | 'name_asc';
@@ -165,15 +166,14 @@ export default function ViewerStudentsDirectory() {
                     s.email,
                     s.phone ? formatPhoneDisplay(s.phone) : '',
                     s.primary_course_name ?? '',
-                    s.primary_status ?? '',
+                    s.primary_status ? STATUS_CONFIG[s.primary_status]?.label ?? s.primary_status : '',
                     s.is_priority ? 'Yes' : 'No',
                     s.notes_count,
                     formatDisplayDate(s.created_at),
                 ]),
                 { filter: true },
             );
-            const today = new Date().toISOString().slice(0, 10);
-            await downloadXlsx([sheet], `students-${today}.xlsx`);
+            await downloadXlsx([sheet], `students-${todayISO()}.xlsx`);
             toast.success(`Exported ${pluralize(items.length, 'student')} to Excel`);
         } catch {
             toast.error('Failed to export students');

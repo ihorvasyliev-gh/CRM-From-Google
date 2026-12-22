@@ -111,7 +111,7 @@ describe('useBulkActions Undo System', () => {
 
         // Verify toast was called with success and an Undo action
         expect(mockShowToast).toHaveBeenCalledWith(
-            '2 enrollment(s) → rejected',
+            '2 enrollments → Rejected',
             'success',
             expect.objectContaining({
                 action: expect.objectContaining({
@@ -122,7 +122,7 @@ describe('useBulkActions Undo System', () => {
         );
 
         // Retrieve the undo callback
-        const toastCall = mockShowToast.mock.calls.find(call => call[0].includes('2 enrollment(s) → rejected'));
+        const toastCall = mockShowToast.mock.calls.find(call => call[0].includes('2 enrollments → Rejected'));
         expect(toastCall).toBeDefined();
         const undoAction = toastCall![2].action;
 
@@ -155,14 +155,14 @@ describe('useBulkActions Undo System', () => {
         return { showToast, undo: () => act(async () => { await call![2].action.onClick(); }) };
     }
 
-    it('without migration 77: withdrawing also withdraws the student\'s other rows on the course, and Undo restores them too', async () => {
-        const rows = [makeEnrollment('a', 'confirmed', 's1'), makeEnrollment('b', 'rejected', 's1')];
+    it('without migration 77: withdrawing also withdraws the student\'s other open rows on the course, and Undo restores them too', async () => {
+        const rows = [makeEnrollment('a', 'confirmed', 's1'), makeEnrollment('b', 'invited', 's1'), makeEnrollment('c', 'completed', 's1')];
         const { undo } = await bulkChange(rows, ['a'], 'withdrawn');
 
         expect(updateIn).toHaveBeenCalledWith('id', ['a', 'b']);
         await undo();
         expect(updateEq.mock.calls.map(c => c[1]).sort()).toEqual(['a', 'b']);
-        expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({ status: 'rejected' }));
+        expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({ status: 'invited' }));
     });
 
     it('without migration 77: completing removes the still-requested duplicate, and Undo re-creates it', async () => {
@@ -170,7 +170,7 @@ describe('useBulkActions Undo System', () => {
         const { showToast, undo } = await bulkChange(rows, ['a'], 'completed');
 
         expect(deleteIn).toHaveBeenCalledWith('id', ['b']);
-        expect(showToast.mock.calls[0][0]).toBe('1 enrollment(s) → completed, removed 1 requested variant(s)');
+        expect(showToast.mock.calls[0][0]).toBe('1 enrollment → Completed, removed 1 other request');
         await undo();
         expect(insertMock).toHaveBeenCalledWith([expect.objectContaining({ id: 'b', status: 'requested' })]);
         expect(insertMock.mock.calls[0][0][0]).not.toHaveProperty('courses');
@@ -203,7 +203,7 @@ describe('useBulkActions Undo System', () => {
             expect(rpcMock).toHaveBeenCalledWith('change_enrollment_status', expect.objectContaining({ p_ids: ['a'], p_status: 'completed' }));
             expect(updateMock).not.toHaveBeenCalled();
             expect(deleteIn).not.toHaveBeenCalled();
-            expect(showToast.mock.calls[0][0]).toBe('1 enrollment(s) → completed, removed 1 requested variant(s)');
+            expect(showToast.mock.calls[0][0]).toBe('1 enrollment → Completed, removed 1 other request');
 
             await undo();
             expect(rpcMock).toHaveBeenLastCalledWith('restore_enrollments', {

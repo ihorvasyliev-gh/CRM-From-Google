@@ -9,6 +9,7 @@ import { describeSource, evaluateSource, FILTERS, placeholderFor, simpleSource, 
 import { splitAnswers } from '../../lib/pdfForms/text';
 import { describeDocxTarget } from '../../lib/pdfForms/docxAutoMap';
 import type { ChoiceField, FormField, FormFormat, SheetData, TextField } from '../../lib/pdfForms/types';
+import { pluralize } from '../../lib/plural';
 
 const SPECIAL_OPTIONS = [
     { value: 'today', label: "Today's date" },
@@ -419,7 +420,7 @@ function ChoiceOptions({ field, onChange, onAddSiblings, sample, columnMatches, 
                     </ul>
                     {answers.some(a => !a.option) && (
                         <div className="mt-2">
-                            <Badge tone="warning">{answers.filter(a => !a.option).length} answer(s) tick nothing</Badge>
+                            <Badge tone="warning">{(n => `${pluralize(n, 'answer')} ${n === 1 ? 'ticks' : 'tick'} nothing`)(answers.filter(a => !a.option).length)}</Badge>
                         </div>
                     )}
                 </div>

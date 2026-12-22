@@ -8,6 +8,7 @@ import { todayISO } from './dateUtils';
 import { markLocalConfirmations } from './notificationCenter';
 import { courseDateKey, sessionLastDay, type CourseSession } from './courseSessions';
 import type { Enrollment, EnrollmentStatus } from './types';
+import { pluralize } from './plural';
 
 /** The columns a status change writes, and an undo puts back. */
 export interface StatusFields {
@@ -97,11 +98,15 @@ export function statusUpdate(
     return fields;
 }
 
+/** Nothing left to withdraw from. */
+const CLOSED_STATUSES: readonly EnrollmentStatus[] = ['completed', 'withdrawn', 'rejected'];
+
 type LinkRow = Pick<Enrollment, 'id' | 'student_id' | 'course_id' | 'status'>;
 
 /**
  * Rows a status change touches besides the chosen ones (the same student on the same course):
- * withdrawing withdraws them all; completing deletes the ones still "requested".
+ * withdrawing also withdraws the ones still open (a completed course stays completed, a rejected
+ * request stays rejected); completing deletes the ones still "requested".
  */
 export function linkedRows<T extends LinkRow>(all: readonly T[], chosen: readonly T[], status: EnrollmentStatus): { alsoUpdate: T[]; remove: T[] } {
     if (status !== 'withdrawn' && status !== 'completed') return { alsoUpdate: [], remove: [] };
@@ -109,7 +114,7 @@ export function linkedRows<T extends LinkRow>(all: readonly T[], chosen: readonl
     const pairs = new Set(chosen.map(e => `${e.student_id}|${e.course_id}`));
     const siblings = all.filter(e => !chosenIds.has(e.id) && pairs.has(`${e.student_id}|${e.course_id}`));
     return status === 'withdrawn'
-        ? { alsoUpdate: siblings, remove: [] }
+        ? { alsoUpdate: siblings.filter(e => !CLOSED_STATUSES.includes(e.status)), remove: [] }
         : { alsoUpdate: [], remove: siblings.filter(e => e.status === 'requested') };
 }
 
@@ -263,7 +268,7 @@ export async function restoreEnrollments(snapshots: readonly EnrollmentSnapshot[
     const { data: inserted, error: insertError } = await supabase.from('enrollments').insert(rows).select('id');
     if (insertError) throw insertError;
     if ((inserted?.length ?? 0) < rows.length) {
-        throw new Error(`${rows.length - (inserted?.length ?? 0)} removed enrollment(s) could not be re-created`);
+        throw new Error(`${pluralize(rows.length - (inserted?.length ?? 0), 'removed enrollment')} could not be re-created`);
     }
     return { restoredCount: snapshots.length, skippedIds: [] };
 }

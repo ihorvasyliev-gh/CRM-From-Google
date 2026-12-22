@@ -333,7 +333,7 @@ export function filterTodos(
                 if (!todo.due_date || todo.due_date.slice(0, 10) >= today) continue;
             }
             if (filters.focus === 'due_soon') {
-                if (!todo.due_date || todo.due_date.slice(0, 10) > weekCutoff) continue;
+                if (!isDueSoon(todo, today, weekCutoff)) continue;
             }
         }
 
@@ -411,13 +411,18 @@ export function nextMondayISO(from = todayISO()): string {
     return addDaysISO(from.slice(0, 10), delta);
 }
 
-/** Active todos due on or before today + 7 days (matches the `due_soon` filter exactly). */
+/** Due from today up to `weekCutoff`; overdue ones have their own filter. */
+function isDueSoon(todo: AdminTodo, today: string, weekCutoff: string): boolean {
+    const due = todo.due_date?.slice(0, 10);
+    return !!due && due >= today && due <= weekCutoff;
+}
+
+/** Active todos due from today to today + 7 days (matches the `due_soon` filter exactly). */
 export function countDueSoonTodos(todos: readonly AdminTodo[], today = todayISO()): number {
     const weekCutoff = addDaysISO(today, 7);
     let count = 0;
     for (const todo of todos) {
-        if (todo.status === 'done') continue;
-        if (todo.due_date && todo.due_date.slice(0, 10) <= weekCutoff) count++;
+        if (todo.status !== 'done' && isDueSoon(todo, today, weekCutoff)) count++;
     }
     return count;
 }

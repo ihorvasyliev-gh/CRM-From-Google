@@ -63,6 +63,7 @@ Everyone on the team sees the same board, live. Nothing is copied between spread
 - Live for every coordinator (Supabase Realtime)
 - One queue per language with in-place language editing (`course_variant`) and shareable cohort URL filters
 - **Ukrainian only for Manual Handling** (migration 118, from 2027): the Ukrainian queues of every other course moved to English by registration date, and a new Ukrainian enrollment there (also an old form answer read again by Apps Script) is saved as English
+- Withdrawing one enrollment also withdraws the student's other open ones on that course; a completed or rejected one stays as it is (migration 119)
 - **Session schedule manager**: edit or remove saved course dates, add consecutive multi-day dates, and smart completion dates
 - Bulk & cohort actions: invite with live email preview, follow-up for invited / due-in-48h students, reminders synced with the dashboard, WhatsApp/SMS templates, Excel roster export, documents, `/certificates` handoff, delete — with **Undo** (<kbd>Ctrl</kbd> <kbd>Z</kbd>)
 - Priority stars, notes, queue positions and preset student flags
@@ -315,7 +316,7 @@ Roles live in Supabase `auth.users.app_metadata.role`. New sign-ups join as **vi
 | **PDF forms** | `pdf-lib` (+ `@pdf-lib/fontkit`, Arimo font), `pdfjs-dist` |
 | **Invoice OCR** | `tesseract.js` (WebAssembly, English model shipped with the app) for scanned and photographed invoices |
 | **Backend** | Supabase: PostgreSQL, Row Level Security, RPCs, Realtime, Storage, an Edge Function for web push |
-| **Automation** | Google Apps Script v2.9 (registration form sync, CRM Mirror sheet, sync run telemetry, Cork City check, "How did you hear about us?") |
+| **Automation** | Google Apps Script v2.10 (registration form sync, CRM Mirror sheet, sync run telemetry, Cork City check, "How did you hear about us?") |
 | **Quality** | Vitest 5 + Testing Library (VM pool, ~20 s), ESLint 10 (zero warnings), `tsc` strict, GitHub Actions CI on every pull request |
 | **Build & hosting** | Vite 8 (Rolldown, long-lived vendor chunks), Cloudflare Pages with strict security headers and a CSP |
 | **Backups** | Nightly encrypted Supabase backup to Cloudflare R2 (GitHub Actions) |
@@ -352,7 +353,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-public-key
 </details>
 
 <details>
-<summary><b>⚙️ Google Apps Script (v2.9)</b></summary>
+<summary><b>⚙️ Google Apps Script (v2.10)</b></summary>
 
 <br/>
 
@@ -491,7 +492,7 @@ CRM-From-Google/
 │   ├── NN_*.sql                   numbered migrations, applied in order
 │   └── functions/                 send-push-notification Edge Function
 ├── google-apps-script/
-│   ├── Code.gs                    v2.9 registration form ⇄ Supabase ⇄ CRM Mirror + sync logs + Cork City check
+│   ├── Code.gs                    v2.10 registration form ⇄ Supabase ⇄ CRM Mirror + sync logs + Cork City check
 │   └── legacy/
 │       └── EmploymentFormSync.gs  archived employment form sync (replaced by /status)
 ├── docs/

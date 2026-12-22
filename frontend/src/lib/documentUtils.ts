@@ -35,6 +35,7 @@ import {
     type DateVariable, type DocContext, type EnrollmentWithRelations, type ExtraFile, type GenerationResult,
     type SessionMap, type TemplateCheck, type TemplateFile, type TemplateInspection, type TemplateKind,
 } from './documentRender';
+import { pluralize } from './plural';
 
 export * from './documentRender';
 export {
@@ -710,13 +711,13 @@ export function summarizeGeneration(result: GenerationResult): { message: string
     for (const f of result.failedTemplates) problems.push(`"${f.name}": ${f.error}`);
     if (result.failedDocs.length) {
         const sample = result.failedDocs.slice(0, 2).map(d => `${d.student} (${d.template}): ${d.error}`).join('; ');
-        problems.push(`${result.failedDocs.length} document(s) failed — ${sample}`);
+        problems.push(`${pluralize(result.failedDocs.length, 'document')} failed — ${sample}`);
     }
     for (const x of result.extras) if (!x.ok) problems.push(`${x.label}: ${x.error}`);
 
     const made: string[] = [];
     if (result.totalTemplates > 0 || result.totalDocs > 0) {
-        made.push(`${result.totalDocs} document(s) from ${result.successTemplates.length}/${result.totalTemplates} template(s)`);
+        made.push(`${pluralize(result.totalDocs, 'document')} from ${result.successTemplates.length} of ${pluralize(result.totalTemplates, 'template')}`);
     }
     for (const x of result.extras) if (x.ok) made.push(x.files > 1 ? `${x.label} (${x.files} pages)` : x.label);
     if (!made.length) made.push('0 documents');

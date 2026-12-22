@@ -15,7 +15,7 @@ vi.mock('../lib/surveyEmail', async (importOriginal) => {
         copySurveyAndOpenMailto: vi.fn(async (args: Parameters<typeof actual.copySurveyAndOpenMailto>[0]) => {
             const note = args.skippedNoteText ?? '';
             args.showToast(
-                `Status requests sent to ${args.emails.length} ${args.noun}(s). Template copied!${note}`,
+                `Status requests sent to ${args.emails.length} ${args.noun}${args.emails.length === 1 ? '' : 's'}. Template copied!${note}`,
                 'success',
                 args.toastOptions,
             );
@@ -435,7 +435,7 @@ describe('OutreachLists', () => {
         // Must NOT open mailto
         expect(copySurveyAndOpenMailto).not.toHaveBeenCalled();
 
-        const markToast = toasts.find(t => t.message.includes('Marked 2 contact(s) as pending'));
+        const markToast = toasts.find(t => t.message.includes('Marked 2 contacts as pending'));
         expect(markToast).toBeDefined();
         expect(markToast?.type).toBe('success');
         expect(markToast?.message).toContain('1 already working');
@@ -497,7 +497,7 @@ describe('OutreachLists', () => {
             }),
         }));
 
-        const sendToast = toasts.find(t => t.message.includes('Status requests sent to 2 contact(s)'));
+        const sendToast = toasts.find(t => t.message.includes('Status requests sent to 2 contacts'));
         expect(sendToast).toBeDefined();
         expect(sendToast?.message).toContain('1 already working');
         expect(sendToast?.message).toContain('1 unsubscribed');
@@ -536,7 +536,7 @@ describe('OutreachLists', () => {
         });
         expect(toasts.some(t =>
             t.type === 'success'
-            && t.message.includes('1 email(s) copied!')
+            && t.message.includes('1 email copied!')
             && t.message.includes('1 unsubscribed')
             && t.message.includes('1 without email'),
         )).toBe(true);

@@ -97,8 +97,8 @@ export default function TodoSummaryCard({ onNavigate, onQuickAdd, className = ''
 
     return (
         <DashboardCard
-            title="Team To-Do"
-            subtitle="Pinned notes, bookings & open tasks"
+            title="To-Do"
+            subtitle="Shared with the team"
             icon={CheckSquare}
             tone="brand"
             className={className}

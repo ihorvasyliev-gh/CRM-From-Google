@@ -70,8 +70,14 @@ describe('linkedRows', () => {
         row('e', 's2', 'c1', 'requested'),
     ];
 
-    it('withdrawing also withdraws the student\'s other rows on that course', () => {
-        expect(linkedRows(all, [all[0]], 'withdrawn')).toEqual({ alsoUpdate: [all[1], all[2]], remove: [] });
+    it('withdrawing also withdraws the student\'s other open rows on that course', () => {
+        expect(linkedRows(all, [all[0]], 'withdrawn')).toEqual({ alsoUpdate: [all[1]], remove: [] });
+    });
+
+    it('withdrawing keeps a completed course completed', () => {
+        const done = row('f', 's1', 'c1', 'completed');
+        expect(linkedRows([...all, done], [all[0]], 'withdrawn').alsoUpdate).toEqual([all[1]]);
+        expect(linkedRows([...all, done], [done], 'withdrawn').alsoUpdate).toEqual([all[0], all[1]]);
     });
 
     it('completing removes only the still-requested rows of that student and course', () => {

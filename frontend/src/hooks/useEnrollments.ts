@@ -261,7 +261,7 @@ export function useEnrollments({ showToast, openInviteModal, openConfirmModal, s
             );
             if (removeFailed) {
                 queryClient.invalidateQueries({ queryKey: ['enrollments'] });
-                showToast('Completed, but the other request(s) for this course could not be removed', 'error');
+                showToast('Completed, but their other requests for this course could not be removed', 'error');
                 return;
             }
             // Every move can be taken back for a few seconds, whatever the column (button or Ctrl/Cmd+Z)

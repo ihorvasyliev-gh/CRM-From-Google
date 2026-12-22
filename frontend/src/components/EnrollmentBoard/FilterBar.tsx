@@ -994,7 +994,7 @@ function FilterBar({
 
                 {availableCourseDates.length > 0 && (
                     <section className="space-y-2">
-                        <GroupLabel icon={<Calendar size={12} />} className="text-status-confirmed">Upcoming dates</GroupLabel>
+                        <GroupLabel icon={<Calendar size={12} />} className="text-status-confirmed">Course dates</GroupLabel>
                         <div className="flex flex-wrap gap-1.5">{renderDateChips('lg')}</div>
                     </section>
                 )}

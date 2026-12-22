@@ -28,6 +28,7 @@ import { COURSE_SESSIONS_QUERY_KEY } from './useCourseSessions';
 import { cancelListReload, refreshCachedEnrollments, restoreCachedRows } from '../lib/enrollmentCache';
 import { openMailtoOrHelper } from '../lib/mailtoHelper';
 import { courseEmailTemplatesKey, fetchCourseEmailTemplates } from '../lib/queries';
+import { pluralize } from '../lib/plural';
 
 export interface DateStats {
     pending: number;
@@ -289,13 +290,13 @@ export async function sendFollowUpEmail(selected: EnrollmentRow[], showToast: Sh
     };
     const keys = new Set(invited.map(e => `${e.course_id}|${datesOf(e).join(',')}`));
     if (keys.size > 1) {
-        showToast('Select invited people from one course and the same invited date(s) to send a follow-up.', 'error');
+        showToast('Select invited people from one course and the same invited dates to send a follow-up.', 'error');
         return false;
     }
     const first = invited[0];
     const dates = datesOf(first);
     if (!first.course_id || dates.length === 0) {
-        showToast('No invited course date found for the selected enrollment(s).', 'error');
+        showToast('No invited course date found for the selected people.', 'error');
         return false;
     }
 
@@ -720,8 +721,8 @@ export function useInviteFlow({
             if (data.skipped.length > 0) void refreshCachedEnrollments(queryClient, data.skipped);
             const kept = data.skipped.length > 0 ? ` · ${data.skipped.length} confirmed meanwhile and kept their place` : '';
             const invited = (context?.before ?? []).filter(e => data.ids.includes(e.id));
-            const who = invited.length === 1 ? (fullName(invited[0].students) || '1 enrollment') : `${data.ids.length} enrollment(s)`;
-            const message = `${who} → invited${kept}`;
+            const who = invited.length === 1 ? (fullName(invited[0].students) || '1 enrollment') : pluralize(data.ids.length, 'enrollment');
+            const message = `${who} → Invited${kept}`;
             if (invited.length === 0) showToast(message, 'success');
             else {
                 const runUndo = () => { void undoInvite(invited); };

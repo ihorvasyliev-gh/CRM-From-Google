@@ -192,7 +192,7 @@ export function UnderlineTabs<T extends string>({
                         )}
                         <span
                             aria-hidden="true"
-                            className={`absolute left-2 right-2 -bottom-px h-0.5 rounded-full transition-colors ${active ? 'bg-brand-500' : 'bg-transparent'}`}
+                            className={`absolute left-2 right-2 bottom-0 h-0.5 rounded-full transition-colors ${active ? 'bg-brand-500' : 'bg-transparent'}`}
                         />
                     </button>
                 );

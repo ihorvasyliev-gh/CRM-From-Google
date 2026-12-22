@@ -34,6 +34,7 @@ import {
 } from './Dashboard/dashboardUtils';
 import { useIsMobile } from '../hooks/useScreenSize';
 import type { NavigateFn } from '../lib/navigation';
+import { pluralize } from '../lib/plural';
 
 export interface DashboardProps {
     onNavigate?: NavigateFn;
@@ -352,7 +353,7 @@ export default function Dashboard({
     // Contextual one-liners under each KPI number
     const kpiHints = useMemo(() => {
         const hints: Partial<Record<KpiKey, KpiHint>> = {
-            students: { text: `${stats.enrollments} enrollments · ${stats.courses} courses` },
+            students: { text: `${pluralize(stats.enrollments, 'enrollment')} in total` },
         };
         if (staleRequests > 0) hints.requested = { text: `${staleRequests} waiting over 7 days`, tone: 'alert' };
         const overdue = expiredInvites.filter(i => i.isExpired).length;

@@ -6,6 +6,7 @@ import {
     adminShortName,
     checklistProgress,
     computeTodoStats,
+    countDueSoonTodos,
     filterTodos,
     formatDueLabel,
     getDueState,
@@ -163,6 +164,10 @@ describe('todos library helpers', () => {
         expect(filterTodos(todos, { ...base, assignee: 'unassigned' }, 'admin-1', PROFILES_MAP, today).map(t => t.id)).toEqual(['t2']);
         expect(filterTodos(todos, { ...base, focus: 'in_progress' }, 'admin-1', PROFILES_MAP, today).map(t => t.id)).toEqual(['t1']);
         expect(filterTodos(todos, { ...base, focus: 'due_soon' }, 'admin-1', PROFILES_MAP, today).map(t => t.id)).toEqual(['t1']);
+        // Overdue tasks have their own filter
+        expect(filterTodos(todos, { ...base, focus: 'due_soon' }, 'admin-1', PROFILES_MAP, '2026-05-13')).toEqual([]);
+        expect(filterTodos(todos, { ...base, focus: 'overdue' }, 'admin-1', PROFILES_MAP, '2026-05-13').map(t => t.id)).toEqual(['t1']);
+        expect([today, '2026-05-13'].map(day => countDueSoonTodos(todos, day))).toEqual([1, 0]);
         expect(filterTodos(todos, { ...base, search: 'Olena' }, 'admin-1', PROFILES_MAP, today).map(t => t.id)).toEqual(['t2']);
         expect(filterTodos(todos, { ...base, search: 'reception' }, 'admin-1', PROFILES_MAP, today).map(t => t.id)).toEqual(['t1']);
     });

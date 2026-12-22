@@ -93,6 +93,6 @@ describe('StudentDetail shows saved changes without reopening', () => {
         applyStudentChange(queryClient, { id: 'anna', address: 'Ballincollig' });
         expect(await screen.findByText('Ballincollig')).toBeInTheDocument();
         // Reloaded from the database: the phone changed there too
-        expect(await screen.findByText('+353870000000')).toBeInTheDocument();
+        expect(await screen.findByText('087 000 0000')).toBeInTheDocument();
     });
 });

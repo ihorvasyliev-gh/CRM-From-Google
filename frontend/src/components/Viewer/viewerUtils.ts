@@ -88,9 +88,7 @@ export async function copyList(values: Array<string | null | undefined>, label: 
     }
 }
 
-export function pluralize(count: number, singular: string, plural = `${singular}s`): string {
-    return `${count} ${count === 1 ? singular : plural}`;
-}
+export { pluralize } from '../../lib/plural';
 
 /** The course day a student is booked for (confirmed wins over invited). */
 export function sessionDate(item: { status: string; confirmed_date?: string | null; invited_date?: string | null }): string | null {

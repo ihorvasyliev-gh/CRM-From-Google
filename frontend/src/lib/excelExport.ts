@@ -1,7 +1,7 @@
 import type { Cell, CellObject, Feature, Row } from 'write-excel-file/universal';
 import type { ViewerCourseRosterItem } from './types';
 import { cleanVariant } from './types';
-import { formatDateDMY } from './dateUtils';
+import { formatDateDMY, todayISO } from './dateUtils';
 import { downloadBlob } from './download';
 import { loadChunk } from './deployRecovery';
 
@@ -183,7 +183,7 @@ export async function exportViewerRosterToExcel({
     // Construct file name
     const sanitizedCourse = courseName.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_');
     const sanitizedFilter = filterLabel ? `_${filterLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}` : '';
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayISO();
     const fileName = `${sanitizedCourse}${sanitizedFilter}_${today}.xlsx`;
 
     await downloadXlsx([styledTable(courseName.substring(0, 25) || 'Roster', headers, rows)], fileName);

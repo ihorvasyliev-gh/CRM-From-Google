@@ -24,7 +24,7 @@ function getConfig_() {
 var BATCH_SIZE = 150;
 var SOURCE_SHEET_NAME = 'Form responses 1'; // Google Form answers → Supabase
 var MIRROR_SHEET_NAME = 'CRM Mirror';       // Supabase → read-only sheet
-var MIRROR_SCHEMA_VERSION = '2.7';          // Bump whenever MIRROR_COLUMNS or formatting rules change
+var MIRROR_SCHEMA_VERSION = '2.10';         // Bump whenever MIRROR_COLUMNS or formatting rules change
 
 // Limits for execution
 var MAX_EXECUTION_TIME = 4.5 * 60 * 1000; // 4.5 minutes in milliseconds
@@ -140,7 +140,7 @@ function syncAllRecentRetry_(e) {
 
 function onOpen() {
   SpreadsheetApp.getUi()
-    .createMenu('🔄 CRM Sync (v2.9)')
+    .createMenu('🔄 CRM Sync (v2.10)')
     .addItem('⬇️ Refresh CRM Mirror now', 'syncFromSupabase')
     .addItem('♻️ Force Rebuild CRM Mirror', 'forceRebuildMirror')
     .addItem('🩺 Sync Health Check', 'runSyncHealthCheck')
@@ -226,8 +226,10 @@ var FIELD_MATCHERS_ = [
   // "How did you hear about us?" (v2.9): stored on the student, never a course
   ['heardAbout', function (h) { return /hear about|heard about|how did you (hear|find|learn)|звідки ви|откуда вы|як ви дізна|как вы узна/.test(h); }]
 ];
-// Other questions that are not courses.
-var OTHER_NON_COURSE_RE_ = /@|score|балл|full ?name|consent|gdpr|agreement|согласие|gender|пол|age|возраст|pps|comment|notes|комментар|feedback|nationality|гражданство/;
+// Other questions that are not courses. The second list matches whole words only: "age" must not
+// swallow a course like "English Language" or "Waste Management" (\b does not know Cyrillic).
+var OTHER_NON_COURSE_RE_ = /@|full ?name|consent|gdpr|agreement|согласие|комментар|feedback|nationality|гражданство/;
+var OTHER_NON_COURSE_WORD_RE_ = /(^|[^a-zа-яёіїєґ])(scores?|балл(ы|ов)?|gender|пол|age|возраст|ppsn?|comments?|notes?)(?![a-zа-яёіїєґ])/;
 
 function matchField_(h) {
   for (var i = 0; i < FIELD_MATCHERS_.length; i++) {
@@ -241,7 +243,7 @@ function matchField_(h) {
  */
 function isNonCourseHeader_(header) {
   var h = String(header || '').trim().toLowerCase();
-  return !h || h === 'фио' || !!matchField_(h) || OTHER_NON_COURSE_RE_.test(h);
+  return !h || h === 'фио' || !!matchField_(h) || OTHER_NON_COURSE_RE_.test(h) || OTHER_NON_COURSE_WORD_RE_.test(h);
 }
 
 /**
@@ -367,7 +369,7 @@ function syncAllRecent() {
         return;
       }
       warmUpCourseCache();
-      var startRow = Math.max(2, lastRow - 20);
+      var startRow = Math.max(2, lastRow - 19);
       var stats = syncRowsRange(sheet, startRow, lastRow);
       var status = stats.createdCourses.length > 0 ? 'warn' : 'ok';
       recordSyncRun_('syncAllRecent', status, startedAt, {
@@ -389,7 +391,10 @@ function syncAllRecent() {
  * Entry point for full sync to reset properties.
  */
 function startFullSync() {
-  PropertiesService.getScriptProperties().deleteProperty('SYNC_START_ROW');
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty('SYNC_START_ROW');
+  props.deleteProperty('SYNC_FAILED_ROWS');
+  props.deleteProperty('SYNC_RETRY_COUNT');
   syncAllRowsBatched();
 }
 
@@ -466,6 +471,10 @@ function syncAllRowsBatched() {
 
     var failedBatches = 0;
     var MAX_CONSECUTIVE_FAILURES = 3;
+    var MAX_PAUSED_RETRIES = 5;
+    var streakStart = 0; // first row of the failures in a row
+    // "151-300": rows left out so far, kept across the pauses so the end result names them
+    var failedRows = (scriptProps.getProperty('SYNC_FAILED_ROWS') || '').split(', ').filter(String);
     var totalProcessed = 0;
     var totalSkipped = 0;
     var createdMap = {};
@@ -474,6 +483,7 @@ function syncAllRowsBatched() {
     for (var r = startRow; r <= lastRow; r += BATCH_SIZE) {
       if (Date.now() - runStartMs > MAX_EXECUTION_TIME) {
         scriptProps.setProperty('SYNC_START_ROW', r.toString());
+        scriptProps.setProperty('SYNC_FAILED_ROWS', failedRows.join(', '));
 
         ScriptApp.newTrigger('resumeSyncAllRowsBatched')
           .timeBased()
@@ -503,13 +513,35 @@ function syncAllRowsBatched() {
           ss.toast('Lines ' + r + ' – ' + endRow + ' of ' + lastRow, 'CRM Sync');
         }
         failedBatches = 0;
+        scriptProps.deleteProperty('SYNC_RETRY_COUNT');
       } catch (err) {
         failedBatches++;
+        if (failedBatches === 1) streakStart = r;
+        failedRows.push(r + '-' + endRow);
         log_('Error syncing batch ' + r + '-' + endRow + ': ' + err, 'ERROR');
         ss.toast('Error on line ' + r + ': ' + String(err).substring(0, 80), 'CRM Sync Error');
 
         if (failedBatches >= MAX_CONSECUTIVE_FAILURES) {
-          scriptProps.setProperty('SYNC_START_ROW', r.toString());
+          var retries = Number(scriptProps.getProperty('SYNC_RETRY_COUNT') || 0) + 1;
+          if (retries > MAX_PAUSED_RETRIES) {
+            // Something is broken: stop instead of failing every 2 minutes forever
+            scriptProps.deleteProperty('SYNC_START_ROW');
+            scriptProps.deleteProperty('SYNC_FAILED_ROWS');
+            scriptProps.deleteProperty('SYNC_RETRY_COUNT');
+            recordSyncRun_('syncAllRowsBatched', 'error', startedAt, {
+              processedCount: totalProcessed,
+              skippedCount: totalSkipped,
+              createdCourses: Object.keys(createdMap),
+              errorMessage: 'Stopped at row ' + streakStart + ' after ' + MAX_PAUSED_RETRIES + ' retries: ' + String(err)
+            });
+            ss.toast('Stopped at line ' + streakStart + ': it keeps failing. Run the export again later.', 'CRM Sync Error');
+            return;
+          }
+          // Go on from the first row that failed, not from the last: these batches are read again
+          failedRows = failedRows.slice(0, -failedBatches);
+          scriptProps.setProperty('SYNC_START_ROW', streakStart.toString());
+          scriptProps.setProperty('SYNC_FAILED_ROWS', failedRows.join(', '));
+          scriptProps.setProperty('SYNC_RETRY_COUNT', retries.toString());
           ScriptApp.newTrigger('resumeSyncAllRowsBatched')
             .timeBased()
             .after(2 * 60 * 1000)
@@ -518,23 +550,30 @@ function syncAllRowsBatched() {
             processedCount: totalProcessed,
             skippedCount: totalSkipped,
             createdCourses: Object.keys(createdMap),
-            errorMessage: 'Paused after 3 consecutive errors at row ' + r + ': ' + String(err)
+            errorMessage: 'Paused after 3 consecutive errors, from row ' + streakStart + ': ' + String(err)
           });
-          ss.toast('Too many errors. Pausing at line ' + r + ', will retry in 2 min.', 'CRM Sync Error');
+          ss.toast('Too many errors. Will go on from line ' + streakStart + ', will retry in 2 min.', 'CRM Sync Error');
           return;
         }
       }
     }
 
     scriptProps.deleteProperty('SYNC_START_ROW');
+    scriptProps.deleteProperty('SYNC_FAILED_ROWS');
+    scriptProps.deleteProperty('SYNC_RETRY_COUNT');
     var allCreated = Object.keys(createdMap);
-    recordSyncRun_('syncAllRowsBatched', allCreated.length > 0 ? 'warn' : 'ok', startedAt, {
+    recordSyncRun_('syncAllRowsBatched', failedRows.length > 0 ? 'error' : allCreated.length > 0 ? 'warn' : 'ok', startedAt, {
       processedCount: totalProcessed,
       skippedCount: totalSkipped,
       createdCourses: allCreated,
+      errorMessage: failedRows.length > 0 ? 'Rows not synced: ' + failedRows.join(', ') : null,
       details: { startRow: startRow, lastRow: lastRow }
     });
-    ss.toast('Finished! All ' + lastRow + ' rows synced.', 'CRM Sync ✅');
+    if (failedRows.length > 0) {
+      ss.toast('Finished, but these rows were not synced: ' + failedRows.join(', ') + '. Run the export again.', 'CRM Sync Error');
+    } else {
+      ss.toast('Finished! All ' + (lastRow - 1) + ' answers synced.', 'CRM Sync ✅');
+    }
   }, { toastOnSkip: true });
 }
 
@@ -1503,7 +1542,7 @@ function normalizePhone(phone) {
 
 // One row per enrollment; students with no enrollments get one row too.
 // This list is the single source of truth for column order, header, width and format.
-// r = { s: student, e: enrollment ({} when none), courseName: string, flags: [...], courseNameById: {...}, unsubscribed: bool, session: {...}|null, nowMs: number, tz: spreadsheet time zone }
+// r = { s: student, e: enrollment ({} when none), courseName: string, flags: [...], courseNameById: {...}, unsubscribed: bool, session: {...}|null, nowMs: number, today: sheet date, tz: spreadsheet time zone }
 var MIRROR_COLUMNS = [
   { title: 'Course',                width: 200, value: function (r) { return r.courseName || ''; } },
   { title: 'Variant',               width: 90,  center: true, value: function (r) { return r.e.course_variant || ''; } },
@@ -1518,7 +1557,7 @@ var MIRROR_COLUMNS = [
   { title: 'Notes',                 width: 220, value: function (r) { return r.e.notes || ''; } },
   { title: 'Course Date',           width: 105, date: true, value: function (r) { return toSheetDate_(r.e.invited_date, r.tz); } },
   { title: 'Invited Dates',         width: 170, value: function (r) { return formatInvitedDates_(r.e.invited_dates); } },
-  { title: 'Invite Expiry',         width: 130, center: true, value: function (r) { return formatInviteExpiry_(r.e, r.nowMs); } },
+  { title: 'Invite Expiry',         width: 130, center: true, value: function (r) { return formatInviteExpiry_(r.e, r.nowMs, r.today, r.tz); } },
   { title: 'Confirmed',             width: 105, date: true, value: function (r) { return toSheetDate_(r.e.confirmed_date, r.tz); } },
   { title: 'Session Time & Venue',  width: 220, value: function (r) { return formatSessionVenue_(r.session); } },
   { title: 'Completed',             width: 105, date: true, value: function (r) { return toSheetDate_(r.e.completed_date, r.tz); } },
@@ -1569,20 +1608,20 @@ function formatCompletionRequest_(status) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-function formatInviteExpiry_(e, nowMs) {
+/**
+ * How long an invited person still has to answer, in days: the mirror is rewritten when the CRM
+ * changes and at least once a day, so hours would be wrong by the time somebody reads them.
+ */
+function formatInviteExpiry_(e, nowMs, today, tz) {
   if (!e || e.status !== 'invited' || !e.invited_at) return '';
   var invitedMs = Date.parse(e.invited_at);
   if (isNaN(invitedMs)) return '';
   var limitDays = (e.response_days != null && Number(e.response_days) > 0) ? Number(e.response_days) : 7;
   var deadlineMs = invitedMs + limitDays * 24 * 60 * 60 * 1000;
-  var diffMs = deadlineMs - nowMs;
-  if (diffMs <= 0) {
-    var overdueDays = Math.max(1, Math.floor(Math.abs(diffMs) / (24 * 60 * 60 * 1000)));
-    return 'Expired (' + overdueDays + 'd ago)';
-  }
-  var hoursLeft = Math.ceil(diffMs / (60 * 60 * 1000));
-  if (hoursLeft <= 48) return 'Due in ' + hoursLeft + 'h';
-  var daysLeft = Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+  var daysLeft = toSheetDate_(new Date(deadlineMs).toISOString(), tz) - today;
+  if (deadlineMs <= nowMs) return daysLeft === 0 ? 'Expired today' : 'Expired (' + -daysLeft + 'd ago)';
+  if (daysLeft === 0) return 'Due today';
+  if (daysLeft === 1) return 'Due tomorrow';
   return daysLeft + 'd left';
 }
 
@@ -1714,6 +1753,7 @@ function syncFromSupabase(options) {
       }
 
       var nowMs = Date.now();
+      var today = toSheetDate_(new Date(nowMs).toISOString(), tz);
       var studentById = {};
       var flagsByStudent = {};
       var enrolled = {};
@@ -1764,6 +1804,7 @@ function syncFromSupabase(options) {
         var sessDate = rec.e.confirmed_date || rec.e.invited_date || rec.e.completed_date || '';
         rec.session = (rec.e.course_id && sessDate) ? (sessionByKey[rec.e.course_id + '|' + String(sessDate).slice(0, 10)] || null) : null;
         rec.nowMs = nowMs;
+        rec.today = today;
         rec.tz = tz;
         var outRow = new Array(numCols);
         for (var colIdx = 0; colIdx < numCols; colIdx++) {
@@ -1943,7 +1984,7 @@ function applyMirrorRules_(sheet, bodyRows) {
     .setBackground('#ffebee').setFontColor('#c62828').setBold(true).setRanges([body('Unsubscribed')]).build());
   rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('Expired')
     .setBackground('#ffebee').setFontColor('#c62828').setBold(true).setRanges([body('Invite Expiry')]).build());
-  rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('Due in')
+  rules.push(SpreadsheetApp.newConditionalFormatRule().whenTextStartsWith('Due ')
     .setBackground('#fff8e1').setFontColor('#e65100').setBold(true).setRanges([body('Invite Expiry')]).build());
 
   // Fade rows that are no longer active so the live pipeline stands out.
@@ -2112,7 +2153,7 @@ function runSyncHealthCheck() {
   }
 
   ui.alert(
-    'CRM Sync Health Check (v2.9)',
+    'CRM Sync Health Check (v2.10)',
     lines.join('\n') + '\n\nOverall: ' + (overall === 'ok' ? 'HEALTHY' : overall === 'warn' ? 'ATTENTION NEEDED' : 'ERROR'),
     ui.ButtonSet.OK
   );

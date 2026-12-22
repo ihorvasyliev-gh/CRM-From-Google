@@ -27,6 +27,7 @@ import { Button } from '../ui/Button';
 import SearchInput from '../ui/SearchInput';
 import { EmptyState, SkeletonRows } from '../ui/States';
 import { tableCls, theadCls, thCls, tbodyCls, tdCls } from '../ui/styles';
+import { todayISO } from '../../lib/dateUtils';
 
 export interface AuditLogEntry {
     id: string;
@@ -278,8 +279,7 @@ export default function ActivityLogPanel({ onOpenStudentDetail, onNavigate }: Ac
                 ]),
                 { filter: true },
             );
-            const today = new Date().toISOString().slice(0, 10);
-            await downloadXlsx([sheet], `activity-log-${today}.xlsx`);
+            await downloadXlsx([sheet], `activity-log-${todayISO()}.xlsx`);
             toast.success(`Exported ${rows.length} audit ${rows.length === 1 ? 'event' : 'events'}`);
         } catch {
             toast.error('Could not export activity log');

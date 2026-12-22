@@ -17,6 +17,8 @@ import {
     Calendar, CheckSquare, Square, Loader2, AlertCircle, Copy, Edit2, Check,
 } from 'lucide-react';
 import { errorMessage } from '../lib/errors';
+import { pluralize } from '../lib/plural';
+import { formatPhoneDisplay } from '../lib/contactUtils';
 
 interface PendingApprovalsModalProps {
     open: boolean;
@@ -240,7 +242,7 @@ export default function PendingApprovalsModal({
         try {
             await approveMutation.mutateAsync({ enrollmentIds: ids });
             notify({
-                message: `Approved ${ids.length} course completion(s)`,
+                message: `Approved ${pluralize(ids.length, 'course completion')}`,
                 type: 'success',
             });
             setSelectedIds(new Set());
@@ -532,7 +534,7 @@ export default function PendingApprovalsModal({
                                                     </span>
                                                 )}
                                                 {item.student_phone && (
-                                                    <span>• <a href={`tel:${item.student_phone.replace(/[^\d+]/g, '')}`} className="hover:text-brand-500 underline-offset-2 hover:underline">{item.student_phone}</a></span>
+                                                    <span>• <a href={`tel:${item.student_phone.replace(/[^\d+]/g, '')}`} className="hover:text-brand-500 underline-offset-2 hover:underline">{formatPhoneDisplay(item.student_phone)}</a></span>
                                                 )}
                                             </div>
 
