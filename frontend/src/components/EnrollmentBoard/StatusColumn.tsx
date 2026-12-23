@@ -37,6 +37,16 @@ const STAGE_CAPTION: Record<string, string> = {
     completed: 'Finished the course',
 };
 
+/** What letting go over a column does (inviting and confirming ask for the date first) */
+const DROP_ACTION: Record<string, string> = {
+    requested: 'move back',
+    invited: 'invite',
+    confirmed: 'confirm',
+    completed: 'complete',
+};
+const dropHint = (status: string, count: number) =>
+    `Drop to ${DROP_ACTION[status] ?? 'move'}${count > 1 ? ` ${count} people` : ''}`;
+
 /** A labelled control at the end of the heading's second line */
 const lineBtn = 'hit-area inline-flex items-center gap-1 h-6 px-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer';
 const lineBtnTone = (on: boolean) => (on
@@ -187,6 +197,10 @@ interface StatusColumnProps {
     onToggleCollapse?: (status: EnrollmentStatus) => void;
     /** True when the floating bulk action bar is open (adds bottom clearance so last cards stay reachable) */
     hasSelection?: boolean;
+    /** Everyone being dragged right now, while a drag is on */
+    carriedIds?: ReadonlySet<string> | null;
+    /** The people just dropped into this column */
+    landedIds?: ReadonlySet<string> | null;
     /** Upcoming course dates (`courseId|YYYY-MM-DD`) whose 7-day / day-before attendance reminder was sent */
     remindedWeekKeys?: ReadonlySet<string>;
     remindedDayBeforeKeys?: ReadonlySet<string>;
@@ -247,6 +261,8 @@ const StatusColumn = function StatusColumn({
     canCollapse = false,
     onToggleCollapse,
     hasSelection = false,
+    carriedIds = null,
+    landedIds = null,
     remindedWeekKeys,
     remindedDayBeforeKeys,
     onEditSession,
@@ -259,9 +275,11 @@ const StatusColumn = function StatusColumn({
 }: StatusColumnProps) {
     const cfg = STATUS_CONFIG[status];
 
-    const { isOver, setNodeRef } = useDroppable({
+    const { isOver, active, setNodeRef } = useDroppable({
         id: status
     });
+    // The column the card came from is no target: dropping there changes nothing
+    const isTarget = isOver && active?.data.current?.status !== status;
 
     // Shift+click selects every card from the one clicked before to this one, in the column's order
     const itemsRef = useRef(items);
@@ -453,6 +471,16 @@ const StatusColumn = function StatusColumn({
 
     if (!cfg) return null;
 
+    // The column under the pointer, in its stage's colour; always there, so it fades in and out
+    const targetHighlight = (
+        <div
+            aria-hidden
+            data-testid={`drop-target-${status}`}
+            data-active={isTarget || undefined}
+            className={`pointer-events-none absolute inset-0 z-20 rounded-2xl border-2 border-current ${cfg.color} ${cfg.bg} transition-opacity duration-200 ${isTarget ? 'opacity-100' : 'opacity-0'}`}
+        />
+    );
+
     // Collapsed slim vertical rail (desktop xl+): stays a valid drag-and-drop target
     if (collapsed) {
         return (
@@ -460,10 +488,9 @@ const StatusColumn = function StatusColumn({
                 ref={setNodeRef}
                 role="region"
                 aria-label={`${cfg.label} column (collapsed)`}
-                className={`flex-1 min-h-0 w-11 flex flex-col items-center bg-surface-elevated dark:bg-surface rounded-2xl border border-border-subtle overflow-hidden transition-all duration-200 ${
-                    isOver ? 'ring-2 ring-brand-500 bg-brand-50/50 dark:bg-brand-500/10 scale-[1.01]' : ''
-                }`}
+                className="flex-1 min-h-0 w-11 flex flex-col items-center bg-surface-elevated dark:bg-surface rounded-2xl border border-border-subtle overflow-hidden relative"
             >
+                {targetHighlight}
                 <button
                     type="button"
                     onClick={() => onToggleCollapse?.(status as EnrollmentStatus)}
@@ -482,9 +509,6 @@ const StatusColumn = function StatusColumn({
                     >
                         {cfg.label}
                     </span>
-                    {isOver && (
-                        <span className="mt-auto text-[10px] font-bold text-brand-500 uppercase">Drop</span>
-                    )}
                 </button>
             </div>
         );
@@ -526,6 +550,8 @@ const StatusColumn = function StatusColumn({
                 dropIn={!refiltered && !virtualized}
                 virtualized={virtualized}
                 wide={wide}
+                carried={carriedIds?.has(enrollment.id)}
+                landed={landedIds?.has(enrollment.id)}
             />
         );
     };
@@ -712,10 +738,9 @@ const StatusColumn = function StatusColumn({
     return (
         <div
             ref={setNodeRef}
-            className={`flex-1 min-h-0 flex flex-col bg-surface rounded-2xl border border-border-subtle overflow-hidden transition-colors duration-200 ${
-                isOver ? 'ring-2 ring-brand-500 bg-brand-50/50 dark:bg-brand-500/5' : ''
-            }`}
+            className="flex-1 min-h-0 flex flex-col bg-surface rounded-2xl border border-border-subtle overflow-hidden relative"
         >
+            {targetHighlight}
             {/* Two lines of a fixed height in every column, so the first cards line up across the board */}
             <div className="relative z-10 shrink-0 border-b border-border-subtle bg-surface">
                 <div aria-hidden className={`pointer-events-none absolute inset-0 bg-linear-to-b ${cfg.wash} to-transparent`} />
@@ -778,7 +803,12 @@ const StatusColumn = function StatusColumn({
                             )}
                         </div>
                     </div>
-                    <div className="mt-1 flex items-center justify-between gap-1 h-6">
+                    {isTarget && (
+                        <p className={`mt-1 h-6 leading-6 text-xs font-semibold truncate ${cfg.color}`}>
+                            {dropHint(status, carriedIds?.size ?? 1)}
+                        </p>
+                    )}
+                    <div className={`mt-1 items-center justify-between gap-1 h-6 ${isTarget ? 'hidden' : 'flex'}`}>
                         <div className="flex items-center gap-1.5 min-w-0">
                             {uniquePerCourse < items.length && (
                                 <span
@@ -973,16 +1003,12 @@ const StatusColumn = function StatusColumn({
                     onScroll={handleScroll}
                 >
                     {items.length === 0 && (
-                        <div className={`flex flex-col items-center justify-center py-10 m-3 rounded-xl border-2 border-dashed transition-all duration-200 ${
-                            isOver
-                                ? `${cfg.border} ${cfg.bg}`
-                                : 'border-border-strong/40'
-                        }`}>
-                            <div className={`w-10 h-10 rounded-full ${cfg.bg} flex items-center justify-center mb-2.5 ${cfg.color} ${isOver ? 'scale-110' : 'opacity-40'} transition-transform`}>
+                        <div className="flex flex-col items-center justify-center py-10 m-3 rounded-xl border-2 border-dashed border-border-strong/40">
+                            <div className={`w-10 h-10 rounded-full ${cfg.bg} flex items-center justify-center mb-2.5 ${cfg.color} opacity-40`}>
                                 {cfg.icon}
                             </div>
-                            <p className={`text-xs font-semibold uppercase tracking-wider transition-colors ${isOver ? cfg.color : 'text-muted'}`}>
-                                {isOver ? 'Drop here' : loadingOlder ? 'Loading…' : 'No enrollments'}
+                            <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                                {loadingOlder ? 'Loading…' : 'No enrollments'}
                             </p>
                         </div>
                     )}
@@ -1047,6 +1073,8 @@ export default memo(StatusColumn, (prev, next) => {
     if (prev.canCollapse !== next.canCollapse) return false;
     if (prev.onToggleCollapse !== next.onToggleCollapse) return false;
     if (prev.hasSelection !== next.hasSelection) return false;
+    if (prev.carriedIds !== next.carriedIds) return false;
+    if (prev.landedIds !== next.landedIds) return false;
     if (prev.remindedWeekKeys !== next.remindedWeekKeys) return false;
     if (prev.remindedDayBeforeKeys !== next.remindedDayBeforeKeys) return false;
     if (prev.groupCompletedByDate !== next.groupCompletedByDate) return false;

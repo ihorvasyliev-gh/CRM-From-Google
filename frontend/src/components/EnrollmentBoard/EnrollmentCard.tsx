@@ -39,7 +39,6 @@ interface EnrollmentCardProps {
     studentFlags?: StudentFlag[];
     completedCourses?: Array<{id: string, name: string}>;
     onFlagClick?: (enrollment: EnrollmentRow) => void;
-    isOverlay?: boolean;
     onShowDetail?: (enrollment: EnrollmentRow) => void;
     onMoveStatus?: (id: string, currentStatus: string, targetStatus: EnrollmentStatus) => void;
     /** Edit completion date on a completed enrollment */
@@ -64,6 +63,10 @@ interface EnrollmentCardProps {
     virtualized?: boolean;
     /** The column has the width for course and contacts on one line (two lines instead of three) */
     wide?: boolean;
+    /** Selected together with the card being dragged: it travels too */
+    carried?: boolean;
+    /** Just dropped here: lights up for a moment so it is easy to find */
+    landed?: boolean;
 }
 
 /** Props the thin draggable wrapper hands down to the (memoised) card body. */
@@ -162,85 +165,6 @@ const InviteExpiryBadge = memo(function InviteExpiryBadge({
     );
 });
 
-/** Ultra-lightweight drag ghost rendered inside DragOverlay (zero hooks, tooltips, menus, or content-visibility). */
-function OverlayCardPreview({
-    enrollment,
-    status,
-    isSelected,
-    studentFlags = [],
-    session,
-}: Pick<EnrollmentCardProps, 'enrollment' | 'status' | 'isSelected' | 'studentFlags' | 'session'>) {
-    const cfg = STATUS_CONFIG[status];
-    const fullName = `${enrollment.students?.first_name || ''} ${enrollment.students?.last_name || ''}`.trim();
-    const initials = `${enrollment.students?.first_name?.[0] || ''}${enrollment.students?.last_name?.[0] || ''}`.toUpperCase() || '?';
-    const manyFlags = studentFlags.length >= MANY_FLAGS;
-    const scheduleNote = sessionShortNote(session);
-    const courseLabel = getCoursePill(enrollment);
-    const offeredDates = status === 'invited' && enrollment.invited_dates && enrollment.invited_dates.length > 1
-        ? enrollment.invited_dates
-        : null;
-    const stageDateLabel = status === 'completed' && enrollment.completed_date
-        ? formatShortDate(enrollment.completed_date)
-        : status === 'confirmed' && enrollment.confirmed_date
-            ? formatShortDate(enrollment.confirmed_date)
-            : offeredDates
-                ? formatShortDateList(offeredDates)
-                : status === 'invited' && enrollment.invited_date
-                    ? formatShortDate(enrollment.invited_date)
-                    : formatShortDate(enrollment.created_at);
-
-    return (
-        <div
-            role="group"
-            aria-label={fullName}
-            className={`enrollment-card flex flex-col gap-1.5 p-2 rounded-lg md:rounded-xl border cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu ${
-                isSelected
-                    ? 'border-brand-500 bg-brand-50/80 dark:bg-brand-500/10'
-                    : manyFlags
-                        ? 'border-red-500/70 bg-red-50 dark:bg-red-500/10 inset-shadow-[4px_0_0_var(--color-red-500)]'
-                        : 'border-border-subtle'
-            }`}
-        >
-            <div className="flex items-start gap-2.5 min-w-0">
-                <div className="card-rail w-9 shrink-0 flex flex-col items-center gap-1">
-                    <div className={`card-avatar relative w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-[13px] font-extrabold select-none ${
-                        isSelected ? 'bg-brand-500 text-white border border-brand-500' : cfg.pillBg
-                    }`}>
-                        {isSelected ? <Check size={16} strokeWidth={3} /> : initials}
-                    </div>
-                </div>
-                <div className="flex-1 min-w-0">
-                    <div className="flex items-center min-h-[24px] min-w-0">
-                        <p className="card-title min-w-0 max-w-full font-bold text-primary text-[13px] md:text-sm leading-tight truncate">
-                            {fullName}
-                        </p>
-                    </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
-                        <span className={`min-w-0 line-clamp-2 break-words text-xs font-medium leading-snug text-primary/75`}>
-                            {courseLabel}
-                        </span>
-                        {scheduleNote && (
-                            <span className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-muted whitespace-nowrap tabular-nums">
-                                <Clock size={10} />{scheduleNote}
-                            </span>
-                        )}
-                    </div>
-                    <div className="card-contact mt-1 flex items-center gap-x-1 text-xs min-w-0">
-                        {enrollment.students?.phone && (
-                            <span className="truncate font-medium tabular-nums text-primary">
-                                {formatPhoneDisplay(enrollment.students.phone)}
-                            </span>
-                        )}
-                        <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0">
-                            {stageDateLabel}
-                        </span>
-                    </div>
-                </div>
-            </div>
-        </div>
-    );
-}
-
 const EnrollmentCardBody = function EnrollmentCardBody({
     enrollment,
     status,
@@ -254,7 +178,6 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     studentFlags = [],
     completedCourses = [],
     onFlagClick,
-    isOverlay,
     onShowDetail,
     onMoveStatus,
     onEditCompletedDate,
@@ -268,6 +191,8 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     dropIn = true,
     virtualized = false,
     wide = false,
+    carried = false,
+    landed = false,
     isMobile,
     isEditingNote,
     setIsEditingNote,
@@ -384,9 +309,8 @@ const EnrollmentCardBody = function EnrollmentCardBody({
 
     const cfg = STATUS_CONFIG[status];
 
-    const style = useMemo(() => ({
-        opacity: isDragging && !isOverlay ? 0.3 : 1,
-    }), [isDragging, isOverlay]);
+    // Everyone who travels with the dragged card is dimmed in place, not only the card itself
+    const isLifted = isDragging || carried;
 
     const handleTouchStart = (e: React.TouchEvent) => {
         if (e.touches.length === 1) {
@@ -606,7 +530,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             fullName={fullName}
             invitedAt={enrollment.invited_at}
             responseDays={enrollment.response_days}
-            onMoveStatus={isOverlay ? undefined : onMoveStatus}
+            onMoveStatus={onMoveStatus}
         />
     ) : null;
     // Stage date — the most relevant date for the current status; all dates in the tooltip
@@ -621,9 +545,8 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     return (
         // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-noninteractive-element-interactions -- pointer shortcut to select card; keyboard selection uses the avatar checkbox inside
         <div
-            ref={isOverlay || isMobile ? undefined : dragRef}
-            style={style}
-            {...(isOverlay || isMobile ? {} : dragListeners)}
+            ref={isMobile ? undefined : dragRef}
+            {...(isMobile ? {} : dragListeners)}
             // A group, not a button: the card holds buttons of its own, and the avatar selects it
             role="group"
             aria-label={fullName}
@@ -632,7 +555,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 : manyFlags
                     ? 'bg-red-50 dark:bg-red-500/10 inset-shadow-[3px_0_0_var(--color-red-500)]'
                     : 'bg-surface hover:bg-surface-elevated'
-            } card-transition ${isDragging || !playDropIn ? '' : 'animate-card-drop-in'}`}
+            } card-transition ${isLifted ? 'opacity-40' : landed ? 'animate-card-landed' : playDropIn ? 'animate-card-drop-in' : ''}`}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             onClick={handleClick}
@@ -674,7 +597,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     {/* Row 1: Name & in-flow actions (locked height so hover never overlaps Row 2 or shifts vertically) */}
                     <div className="card-row-top flex items-center gap-1 h-5 min-w-0">
                         <div className="min-w-0 flex-1 flex items-center">
-                            {onShowDetail && !isOverlay ? (
+                            {onShowDetail ? (
                                 <button
                                     type="button"
                                     onClick={e => { e.stopPropagation(); onShowDetail(enrollment); }}
@@ -975,7 +898,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
 
             {/* Full-width Pending Completion Approval Highlight (clickable to open Pending Approvals modal) */}
             {enrollment.completion_request_status === 'pending' && (
-                onOpenApprovals && !isOverlay ? (
+                onOpenApprovals ? (
                     <button
                         type="button"
                         onClick={e => { e.stopPropagation(); onOpenApprovals(); }}
@@ -1280,7 +1203,8 @@ const sameCardData = (prev: EnrollmentCardProps, next: EnrollmentCardProps) =>
     prev.isSelected === next.isSelected &&
     prev.queuePosition === next.queuePosition &&
     prev.queueDetail === next.queueDetail &&
-    prev.isOverlay === next.isOverlay &&
+    prev.carried === next.carried &&
+    prev.landed === next.landed &&
     prev.virtualized === next.virtualized &&
     prev.onUpdateNote === next.onUpdateNote &&
     prev.onEditCompletedDate === next.onEditCompletedDate &&
@@ -1334,19 +1258,4 @@ function DraggableEnrollmentCard(props: EnrollmentCardProps) {
     );
 }
 
-function EnrollmentCard(props: EnrollmentCardProps) {
-    if (props.isOverlay) {
-        return (
-            <OverlayCardPreview
-                enrollment={props.enrollment}
-                status={props.status}
-                isSelected={props.isSelected}
-                studentFlags={props.studentFlags}
-                session={props.session}
-            />
-        );
-    }
-    return <DraggableEnrollmentCard {...props} />;
-}
-
-export default memo(EnrollmentCard, sameCardData);
+export default memo(DraggableEnrollmentCard, sameCardData);

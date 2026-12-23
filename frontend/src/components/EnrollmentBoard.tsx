@@ -1,7 +1,7 @@
 import { Suspense, useState, useMemo, useEffect, useCallback, useRef, startTransition } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, Calendar, Globe, GraduationCap, Mail, RotateCcw, X } from 'lucide-react';
-import { DndContext, DragEndEvent, DragStartEvent, DragOverlay, closestCenter, pointerWithin, rectIntersection, type CollisionDetection, KeyboardSensor, MouseSensor, useSensor, useSensors, MeasuringStrategy, defaultDropAnimationSideEffects } from '@dnd-kit/core';
+import { DndContext, DragEndEvent, DragStartEvent, DragOverlay, type DropAnimation, closestCenter, pointerWithin, rectIntersection, type CollisionDetection, KeyboardSensor, MouseSensor, useSensor, useSensors, MeasuringStrategy, defaultDropAnimationSideEffects } from '@dnd-kit/core';
 import { supabase } from '../lib/supabase';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { usePersistentState } from '../hooks/usePersistentState';
@@ -28,7 +28,8 @@ import type { TodoDraftSeed } from './Todos/TodoQuickAdd';
 
 import FilterBar from './EnrollmentBoard/FilterBar';
 import StatusColumn from './EnrollmentBoard/StatusColumn';
-import EnrollmentCard from './EnrollmentBoard/EnrollmentCard';
+import DragPreview from './EnrollmentBoard/DragPreview';
+import { keepUnderPointer } from './EnrollmentBoard/dragPosition';
 import SecondaryPanel from './EnrollmentBoard/SecondaryPanel';
 import BulkActionBar from './EnrollmentBoard/BulkActionBar';
 import InviteDateModal from './EnrollmentBoard/InviteDateModal';
@@ -69,7 +70,26 @@ const EMPTY_COMPLETED_COURSES: Array<{id: string, name: string}> = [];
 // dnd-kit config (module-level so the objects are stable)
 const MOUSE_SENSOR_OPTS = { activationConstraint: { distance: 5 } };
 const MEASURING_CONFIG = { droppable: { strategy: MeasuringStrategy.BeforeDragging } };
-const DROP_ANIMATION = { sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0.4' } } }) };
+// As large as the preview, not as the card it came from
+const PREVIEW_STYLE = { width: 'auto', height: 'auto' };
+const PREVIEW_MODIFIERS = [keepUnderPointer];
+const EASE_OUT = 'cubic-bezier(0.16, 1, 0.3, 1)';
+/** Let go outside a new column: the preview returns to its card */
+const RETURN_ANIMATION: DropAnimation = {
+    duration: 220,
+    easing: EASE_OUT,
+    sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0.4' } } }),
+};
+/** Dropped on a new column: the preview fades out right there instead of flying back first */
+const LAND_ANIMATION: DropAnimation = {
+    duration: 160,
+    easing: EASE_OUT,
+    sideEffects: null,
+    keyframes: ({ transform: { initial } }) => [
+        { opacity: 1, transform: `translate3d(${initial.x}px, ${initial.y}px, 0)` },
+        { opacity: 0, transform: `translate3d(${initial.x}px, ${initial.y}px, 0) scale(0.95)` },
+    ],
+};
 
 /** Empty columns with card shapes, while the first enrollments load. */
 function BoardSkeleton() {
@@ -172,6 +192,10 @@ export default function EnrollmentBoard({
         validate: (v): v is boolean => typeof v === 'boolean',
     });
     const [activeId, setActiveId] = useState<string | null>(null);
+    /** Everyone who travels with the dragged card (it alone, or the whole selection) */
+    const [carriedIds, setCarriedIds] = useState<ReadonlySet<string> | null>(null);
+    /** The last people dropped on a new column, lit up when they arrive there */
+    const [landed, setLanded] = useState<{ ids: ReadonlySet<string>; status: EnrollmentStatus } | null>(null);
     const columnRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
     // Student Flags
@@ -726,14 +750,18 @@ export default function EnrollmentBoard({
 
     const handleDragEnd = useCallback((event: DragEndEvent) => {
         const { active, over } = event;
+        const enrollmentId = active.id as string;
+        const oldStatus = active.data.current?.status;
+        const newStatus = over?.id;
+        const moves = Boolean(oldStatus && isEnrollmentStatus(newStatus) && oldStatus !== newStatus);
+
+        // At once, so the preview lets go with the mouse button
+        setActiveId(null);
+        setLanded(moves && carriedIds ? { ids: carriedIds, status: newStatus as EnrollmentStatus } : null);
 
         startTransition(() => {
-            setActiveId(null);
-            if (!over) return;
-
-            const enrollmentId = active.id as string;
-            const oldStatus = active.data.current?.status;
-            const newStatus = over.id;
+            // Together with the move, so the cards don't light up in the old column first
+            setCarriedIds(null);
 
             if (oldStatus && isEnrollmentStatus(newStatus) && oldStatus !== newStatus) {
                 // A selected card carries the whole selection with it, like the bulk bar's buttons
@@ -752,7 +780,7 @@ export default function EnrollmentBoard({
                 updateStatus(enrollmentId, newStatus);
             }
         });
-    }, [updateStatus, selectedIds, handleBulkUpdateStatus]);
+    }, [updateStatus, selectedIds, carriedIds, handleBulkUpdateStatus]);
 
     const handleConfirmMove = useCallback(() => {
         if (!confirmMoveTarget) return;
@@ -791,12 +819,23 @@ export default function EnrollmentBoard({
     }, [bulkConfirmMoveTarget, bulkUpdateStatusAction]);
 
     const handleDragStart = useCallback((event: DragStartEvent) => {
-        setActiveId(event.active.id as string);
-    }, []);
+        const id = event.active.id as string;
+        setActiveId(id);
+        setCarriedIds(selectedIds.has(id) ? new Set(selectedIds) : new Set([id]));
+        setLanded(null);
+    }, [selectedIds]);
 
     const handleDragCancel = useCallback(() => {
         setActiveId(null);
+        setCarriedIds(null);
     }, []);
+
+    // Inviting and confirming ask for a date first, so the people can arrive long after the drop
+    useEffect(() => {
+        if (!landed || enrollments.some(e => landed.ids.has(e.id) && e.status !== landed.status)) return;
+        const timer = setTimeout(() => setLanded(null), 1200);
+        return () => clearTimeout(timer);
+    }, [landed, enrollments]);
 
     const bulkActionBar = useMemo(() => {
         if (selectedIds.size === 0) return null;
@@ -862,7 +901,35 @@ export default function EnrollmentBoard({
         toggleSelect,
     ]);
 
+    const activeEnrollment = activeId ? enrollments.find(e => e.id === activeId) : undefined;
     const boardContainerRef = useRef<HTMLDivElement | null>(null);
+    // Where in a column a card is dropped makes no difference, so the lists stay still during a
+    // drag; only the board itself scrolls sideways when its columns don't fit
+    const autoScroll = useMemo(() => ({
+        canScroll: (element: Element) => element === boardContainerRef.current,
+        threshold: { x: 0.15, y: 0 },
+    }), []);
+    // Pressing on a card's text starts a text selection, and the browser then scrolls the card's own
+    // list while the card is dragged past its edge. A double click still selects a word to copy.
+    useEffect(() => {
+        let presses = 0;
+        const onDown = (e: MouseEvent) => { presses = e.detail; };
+        const onUp = () => { presses = 0; };
+        const onSelectStart = (e: Event) => {
+            const element = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement;
+            if (presses === 1 && element?.closest('.enrollment-card') && !element.closest('input, textarea, .select-text')) {
+                e.preventDefault();
+            }
+        };
+        document.addEventListener('mousedown', onDown, true);
+        document.addEventListener('mouseup', onUp, true);
+        document.addEventListener('selectstart', onSelectStart);
+        return () => {
+            document.removeEventListener('mousedown', onDown, true);
+            document.removeEventListener('mouseup', onUp, true);
+            document.removeEventListener('selectstart', onSelectStart);
+        };
+    }, []);
     // The columns are there only while something matches: listeners on them follow that
     const hasCards = filteredEnrollments.length > 0;
     // The first load: nothing is known yet, which is not "No enrollments found"
@@ -1101,6 +1168,7 @@ export default function EnrollmentBoard({
                     onDragEnd={handleDragEnd}
                     onDragCancel={handleDragCancel}
                     measuring={MEASURING_CONFIG}
+                    autoScroll={autoScroll}
                 >
                     <div
                         ref={boardContainerRef}
@@ -1171,6 +1239,8 @@ export default function EnrollmentBoard({
                                         canCollapse={expandedCount > 1 || isCollapsed}
                                         onToggleCollapse={toggleCollapseColumn}
                                         hasSelection={hasSelection}
+                                        carriedIds={carriedIds}
+                                        landedIds={landed?.status === status ? landed.ids : null}
                                         remindedWeekKeys={status === 'confirmed' ? remindedWeekKeys : undefined}
                                         remindedDayBeforeKeys={status === 'confirmed' ? remindedDayBeforeKeys : undefined}
                                         onEditSession={status === 'invited' || status === 'confirmed' ? handleEditSession : undefined}
@@ -1186,44 +1256,12 @@ export default function EnrollmentBoard({
                         })}
                     </div>
 
-                    {/* п.8: drop animation enabled */}
-                    <DragOverlay dropAnimation={DROP_ANIMATION}>
-                        {activeId ? (() => {
-                            const activeEnrollment = enrollments.find(e => e.id === activeId);
-                            if (!activeEnrollment) return null;
-                            const carried = selectedIds.has(activeId) ? selectedIds.size : 1;
-                            const emailNorm = normalizeEmail(activeEnrollment.students?.email);
-                            return (
-                                <div className="relative">
-                                {carried > 1 && (
-                                    <span
-                                        data-testid="drag-count"
-                                        className="absolute -top-2.5 -left-2.5 z-110 min-w-7 h-7 px-2 inline-flex items-center justify-center rounded-full bg-brand-500 text-white text-xs font-extrabold shadow-lg ring-2 ring-surface"
-                                    >
-                                        {carried}
-                                    </span>
-                                )}
-                                <EnrollmentCard
-                                    enrollment={activeEnrollment}
-                                    status={activeEnrollment.status}
-                                    isSelected={bulkActions.selectedIds.has(activeId)}
-                                    toggleSelect={bulkActions.toggleSelect}
-                                    togglePriority={enrollmentsHook.togglePriority}
-                                    openEditNote={openEditNote}
-                                    onUpdateNote={handleUpdateNote}
-                                    queuePosition={queuePositions.get(activeId)}
-                                    queueDetail={queueDetails.get(activeId)}
-                                    studentFlags={studentFlagsHook.flagsByStudentId.get(activeEnrollment.student_id) || EMPTY_FLAGS}
-                                    completedCourses={completedCoursesByStudentId.get(activeEnrollment.student_id) || EMPTY_COMPLETED_COURSES}
-                                    onFlagClick={openFlagModal}
-                                    emailOptedOut={!!emailNorm && optedOutEmails.has(emailNorm)}
-                                    isOverlay
-                                    onShowDetail={handleShowDetail}
-                                    session={sessionForEnrollment(activeEnrollment, courseSessions)}
-                                />
-                                </div>
-                            );
-                        })() : null}
+                    <DragOverlay
+                        dropAnimation={landed ? LAND_ANIMATION : RETURN_ANIMATION}
+                        modifiers={PREVIEW_MODIFIERS}
+                        style={PREVIEW_STYLE}
+                    >
+                        {activeEnrollment && <DragPreview enrollment={activeEnrollment} count={carriedIds?.size} />}
                     </DragOverlay>
                 </DndContext>
             )}

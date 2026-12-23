@@ -83,6 +83,11 @@
   }
 }
 
+@utility animate-card-landed {
+  /* A dropped card lights up in its new column */
+  animation: card-landed 1.1s ease-out;
+}
+
 @utility cursor-grab {
   cursor: grab;
 
@@ -173,6 +178,13 @@
     100% {
       transform: scale(2);
       opacity: 0;
+    }
+  }
+
+  @keyframes card-landed {
+    from,
+    30% {
+      background-color: color-mix(in oklab, var(--color-brand-500) 28%, transparent);
     }
   }
 
