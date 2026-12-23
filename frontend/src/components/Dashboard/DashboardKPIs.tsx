@@ -1,7 +1,8 @@
-import { Users, Clock, Send, CheckCircle2, ArrowUpRight, type LucideIcon } from 'lucide-react';
+import { Users, Clock, Send, CheckCircle2, GraduationCap, ArrowUpRight, ChevronRight, type LucideIcon } from 'lucide-react';
+import { STATUS_CONFIG } from '../../lib/statusConfig';
 import type { NavigateFn } from '../../lib/navigation';
 
-export type KpiKey = 'students' | 'requested' | 'invited' | 'confirmed';
+export type KpiKey = 'students' | 'requested' | 'invited' | 'confirmed' | 'completed';
 
 export interface KpiHint {
     text: string;
@@ -25,7 +26,8 @@ interface KpiDef {
     value: number;
     icon: LucideIcon;
     iconClass: string;
-    accentClass: string;
+    /** Start of the soft colour wash at the top of the cell */
+    wash: string;
     onClick: () => void;
 }
 
@@ -43,8 +45,8 @@ export default function DashboardKPIs({ stats, statusCounts, onNavigate, loading
             subLabel: 'Active in CRM',
             value: stats?.students ?? 0,
             icon: Users,
-            iconClass: 'text-brand-500 bg-brand-500/10',
-            accentClass: 'bg-brand-500',
+            iconClass: 'text-brand-500',
+            wash: 'from-brand-500/15',
             onClick: () => onNavigate?.('students'),
         },
         {
@@ -53,8 +55,8 @@ export default function DashboardKPIs({ stats, statusCounts, onNavigate, loading
             subLabel: 'Waiting for an invitation',
             value: statusCounts?.['requested'] || 0,
             icon: Clock,
-            iconClass: 'text-warning bg-warning/15',
-            accentClass: 'bg-warning',
+            iconClass: STATUS_CONFIG.requested.color,
+            wash: STATUS_CONFIG.requested.wash,
             onClick: () => onNavigate?.('enrollments', { status: 'requested' }),
         },
         {
@@ -63,8 +65,8 @@ export default function DashboardKPIs({ stats, statusCounts, onNavigate, loading
             subLabel: 'Waiting for an answer',
             value: statusCounts?.['invited'] || 0,
             icon: Send,
-            iconClass: 'text-info bg-info/15',
-            accentClass: 'bg-info',
+            iconClass: STATUS_CONFIG.invited.color,
+            wash: STATUS_CONFIG.invited.wash,
             onClick: () => onNavigate?.('enrollments', { status: 'invited' }),
         },
         {
@@ -73,52 +75,75 @@ export default function DashboardKPIs({ stats, statusCounts, onNavigate, loading
             subLabel: 'Ready for training',
             value: statusCounts?.['confirmed'] || 0,
             icon: CheckCircle2,
-            iconClass: 'text-success bg-success/15',
-            accentClass: 'bg-success',
+            iconClass: STATUS_CONFIG.confirmed.color,
+            wash: STATUS_CONFIG.confirmed.wash,
             onClick: () => onNavigate?.('enrollments', { status: 'confirmed' }),
+        },
+        {
+            key: 'completed',
+            label: 'Completed',
+            subLabel: 'Finished a course',
+            value: statusCounts?.['completed'] || 0,
+            icon: GraduationCap,
+            iconClass: STATUS_CONFIG.completed.color,
+            wash: STATUS_CONFIG.completed.wash,
+            onClick: () => onNavigate?.('enrollments', { status: 'completed' }),
         },
     ];
 
     return (
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-            {kpis.map(card => {
-                const Icon = card.icon;
-                const hint = hints[card.key];
-                return (
-                    <button
-                        type="button"
-                        key={card.key}
-                        onClick={card.onClick}
-                        disabled={loading}
-                        className="group relative overflow-hidden flex flex-col text-left p-3.5 sm:p-5 rounded-2xl bg-surface border border-border-subtle shadow-card hover:shadow-card-hover hover:-translate-y-0.5 hover:border-border-strong transition-all duration-200 active:scale-[0.98] cursor-pointer disabled:cursor-default disabled:hover:translate-y-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500/60"
-                    >
-                        {/* Coloured accent strip */}
-                        <span aria-hidden className={`absolute inset-x-0 top-0 h-1 ${card.accentClass} opacity-80`} />
+        <section
+            aria-label="Students and enrollment stages"
+            className="rounded-2xl border border-border-subtle shadow-card overflow-hidden"
+        >
+            {/* 1px gaps over the border colour draw the dividers at every width */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-px bg-border-subtle">
+                {kpis.map((card, i) => {
+                    const Icon = card.icon;
+                    const hint = loading ? undefined : hints[card.key];
+                    // Requested → Invited → Confirmed → Completed: an arrow on the line between two stages
+                    const followsStage = i > 1;
+                    return (
+                            <button
+                                key={card.key}
+                                type="button"
+                                onClick={card.onClick}
+                                disabled={loading}
+                                className={`group relative flex flex-col text-left p-4 md:max-lg:px-3 xl:p-5 bg-surface hover:bg-surface-elevated transition-colors cursor-pointer disabled:cursor-default focus-visible:z-20 focus-visible:-outline-offset-2 ${
+                                    card.key === 'students' ? 'col-span-2 md:col-span-1' : ''
+                                }`}
+                            >
+                                <span aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 h-24 bg-linear-to-b ${card.wash} to-transparent`} />
+                                {followsStage && (
+                                    <span
+                                        aria-hidden
+                                        className="hidden md:flex absolute z-10 left-0 top-1/2 -translate-x-1/2 -translate-y-1/2 w-6 h-6 items-center justify-center rounded-full bg-surface border border-border-subtle text-muted"
+                                    >
+                                        <ChevronRight size={13} />
+                                    </span>
+                                )}
 
-                        <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-2 min-w-0">
-                                <span className={`flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-xl shrink-0 ${card.iconClass}`}>
-                                    <Icon size={15} />
+                                <span className="relative flex items-center gap-2 md:max-lg:gap-1.5 min-w-0">
+                                    <Icon size={16} className={`shrink-0 ${card.iconClass}`} />
+                                    <span className="text-[13px] font-semibold text-primary truncate">{card.label}</span>
+                                    <ArrowUpRight
+                                        size={15}
+                                        aria-hidden
+                                        className="hidden lg:block ml-auto text-muted opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                                    />
                                 </span>
-                                <span className="text-xs font-semibold text-muted truncate">{card.label}</span>
-                            </span>
-                            <ArrowUpRight
-                                size={15}
-                                aria-hidden
-                                className="hidden sm:block text-muted opacity-0 group-hover:opacity-100 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0"
-                            />
-                        </div>
 
-                        <span className="mt-3 text-2xl sm:text-[32px] leading-none font-bold text-primary tracking-tight tabular-nums">
-                            {loading ? '—' : card.value}
-                        </span>
+                                <span className="relative mt-3 text-[28px] xl:text-4xl leading-none font-bold text-primary tracking-tight tabular-nums">
+                                    {loading ? '—' : card.value.toLocaleString('en-IE')}
+                                </span>
 
-                        <span className={`mt-2 text-xs line-clamp-2 ${hint && !loading ? HINT_TONE[hint.tone ?? 'neutral'] : 'text-muted'}`}>
-                            {hint && !loading ? hint.text : card.subLabel}
-                        </span>
-                    </button>
-                );
-            })}
-        </div>
+                                <span className={`relative mt-2 text-xs line-clamp-2 ${hint ? HINT_TONE[hint.tone ?? 'neutral'] : 'text-muted'}`}>
+                                    {hint ? hint.text : card.subLabel}
+                                </span>
+                            </button>
+                    );
+                })}
+            </div>
+        </section>
     );
 }

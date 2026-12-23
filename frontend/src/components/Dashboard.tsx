@@ -22,7 +22,8 @@ import { todayISO } from '../lib/dateUtils';
 import { toast } from '../lib/toast';
 import {
     calculateExpiredInvites,
-    countStaleRequests,
+    countNewRequests,
+    countRecentlyCompleted,
     daysBetween,
     dueReminders,
     groupUpcomingCohorts,
@@ -34,7 +35,6 @@ import {
 } from './Dashboard/dashboardUtils';
 import { useIsMobile } from '../hooks/useScreenSize';
 import type { NavigateFn } from '../lib/navigation';
-import { pluralize } from '../lib/plural';
 
 export interface DashboardProps {
     onNavigate?: NavigateFn;
@@ -110,15 +110,15 @@ function QuickActionButton({ action, compact = false }: { action: QuickAction; c
         <button
             type="button"
             onClick={action.onClick}
-            className={`flex items-center gap-1.5 shrink-0 rounded-xl text-xs font-semibold transition-all active:scale-95 cursor-pointer ${
-                compact ? 'h-9 px-3' : 'h-9 px-3.5'
+            className={`flex items-center justify-center shrink-0 rounded-xl font-semibold transition-all active:scale-95 cursor-pointer ${
+                compact ? 'flex-col gap-1.5 h-15 px-1 text-[11px] leading-none' : 'gap-1.5 h-9 px-3.5 text-xs'
             } ${
                 action.primary
                     ? 'bg-brand-500 hover:bg-brand-600 text-white shadow-glow-sm'
                     : 'bg-surface hover:bg-surface-elevated text-primary border border-border-subtle hover:border-border-strong shadow-card'
             }`}
         >
-            <Icon size={14} className={action.primary ? '' : 'text-brand-500'} />
+            <Icon size={compact ? 17 : 14} className={action.primary ? '' : 'text-brand-500'} />
             <span>{action.label}</span>
         </button>
     );
@@ -294,7 +294,8 @@ export default function Dashboard({
 
     const expiredInvites = useMemo(() => calculateExpiredInvites(allEnrollments), [allEnrollments]);
     const upcomingCohorts = useMemo(() => groupUpcomingCohorts(allEnrollments, todayISO(), undefined, 30), [allEnrollments]);
-    const staleRequests = useMemo(() => countStaleRequests(allEnrollments), [allEnrollments]);
+    const newRequests = useMemo(() => countNewRequests(allEnrollments), [allEnrollments]);
+    const recentlyCompleted = useMemo(() => countRecentlyCompleted(allEnrollments), [allEnrollments]);
     const sessions = useCourseSessions();
     const { data: todosData } = useAdminTodos();
     const openTodosByCohort = useMemo(() => {
@@ -353,9 +354,9 @@ export default function Dashboard({
     // Contextual one-liners under each KPI number
     const kpiHints = useMemo(() => {
         const hints: Partial<Record<KpiKey, KpiHint>> = {
-            students: { text: `${pluralize(stats.enrollments, 'enrollment')} in total` },
+            students: { text: `${stats.enrollments.toLocaleString('en-IE')} ${stats.enrollments === 1 ? 'enrollment' : 'enrollments'} in total` },
         };
-        if (staleRequests > 0) hints.requested = { text: `${staleRequests} waiting over 7 days`, tone: 'alert' };
+        if (newRequests > 0) hints.requested = { text: `${newRequests} new in the last 7 days` };
         const overdue = expiredInvites.filter(i => i.isExpired).length;
         if (overdue > 0) hints.invited = { text: `${overdue} past response deadline`, tone: 'alert' };
         const todayKey = localDateKey(new Date());
@@ -363,8 +364,9 @@ export default function Dashboard({
             .filter(c => daysBetween(todayKey, c.date) <= 7)
             .reduce((acc, c) => acc + c.confirmedCount, 0);
         if (startingSoon > 0) hints.confirmed = { text: `${startingSoon} starting within 7 days`, tone: 'positive' };
+        if (recentlyCompleted > 0) hints.completed = { text: `${recentlyCompleted} in the last 30 days` };
         return hints;
-    }, [stats, staleRequests, expiredInvites, upcomingCohorts]);
+    }, [stats, newRequests, recentlyCompleted, expiredInvites, upcomingCohorts]);
 
     const quickActions: QuickAction[] = [
         { key: 'student', label: 'Add student', icon: UserPlus, onClick: handleAddStudent, primary: true },
@@ -387,7 +389,7 @@ export default function Dashboard({
                     <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
                 </button>
             </DashboardHeading>
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:flex-wrap [&>*]:justify-center sm:[&>*]:justify-start">
+            <div className={isMobile ? 'grid grid-cols-4 gap-2' : 'flex items-center flex-wrap gap-2'}>
                 {quickActions.map(a => (
                     <QuickActionButton key={a.key} action={a} compact={isMobile} />
                 ))}
@@ -515,22 +517,22 @@ export default function Dashboard({
                 <div className="space-y-4">
                     {/* Things to act on first, then the reference cards and the feed */}
                     {todoSummary}
-                    {statusBreakdown}
                     {expired}
                     {cohorts}
+                    {statusBreakdown}
                     <PublicLinksCard />
                     {activity}
                 </div>
             ) : (
                 <div className="grid grid-cols-12 gap-6 items-start">
-                    <div className="col-span-8 space-y-6 min-w-0">
+                    <div className="col-span-7 min-[1400px]:col-span-8 space-y-6 min-w-0">
                         {cohorts}
                         {activity}
                     </div>
-                    <div className="col-span-4 space-y-6 min-w-0">
+                    <div className="col-span-5 min-[1400px]:col-span-4 space-y-6 min-w-0">
                         {todoSummary}
-                        <PublicLinksCard />
                         {expired}
+                        <PublicLinksCard />
                         {statusBreakdown}
                     </div>
                 </div>

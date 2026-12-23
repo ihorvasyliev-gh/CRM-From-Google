@@ -23,7 +23,7 @@ export const STATUS_CONFIG: Record<string, {
     bg: string;        // background class   (bg-<token>/10)
     border: string;    // border class       (border-<token>/30)
     pillBg: string;    // pill utility class (status-pill-*)
-    gradient: string;  // gradient for column top-bar
+    wash: string;      // start of the soft colour wash behind a stage's heading (bg-linear-to-b)
 }> = {
     // ── 🟡 Requested ────────────────────────────────────────────
     requested: {
@@ -33,7 +33,7 @@ export const STATUS_CONFIG: Record<string, {
         bg:       'bg-warning/10',
         border:   'border-warning/30',
         pillBg:   'status-pill-requested',
-        gradient: 'from-amber-500 to-amber-400',
+        wash:     'from-warning/15',
     },
     // ── 🔵 Invited ──────────────────────────────────────────────
     invited: {
@@ -43,7 +43,7 @@ export const STATUS_CONFIG: Record<string, {
         bg:       'bg-info/10',
         border:   'border-info/30',
         pillBg:   'status-pill-invited',
-        gradient: 'from-sky-500 to-sky-400',
+        wash:     'from-info/15',
     },
     // ── 🟢 Confirmed ────────────────────────────────────────────
     confirmed: {
@@ -53,7 +53,7 @@ export const STATUS_CONFIG: Record<string, {
         bg:       'bg-success/10',
         border:   'border-success/30',
         pillBg:   'status-pill-confirmed',
-        gradient: 'from-emerald-500 to-emerald-400',
+        wash:     'from-success/15',
     },
     // ── 🟣 Completed ────────────────────────────────────────────
     completed: {
@@ -63,7 +63,7 @@ export const STATUS_CONFIG: Record<string, {
         bg:       'bg-[oklch(var(--status-completed)/0.10)]',
         border:   'border-[oklch(var(--status-completed)/0.30)]',
         pillBg:   'status-pill-completed',
-        gradient: 'from-violet-500 to-violet-400',
+        wash:     'from-[oklch(var(--status-completed)/0.15)]',
     },
     // ── ⚫ Withdrawn ─────────────────────────────────────────────
     withdrawn: {
@@ -73,7 +73,7 @@ export const STATUS_CONFIG: Record<string, {
         bg:       'bg-muted/10',
         border:   'border-muted/20',
         pillBg:   'status-pill-withdrawn',
-        gradient: 'from-slate-400 to-slate-300',
+        wash:     'from-muted/10',
     },
     // ── 🔴 Rejected ─────────────────────────────────────────────
     rejected: {
@@ -83,6 +83,6 @@ export const STATUS_CONFIG: Record<string, {
         bg:       'bg-danger/10',
         border:   'border-danger/30',
         pillBg:   'status-pill-rejected',
-        gradient: 'from-rose-500 to-rose-400',
+        wash:     'from-danger/15',
     },
 };

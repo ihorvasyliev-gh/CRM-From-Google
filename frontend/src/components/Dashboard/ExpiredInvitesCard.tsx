@@ -53,10 +53,10 @@ export default function ExpiredInvitesCard({
     return (
         <DashboardCard
             title="Expired Invites"
-            subtitle="Awaiting response past deadline"
+            subtitle="No answer yet"
             icon={AlarmClock}
             iconClassName="text-amber-600 dark:text-amber-400 bg-amber-500/15"
-            className={`ring-1 ring-amber-500/20 ${className}`}
+            className={className}
             action={
                 <div className="flex items-center gap-1.5">
                     {overdue > 0 && (
@@ -82,7 +82,7 @@ export default function ExpiredInvitesCard({
                 </div>
             }
         >
-            <AnimatedList className="divide-y divide-border-subtle -mx-2">
+            <AnimatedList className="-mx-2">
                 {items.slice(0, MAX_VISIBLE).map(item => {
                     const telHref = formatPhoneForCall(item.phone);
                     const waHref = formatPhoneForWhatsApp(item.phone);

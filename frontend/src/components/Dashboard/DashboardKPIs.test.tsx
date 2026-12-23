@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import DashboardKPIs from './DashboardKPIs';
 
 describe('DashboardKPIs', () => {
-    it('renders 4 key operational metrics and triggers navigation on click', () => {
+    it('renders the students and the four stages and triggers navigation on click', () => {
         const mockNavigate = vi.fn();
         render(
             <DashboardKPIs
@@ -29,12 +29,12 @@ describe('DashboardKPIs', () => {
         expect(mockNavigate).toHaveBeenCalledWith('students');
     });
 
-    it('triggers navigation for invited and confirmed cards', () => {
+    it('triggers navigation for invited, confirmed and completed cards', () => {
         const mockNavigate = vi.fn();
         render(
             <DashboardKPIs
                 stats={{ students: 10, courses: 2, enrollments: 20 }}
-                statusCounts={{ requested: 1, invited: 5, confirmed: 7 }}
+                statusCounts={{ requested: 1, invited: 5, confirmed: 7, completed: 1234 }}
                 onNavigate={mockNavigate}
             />
         );
@@ -46,6 +46,9 @@ describe('DashboardKPIs', () => {
         const confirmedCard = screen.getByText(/Confirmed/i).closest('button');
         if (confirmedCard) fireEvent.click(confirmedCard);
         expect(mockNavigate).toHaveBeenCalledWith('enrollments', { status: 'confirmed' });
+
+        fireEvent.click(screen.getByRole('button', { name: /^Completed\s*1,234/ }));
+        expect(mockNavigate).toHaveBeenCalledWith('enrollments', { status: 'completed' });
     });
 
     it('handles missing status counts gracefully by defaulting to 0', () => {
@@ -58,7 +61,7 @@ describe('DashboardKPIs', () => {
 
         expect(screen.getByText('50')).toBeInTheDocument();
         const zeroes = screen.getAllByText('0');
-        expect(zeroes.length).toBe(3);
+        expect(zeroes.length).toBe(4);
     });
 
     it('displays loading placeholders and disables buttons when loading is true', () => {
@@ -73,7 +76,7 @@ describe('DashboardKPIs', () => {
         );
 
         const placeholders = screen.getAllByText('—');
-        expect(placeholders.length).toBe(4);
+        expect(placeholders.length).toBe(5);
 
         const buttons = screen.getAllByRole('button');
         buttons.forEach(button => {

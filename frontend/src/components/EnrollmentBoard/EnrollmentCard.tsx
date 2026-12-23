@@ -93,9 +93,9 @@ function getRelativeTime(isoDate: string): string {
 // Shared class strings for the card layout. Buttons stay finger-sized on touch screens and follow --card-btn-size on desktop (24px comfortable / 20px compact).
 const iconBtnCore = 'h-8 lg:h-[var(--card-btn-size)] inline-flex items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
 const iconBtnBase = `w-8 lg:w-[var(--card-btn-size)] ${iconBtnCore}`;
-const iconBtn = `${iconBtnBase} text-muted hover:text-brand-500 hover:bg-surface-elevated`;
+const iconBtn = `${iconBtnBase} text-muted hover:text-brand-500 hover:bg-primary/8`;
 const desktopHoverBtnCore = 'h-[var(--card-btn-size)] items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
-const desktopHoverIconTone = 'text-muted hover:text-brand-500 hover:bg-surface-elevated';
+const desktopHoverIconTone = 'text-muted hover:text-brand-500 hover:bg-primary/8';
 // Contact action buttons (WhatsApp, email) in the contact row
 const contactBtn = 'card-contact-btn hit-area w-5 h-5 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
 // Left out of the contact row only when the card body is very narrow (<225px) so phone + date stay on one line
@@ -216,7 +216,7 @@ function OverlayCardPreview({
                         </p>
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
-                        <span className={`min-w-0 line-clamp-2 break-words text-xs font-semibold leading-tight ${cfg.color}`}>
+                        <span className={`min-w-0 line-clamp-2 break-words text-xs font-medium leading-snug text-primary/75`}>
                             {courseLabel}
                         </span>
                         {scheduleNote && (
@@ -466,7 +466,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 ? <><Send size={10} className={narrowHidden} />{formatShortDateList(offeredDates)}</>
             : status === 'invited' && enrollment.invited_date
                 ? <><Send size={10} className={narrowHidden} />{formatShortDate(enrollment.invited_date)}</>
-                : <>{formatShortDate(enrollment.created_at)}<span className={narrowHidden}> · {getRelativeTime(enrollment.created_at).replace(/ ago$/, '')}</span></>;
+                : <>{formatShortDate(enrollment.created_at)}</>;
     const dateTooltip = [
         `Added ${formatDisplayDate(enrollment.created_at)} (${getRelativeTime(enrollment.created_at)})`,
         offeredDates
@@ -502,7 +502,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     ? flagCountBtn
                     : flagCount > 0
                         ? `${iconBtnBase} text-orange-500 hover:text-orange-600 hover:bg-orange-500/10`
-                        : `hidden lg:inline-flex ${desktopHoverBtnCore} text-muted hover:text-orange-500 hover:bg-surface-elevated ${desktopHoverReveal}`
+                        : `hidden lg:inline-flex ${desktopHoverBtnCore} text-muted hover:text-orange-500 hover:bg-primary/8 ${desktopHoverReveal}`
                 }
             >
                 {manyFlags ? (
@@ -528,7 +528,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 onPointerDown={e => e.stopPropagation()}
                 className={enrollment.is_priority
                     ? `${iconBtnBase} text-warning hover:bg-warning/10`
-                    : `${iconBtnCore} text-muted hover:text-warning hover:bg-surface-elevated w-8 ${
+                    : `${iconBtnCore} text-muted hover:text-warning hover:bg-primary/8 w-8 ${
                         showQuickMove
                             ? 'lg:w-[var(--card-btn-size)] lg:opacity-100 lg:pointer-events-auto'
                             : 'lg:w-0 lg:overflow-hidden lg:opacity-0 lg:pointer-events-none lg:group-hover:w-[var(--card-btn-size)] lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:w-[var(--card-btn-size)] lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto'
@@ -568,6 +568,8 @@ const EnrollmentCardBody = function EnrollmentCardBody({
         ];
     };
 
+    // On a completed card the course itself is one of them: it only counts with another one
+    const showCompletedCount = completedCourses.some(c => status !== 'completed' || c.id !== enrollment.course_id);
     const hasEmail = Boolean(enrollment.students?.email?.trim());
     const courseLabel = getCoursePill(enrollment);
 
@@ -592,7 +594,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     ? 'border-border-subtle bg-surface/50'
                     : manyFlags
                         ? 'border-red-500/70 bg-red-50 dark:bg-red-500/10 hover:shadow-card hover:border-red-500'
-                        : 'border-border-subtle bg-surface hover:shadow-card hover:border-brand-500/30'
+                        : 'border-border-subtle bg-surface dark:bg-surface-elevated/70 shadow-2xs hover:shadow-card-hover hover:border-brand-500/40'
             } ${manyFlags ? 'inset-shadow-[4px_0_0_var(--color-red-500)]' : ''} ${isOverlay ? '' : 'card-transition'} ${isOverlay || isDragging || !playDropIn ? '' : 'animate-card-drop-in'}`}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
@@ -751,7 +753,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         {/* Up to two lines: a long course name still shows its language */}
                         <span
                             title={courseLabel}
-                            className={`card-course min-w-0 line-clamp-2 break-words text-xs font-semibold leading-tight ${cfg.color}`}
+                            className={`card-course min-w-0 line-clamp-2 break-words text-xs font-medium leading-snug text-primary/75`}
                         >
                             {courseLabel}
                         </span>
@@ -762,7 +764,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                 </span>
                             </CustomTooltip>
                         )}
-                        {completedCourses.length > 0 && (
+                        {showCompletedCount && (
                             <button
                                 type="button"
                                 onClick={(e) => { e.stopPropagation(); setShowCompleted(true); }}
@@ -886,7 +888,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                     }}
                                     onPointerDown={e => e.stopPropagation()}
                                     onTouchStart={e => e.stopPropagation()}
-                                    className={`${contactBtn} ${emailCopied ? 'text-status-confirmed bg-success/10' : 'text-primary/60 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-surface-elevated'}`}
+                                    className={`${contactBtn} ${emailCopied ? 'text-status-confirmed bg-success/10' : 'text-primary/60 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-primary/8'}`}
                                     aria-label={copiesContact ? `Copy email ${enrollment.students.email}` : `Send email to ${enrollment.students.email}`}
                                 >
                                     {emailCopied ? <Check size={12.5} strokeWidth={2.5} /> : <Mail size={12.5} />}
@@ -911,7 +913,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         type="button"
                         onClick={handleStartEditNote}
                         onPointerDown={e => e.stopPropagation()}
-                        className="card-note group/note w-full flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/18 border border-amber-500/20 hover:border-amber-500/35 text-xs leading-snug text-status-requested transition-colors text-left cursor-pointer min-w-0"
+                        className="card-note group/note w-full flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/18 text-xs leading-snug text-status-requested transition-colors text-left cursor-pointer min-w-0"
                     >
                         <Pencil size={11} className="shrink-0 mt-[2.5px] opacity-80 group-hover/note:opacity-100 text-status-requested" />
                         <span className="card-note-text min-w-0 flex-1 line-clamp-3 break-words">{enrollment.notes}</span>
