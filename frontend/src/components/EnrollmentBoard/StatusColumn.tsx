@@ -13,6 +13,7 @@ import Menu, { type MenuItem } from '../ui/Menu';
 import { useCardsAnimation } from '../../hooks/useListAnimation';
 import { useIsCompactDensity } from '../../hooks/useDensity';
 import { safeMeasureElement } from '../../hooks/usePageVirtualizer';
+import { useScrollingMark } from '../../hooks/useScrollingMark';
 import { daysBetween, todayISO } from '../../lib/dateUtils';
 import { normalizeEmail } from '../../lib/emailOptOut';
 import type { InviteFilter } from '../../lib/inviteDeadline';
@@ -53,6 +54,9 @@ const lineBtnTone = (on: boolean) => (on
     ? 'bg-brand-500/15 text-brand-600 dark:text-brand-400'
     : 'text-muted hover:text-primary hover:bg-primary/8');
 
+/** About what the header, the filters and the column's heading take from the window's height */
+const ABOVE_COLUMN_PX = 280;
+
 /** From this column width on, a row fits course and contacts on one line: two lines instead of three */
 const WIDE_ROWS_MIN_WIDTH = 460;
 
@@ -91,6 +95,9 @@ function StatusColumnVirtualList({
         getItemKey: (index) => virtualRows[index]?.key ?? index,
         measureElement: safeMeasureElement,
         overscan: 4,
+        // The column is measured once it is on the page. Without a first guess that render has no rows,
+        // so the plain list below takes its place: every card is built, dropped and built again.
+        initialRect: { width: 0, height: Math.max(0, window.innerHeight - ABOVE_COLUMN_PX) },
     });
 
     // Re-measure cached item heights whenever the density or the row layout changes
@@ -413,7 +420,9 @@ const StatusColumn = function StatusColumn({
         }
     }, [items]);
 
+    const markScrolling = useScrollingMark();
     const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+        markScrolling(e.currentTarget);
         if (virtualized) return;
         const el = e.currentTarget;
         if (el.scrollHeight - el.scrollTop - el.clientHeight < 600) {
@@ -422,7 +431,7 @@ const StatusColumn = function StatusColumn({
                 return prev + MORE_CARDS;
             });
         }
-    }, [items.length, virtualized]);
+    }, [items.length, virtualized, markScrolling]);
 
     const today = todayISO();
     const groups = useMemo(

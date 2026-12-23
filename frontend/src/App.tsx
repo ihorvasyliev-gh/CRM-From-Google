@@ -1,6 +1,5 @@
 import '@fontsource-variable/jetbrains-mono';
 import { memo, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense, useTransition, Activity, ViewTransition, type ReactNode } from 'react';
-import { lazyWithRetry } from './lib/lazyWithRetry';
 import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, Users, BookOpen, GraduationCap, FileText, FileInput, X, Settings as SettingsIcon, Bell, Briefcase, PieChart, Receipt, CheckSquare } from 'lucide-react';
 import { useAuth } from './contexts/AuthContext';
@@ -41,24 +40,24 @@ import {
 } from './lib/appShellStore';
 import ViewerHeader from './components/Viewer/ViewerHeader';
 import { VIEWER_TABS, type ViewerTab } from './components/Viewer/viewerMeta';
-
-// Lazy load heavy route components with retry logic to prevent "Failed to fetch dynamically imported module" errors
-const Dashboard = lazyWithRetry(() => import('./components/Dashboard'));
-const StudentList = lazyWithRetry(() => import('./components/StudentList'));
-const CourseList = lazyWithRetry(() => import('./components/CourseList'));
-const EnrollmentBoard = lazyWithRetry(() => import('./components/EnrollmentBoard'));
-const Todos = lazyWithRetry(() => import('./components/Todos'));
-const DocumentGenerator = lazyWithRetry(() => import('./components/DocumentGenerator'));
-const OutcomesList = lazyWithRetry(() => import('./components/OutcomesList'));
-const Settings = lazyWithRetry(() => import('./components/Settings'));
-const Analytics = lazyWithRetry(() => import('./components/Analytics'));
-const ViewerStudentsDirectory = lazyWithRetry(() => import('./components/ViewerStudentsDirectory'));
-const ViewerCourses = lazyWithRetry(() => import('./components/ViewerCourses'));
-const ViewerHome = lazyWithRetry(() => import('./components/ViewerHome'));
-const OutreachLists = lazyWithRetry(() => import('./components/OutreachLists'));
-const PdfForms = lazyWithRetry(() => import('./components/PdfForms'));
-const ChequeRequisitions = lazyWithRetry(() => import('./components/ChequeRequisitions'));
-const OutreachShell = lazyWithRetry(() => import('./components/OutreachShell'));
+import {
+    Analytics,
+    ChequeRequisitions,
+    CourseList,
+    Dashboard,
+    DocumentGenerator,
+    EnrollmentBoard,
+    OutcomesList,
+    OutreachLists,
+    OutreachShell,
+    PdfForms,
+    Settings,
+    StudentList,
+    Todos,
+    ViewerCourses,
+    ViewerHome,
+    ViewerStudentsDirectory,
+} from './components/lazyComponents';
 
 // `title` (page header) defaults to `label` (sidebar)
 const NAV_ITEMS: ShellNavItem[] = [

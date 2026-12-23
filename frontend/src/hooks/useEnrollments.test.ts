@@ -122,6 +122,9 @@ describe('fetchAllEnrollments', () => {
 });
 
 describe('fetchAllEnrollments, first load', () => {
+    // The counts of the last load are kept on the device
+    beforeEach(() => { localStorage.clear(); });
+
     /** One query's filters and the rows it returns: the current part, or the rest */
     function mockParts(current: unknown[], history: unknown[]) {
         const calls: { or?: string; not?: unknown[] }[] = [];
@@ -236,6 +239,62 @@ describe('fetchAllEnrollments, first load', () => {
         const rows = await client.fetchQuery({ queryKey: ['enrollments'], queryFn: fetchAllEnrollments });
         expect(historyAttempts).toBe(2);
         expect(rows).toHaveLength(1201);
+    });
+
+    /** Serves `rows` by page; `starts` lists the pages asked for before any was answered, and after */
+    function mockPages(rows: ReturnType<typeof makeEnrollmentRecord>[]) {
+        const starts: string[] = [];
+        let gate!: () => void;
+        const answered = new Promise<void>(resolve => { gate = resolve; });
+        (supabase.from as ReturnType<typeof vi.fn>).mockImplementation(() => {
+            let part: 'all' | 'current' | 'history' = 'all';
+            const chain = {
+                select: vi.fn().mockReturnThis(),
+                or: vi.fn(() => { if (part === 'all') part = 'current'; return chain; }),
+                not: vi.fn(() => { part = 'history'; return chain; }),
+                order: vi.fn().mockReturnThis(),
+                range: vi.fn(async (from: number, to: number) => {
+                    starts.push(`${part}:${from}`);
+                    await answered;
+                    const isCurrent = (r: { status: string }) => r.status === 'requested';
+                    const list = part === 'all' ? rows : rows.filter(r => isCurrent(r) === (part === 'current'));
+                    return { data: list.slice(from, to + 1), count: from === 0 ? list.length : null, error: null };
+                }),
+            };
+            return chain;
+        });
+        return { starts, answer: gate };
+    }
+    const records = (n: number, status = 'requested') =>
+        Array.from({ length: n }, (_, i) => ({ ...makeEnrollmentRecord(`${status}-${i}`), status }));
+
+    it('asks for all pages at once when the last load found a list that fits in one round', async () => {
+        localStorage.setItem('crm_enrollment_counts', JSON.stringify({ total: 2082, current: 1545 }));
+        // One page more than expected: enrollments kept coming in since
+        const { starts, answer } = mockPages(records(3100));
+        const client = new QueryClient();
+        const promise = client.fetchQuery({ queryKey: ['enrollments'], queryFn: fetchAllEnrollments });
+        await Promise.resolve();
+        expect(starts).toEqual(['all:0', 'all:1000', 'all:2000']);
+
+        answer();
+        expect(await promise).toHaveLength(3100);
+        expect(starts.slice(3)).toEqual(['all:3000']);
+        expect(isPartialList()).toBe(false);
+        expect(JSON.parse(localStorage.getItem('crm_enrollment_counts')!)).toEqual({ total: 3100, current: 3100 });
+    });
+
+    it('keeps the two phases for a longer list, with the pages of each asked for together', async () => {
+        localStorage.setItem('crm_enrollment_counts', JSON.stringify({ total: 5000, current: 1500 }));
+        const { starts, answer } = mockPages([...records(1500), ...records(3500, 'completed')]);
+        const client = new QueryClient();
+        const promise = client.fetchQuery({ queryKey: ['enrollments'], queryFn: fetchAllEnrollments });
+        await Promise.resolve();
+        expect(starts).toEqual(['current:0', 'current:1000']);
+
+        answer();
+        expect(await promise).toHaveLength(5000);
+        expect(starts.slice(2)).toEqual(['history:0', 'history:1000', 'history:2000', 'history:3000']);
     });
 
     it('reads everything at once when the list is already cached (a reload)', async () => {

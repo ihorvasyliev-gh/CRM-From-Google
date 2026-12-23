@@ -4,6 +4,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import BulkEmailModalHost from './BulkEmailModalHost';
 import ConfirmDialog from './ConfirmDialog';
+import {
+    CommandPalette,
+    EnrollmentModal,
+    KeyboardShortcutsModal,
+    StudentDetail,
+    StudentDetailDrawer,
+    StudentModal,
+} from './lazyComponents';
 import { GlobalToaster } from './Toast';
 import { toast } from '../lib/toast';
 import { fullName, type Student, type StudentFormData, type StudentPayload } from '../lib/types';
@@ -24,13 +32,7 @@ import { subscribeAppModals, type StudentDetailActions } from '../lib/appShellSt
 import type { NavigateFn } from '../lib/navigation';
 import type { Density } from '../hooks/useDensity';
 
-const StudentDetailDrawer = lazyWithRetry(() => import('./StudentDetailDrawer'));
 const PendingApprovalsModal = lazyWithRetry(() => import('./PendingApprovalsModal'));
-const CommandPalette = lazyWithRetry(() => import('./CommandPalette'));
-const KeyboardShortcutsModal = lazyWithRetry(() => import('./KeyboardShortcutsModal'));
-const StudentModal = lazyWithRetry(() => import('./StudentModal'));
-const StudentDetail = lazyWithRetry(() => import('./StudentDetail'));
-const EnrollmentModal = lazyWithRetry(() => import('./EnrollmentModal'));
 const QuickTodoModal = lazyWithRetry(() => import('./Todos/QuickTodoModal'));
 
 const RECENT_STUDENTS_KEY = 'crm_recent_students';

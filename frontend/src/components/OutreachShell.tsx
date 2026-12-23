@@ -1,6 +1,5 @@
 import { Suspense, useState } from 'react';
 import { LogOut, Moon, Sun, Upload, Mail, CheckCircle, X, HelpCircle, ListChecks, FileInput, User } from 'lucide-react';
-import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { useGlobalHotkeys } from '../hooks/useGlobalHotkeys';
 import { IconButton } from './ui/Button';
 import Modal from './ui/Modal';
@@ -9,9 +8,7 @@ import ErrorBoundary from './ErrorBoundary';
 import BulkEmailModalHost from './BulkEmailModalHost';
 import StaffNameField from './StaffNameField';
 import { GlobalToaster } from './Toast';
-
-const OutreachLists = lazyWithRetry(() => import('./OutreachLists'));
-const PdfForms = lazyWithRetry(() => import('./PdfForms'));
+import { OutreachLists, PdfForms } from './lazyComponents';
 
 const GUIDE_HIDDEN_KEY = 'outreach_guide_hidden';
 const TAB_KEY = 'outreach_tab';

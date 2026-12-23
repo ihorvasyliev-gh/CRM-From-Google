@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { act, render, screen, fireEvent } from '@testing-library/react';
 import { CustomTooltip, TooltipProvider } from './Tooltip';
 
 describe('CustomTooltip', () => {
@@ -35,5 +35,63 @@ describe('CustomTooltip', () => {
         expect(screen.getByRole('button', { name: 'Go' })).toBe(btn);
         fireEvent.click(btn);
         expect(clicks).toBe(2);
+    });
+
+    it('shows the hint after the pointer rests on the trigger and hides it when the pointer goes', () => {
+        vi.useFakeTimers();
+        try {
+            render(
+                <TooltipProvider delayDuration={150}>
+                    <CustomTooltip content="Move status">
+                        <button aria-describedby="note">Move</button>
+                    </CustomTooltip>
+                </TooltipProvider>
+            );
+            const btn = screen.getByRole('button', { name: 'Move' });
+            fireEvent.pointerMove(btn, { pointerType: 'mouse' });
+            expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+            act(() => { vi.advanceTimersByTime(150); });
+            const tooltip = screen.getByRole('tooltip');
+            expect(tooltip).toHaveTextContent('Move status');
+            // Screen readers hear it with what already described the button
+            expect(btn.getAttribute('aria-describedby')).toBe(`note ${tooltip.id}`);
+
+            fireEvent.click(btn);
+            expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+            expect(btn.getAttribute('aria-describedby')).toBe('note');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not open when the pointer left before the delay was over', () => {
+        vi.useFakeTimers();
+        try {
+            render(<TooltipProvider delayDuration={150}><CustomTooltip content="Hint"><button>Go</button></CustomTooltip></TooltipProvider>);
+            const btn = screen.getByRole('button', { name: 'Go' });
+            fireEvent.pointerMove(btn, { pointerType: 'mouse' });
+            fireEvent.pointerLeave(btn, { pointerType: 'mouse' });
+            act(() => { vi.advanceTimersByTime(500); });
+            expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('opens at once on keyboard focus, but not on the focus a press brings', () => {
+        render(<TooltipProvider><CustomTooltip content="Hint"><button>Go</button></CustomTooltip></TooltipProvider>);
+        const btn = screen.getByRole('button', { name: 'Go' });
+
+        fireEvent.pointerDown(btn, { pointerType: 'touch' });
+        fireEvent.focus(btn);
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+        fireEvent.pointerUp(document, { pointerType: 'touch' });
+        fireEvent.blur(btn);
+
+        fireEvent.focus(btn);
+        expect(screen.getByRole('tooltip')).toHaveTextContent('Hint');
+        fireEvent.keyDown(document, { key: 'Escape' });
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
     });
 });
