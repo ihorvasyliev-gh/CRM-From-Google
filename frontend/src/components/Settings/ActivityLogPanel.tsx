@@ -356,7 +356,7 @@ export default function ActivityLogPanel({ onOpenStudentDetail, onNavigate }: Ac
                         loading={exporting}
                     >
                         {!exporting && <Download size={14} />}
-                        Export Excel
+                        Export to Excel
                     </Button>
                     <Button
                         variant="secondary"

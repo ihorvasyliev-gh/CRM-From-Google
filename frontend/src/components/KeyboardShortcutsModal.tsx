@@ -51,7 +51,7 @@ export default function KeyboardShortcutsModal({ open, onClose, isViewer = false
             title: 'Global & Navigation',
             shortcuts: [
                 { keys: shortcutKeys('Mod', 'K'), description: 'Open Command Palette & Omnisearch' },
-                { keys: ['1', '–', '9'], description: 'Jump to CRM sections (Dashboard, Students… 9 = PDF Forms)' },
+                { keys: ['1', '–', '9', '0'], description: 'Jump to CRM sections (1 = Dashboard… 9 = PDF Forms, 0 = Cheque Reqs)' },
                 { keys: ['/'], description: 'Focus search bar in current view' },
                 { keys: ['?'], description: 'Open Keyboard Shortcuts cheat sheet' },
                 { keys: ['Esc'], description: 'Close the active modal, clear a search or selection' },

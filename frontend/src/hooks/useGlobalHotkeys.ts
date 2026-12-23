@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { isAnyModalOpen } from './useModalBehavior';
 
 interface HotkeyActions {
-    /** Tab keys for 1–9 (admin) or 1–5 (viewer), in order */
+    /** Tab keys for 1–9 and 0 (admin) or 1–5 (viewer), in order */
     tabKeys: readonly string[];
     /** Viewers can't add students */
     canAddStudent: boolean;
@@ -107,8 +107,9 @@ export function useGlobalHotkeys(enabled: boolean, actions: HotkeyActions) {
                 }
 
                 // Number keys -> Tab navigation
-                if (plain && e.key >= '1' && e.key <= '9') {
-                    const tab = a.tabKeys[parseInt(e.key, 10) - 1];
+                if (plain && e.key >= '0' && e.key <= '9') {
+                    // 0 is the tenth, as on the keyboard
+                    const tab = a.tabKeys[(parseInt(e.key, 10) + 9) % 10];
                     if (tab) {
                         e.preventDefault();
                         a.navigate(tab);

@@ -775,7 +775,7 @@ export default function GenerateTab({
                                                         </th>
                                                         <th className={thCls}>Name</th>
                                                         <th className={`${thCls} hidden md:table-cell`}>Phone</th>
-                                                        <th className={thCls}>Variant</th>
+                                                        <th className={thCls}>Language</th>
                                                         <th className={`${thCls} hidden sm:table-cell`}>{dateHeader}</th>
                                                         {onOpenStudentDetail && <th className={`${thCls} w-9`} aria-label="Profile" />}
                                                     </tr>

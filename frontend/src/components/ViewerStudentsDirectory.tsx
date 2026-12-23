@@ -370,13 +370,13 @@ export default function ViewerStudentsDirectory() {
                     <div className="flex items-center gap-1.5 p-1.5 pl-3 bg-surface border border-border-subtle rounded-2xl shadow-float overflow-x-auto scrollbar-none">
                         <span className="text-xs font-bold text-primary whitespace-nowrap pr-1">{selectedRows.length} selected</span>
                         <Button size="sm" variant="ghost" onClick={() => copyList(selectedRows.map(s => s.email), 'Emails')} title="Copy emails (comma separated, ready for BCC)">
-                            <Copy size={13} /> Copy Emails
+                            <Copy size={13} /> Copy emails
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => copyList(selectedRows.map(s => s.phone), 'Phone numbers')} title="Copy phone numbers">
                             <Phone size={13} /> Copy Phones
                         </Button>
                         <Button size="sm" variant="ghost" onClick={() => void exportSelected(selectedRows)} disabled={exporting}>
-                            {exporting ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} className="text-emerald-500" />} Export Excel
+                            {exporting ? <Loader2 size={13} className="animate-spin" /> : <FileSpreadsheet size={13} className="text-emerald-500" />} Export to Excel
                         </Button>
                         <button type="button" onClick={clearSelection} aria-label="Clear selection" title="Clear selection (Esc)" className="p-1.5 text-muted hover:text-primary rounded-lg hover:bg-surface shrink-0">
                             <X size={15} />

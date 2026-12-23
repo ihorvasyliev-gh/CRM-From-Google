@@ -288,7 +288,7 @@ function TemplateRow({
                                 save({ validity_months: e.target.value ? Number(e.target.value) : null }, 'Saved');
                             }}
                             disabled={isReplacing}
-                            className={`${inputCls} h-8 w-auto pr-8 text-xs`}
+                            className={`${inputCls} h-8 w-auto! pr-8 text-xs`}
                         >
                             <option value="">No set length</option>
                             {options.map(m => (
@@ -312,7 +312,7 @@ function TemplateRow({
                                     if (e.key === 'Escape') setCustomValidityOpen(false);
                                 }}
                                 aria-label="Custom validity in months"
-                                className={`${inputCls} h-8 w-20 text-xs tabular-nums`}
+                                className={`${inputCls} h-8 w-20! text-xs tabular-nums`}
                             />
                             <span className="text-xs text-muted">months</span>
                             <Button size="xs" variant="primary" onClick={applyCustomValidity}>

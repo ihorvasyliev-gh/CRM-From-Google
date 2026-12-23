@@ -71,7 +71,7 @@ const NAV_ITEMS: ShellNavItem[] = [
     { key: 'documents', label: 'Documents', icon: FileText, subtitle: 'Generate personalised documents from templates', group: 'Tools' },
     { key: 'analytics', label: 'Analytics', title: 'Analytics & Insights', icon: PieChart, subtitle: 'Course, enrollment and outcome statistics', group: 'Insights' },
     { key: 'settings', label: 'Settings', icon: SettingsIcon, subtitle: 'Preferences, email studio, certificates, data hygiene and users', group: 'System' },
-    // Last in the list so the 1–8 shortcuts above keep their keys; shown under their group (number keys stop at 9)
+    // Last in the list so the 1–8 shortcuts above keep their keys; shown under their group (9 and 0; the last one has no key)
     { key: 'pdf-forms', label: 'PDF Forms', title: 'PDF & Word Forms', icon: FileInput, subtitle: 'Fill PDF and Word forms from a spreadsheet', group: 'Tools' },
     { key: 'cheque-reqs', label: 'Cheque Reqs', title: 'Cheque Requisitions', icon: Receipt, subtitle: 'SICAP cheque requisitions from supplier invoices', group: 'Tools' },
     { key: 'todos', label: 'To-Do', title: 'Team To-Do', icon: CheckSquare, subtitle: 'Shared admin tasks, bookings and notes', group: 'Workspace' },

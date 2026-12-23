@@ -223,7 +223,7 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
         <Modal
             open={open}
             onClose={requestClose}
-            title={isEditing ? 'Edit Student' : 'Add Student'}
+            title={isEditing ? 'Edit student' : 'Add student'}
             icon={User}
             labelId="student-modal-title"
             size="lg"
@@ -260,7 +260,7 @@ export default function StudentModal({ open, student, onSave, onClose, onSaveAnd
                         </Button>
                     )}
                     <Button variant="primary" type="submit" form="student-form" loading={saving}>
-                        {saving ? 'Saving...' : isEditing ? 'Update Student' : 'Add Student'}
+                        {saving ? 'Saving...' : isEditing ? 'Save changes' : 'Add student'}
                     </Button>
                 </>
             }

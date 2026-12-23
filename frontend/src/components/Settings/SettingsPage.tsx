@@ -351,13 +351,13 @@ export default function SettingsPage({
                 value: 'certificates',
                 label: 'Certificates',
                 icon: Award,
-                count: certificatesCount,
+                count: certificatesCount || undefined,
             },
             {
                 value: 'data',
                 label: 'Data & Hygiene',
                 icon: Database,
-                count: dataHygieneCount,
+                count: dataHygieneCount || undefined,
                 countTone: duplicatesCount && duplicatesCount > 0 ? 'warning' : 'default',
             },
             {

@@ -27,6 +27,14 @@ describe('useGlobalHotkeys', () => {
         expect(actions.navigate).toHaveBeenCalledWith('students');
     });
 
+    it('0 opens the tenth tab', () => {
+        const actions = setup().actions;
+        actions.tabKeys = Array.from({ length: 11 }, (_, i) => `tab-${i + 1}`);
+        // The hook reads the latest actions object
+        fireEvent.keyDown(window, { key: '0' });
+        expect(actions.navigate).toHaveBeenCalledWith('tab-10');
+    });
+
     it('ignores letter and number keys while typing, but Ctrl+K still opens the palette', () => {
         const { actions } = setup();
         const input = document.createElement('input');

@@ -216,7 +216,7 @@ export default function DrillDownModal({ isOpen, onClose, title, data, employmen
                         <IconButton label="Copy emails" onClick={handleCopyEmails}>
                             {copiedCount !== null ? <Check size={16} className="text-status-confirmed" /> : <Mail size={16} />}
                         </IconButton>
-                        <IconButton label="Export Excel" onClick={() => { void handleExportXlsx(); }}>
+                        <IconButton label="Export to Excel" onClick={() => { void handleExportXlsx(); }}>
                             <FileSpreadsheet size={16} />
                         </IconButton>
                         <IconButton label="Export CSV" onClick={handleExportCSV}>

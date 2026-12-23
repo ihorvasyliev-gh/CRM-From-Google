@@ -21,6 +21,7 @@ import {
     Trash2,
     X,
 } from 'lucide-react';
+import { usePersistentState } from '../../hooks/usePersistentState';
 import Badge from '../ui/Badge';
 import { Button, IconButton } from '../ui/Button';
 import Card from '../ui/Card';
@@ -59,6 +60,9 @@ export interface HistoryTabProps {
 }
 
 type SortKey = 'newest' | 'invoiceDate' | 'amountDesc' | 'supplierAsc';
+
+const isSortKey = (v: unknown): v is SortKey => v === 'newest' || v === 'invoiceDate' || v === 'amountDesc' || v === 'supplierAsc';
+const isString = (v: unknown): v is string => typeof v === 'string';
 
 const PAGE_SIZE = 25;
 
@@ -179,12 +183,12 @@ export default function HistoryTab({
     const isSmallScreen = useIsSmallScreen();
     const [query, setQuery] = useState('');
     const deferredQuery = useDeferredValue(query);
-    const [yearFilter, setYearFilter] = useState<string>('all');
-    const [periodFilter, setPeriodFilter] = useState<string>('all');
-    const [dateFrom, setDateFrom] = useState('');
-    const [dateTo, setDateTo] = useState('');
-    const [actionFilter, setActionFilter] = useState<string>('all');
-    const [sortBy, setSortBy] = useState<SortKey>('newest');
+    const [yearFilter, setYearFilter] = usePersistentState('chequeHistory.year', 'all', { validate: isString });
+    const [periodFilter, setPeriodFilter] = usePersistentState('chequeHistory.period', 'all', { validate: isString });
+    const [dateFrom, setDateFrom] = usePersistentState('chequeHistory.from', '', { validate: isString });
+    const [dateTo, setDateTo] = usePersistentState('chequeHistory.to', '', { validate: isString });
+    const [actionFilter, setActionFilter] = usePersistentState('chequeHistory.action', 'all', { validate: isString });
+    const [sortBy, setSortBy] = usePersistentState<SortKey>('chequeHistory.sort', 'newest', { storage: 'local', validate: isSortKey });
     const [page, setPage] = useState(1);
     const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
     const [exportingExcel, setExportingExcel] = useState(false);
@@ -592,7 +596,7 @@ export default function HistoryTab({
                                 aria-label="Filter by year"
                                 value={yearFilter}
                                 onChange={e => setYearFilter(e.target.value)}
-                                className={`${fieldCls} w-auto pl-8 pr-7 h-9 sm:h-10 text-xs font-medium cursor-pointer`}
+                                className={`${fieldCls} w-auto! pl-8 pr-7 h-9 sm:h-10 text-xs font-medium cursor-pointer`}
                             >
                                 <option value="all">All years</option>
                                 {years.map(yr => (
@@ -614,7 +618,7 @@ export default function HistoryTab({
                                     setDateTo('');
                                 }
                             }}
-                            className={`${fieldCls} w-auto px-3 pr-7 h-9 sm:h-10 text-xs font-medium cursor-pointer`}
+                            className={`${fieldCls} w-auto! px-3 pr-7 h-9 sm:h-10 text-xs font-medium cursor-pointer`}
                         >
                             <option value="all">All dates</option>
                             <optgroup label="Quarters">
@@ -640,7 +644,7 @@ export default function HistoryTab({
                                     aria-label="Filter by SICAP action"
                                     value={actionFilter}
                                     onChange={e => setActionFilter(e.target.value)}
-                                    className={`${fieldCls} w-auto pl-8 pr-7 h-9 sm:h-10 text-xs font-medium cursor-pointer`}
+                                    className={`${fieldCls} w-auto! pl-8 pr-7 h-9 sm:h-10 text-xs font-medium cursor-pointer`}
                                 >
                                     <option value="all">All actions</option>
                                     {actionNumbers.map(act => (
@@ -658,7 +662,7 @@ export default function HistoryTab({
                                 aria-label="Sort requisitions"
                                 value={sortBy}
                                 onChange={e => setSortBy(e.target.value as SortKey)}
-                                className={`${fieldCls} w-auto pl-8 pr-7 h-9 sm:h-10 text-xs font-medium cursor-pointer`}
+                                className={`${fieldCls} w-auto! pl-8 pr-7 h-9 sm:h-10 text-xs font-medium cursor-pointer`}
                             >
                                 <option value="newest">Newest</option>
                                 <option value="invoiceDate">Invoice date</option>
@@ -677,7 +681,7 @@ export default function HistoryTab({
                             title="Export the currently filtered requisitions and supplier totals to Excel (.xlsx)"
                         >
                             {!exportingExcel && <FileSpreadsheet size={15} />}
-                            Export Excel (.xlsx)
+                            Export to Excel
                         </Button>
                     </div>
                 </div>
@@ -691,7 +695,7 @@ export default function HistoryTab({
                             value={dateFrom}
                             max={dateTo || undefined}
                             onChange={e => setDateFrom(e.target.value)}
-                            className={`${fieldCls} w-auto h-8 px-2.5 text-xs`}
+                            className={`${fieldCls} w-auto! h-8 px-2.5 text-xs`}
                         />
                         <span className="text-muted">to</span>
                         <input
@@ -700,7 +704,7 @@ export default function HistoryTab({
                             value={dateTo}
                             min={dateFrom || undefined}
                             onChange={e => setDateTo(e.target.value)}
-                            className={`${fieldCls} w-auto h-8 px-2.5 text-xs`}
+                            className={`${fieldCls} w-auto! h-8 px-2.5 text-xs`}
                         />
                     </div>
                 )}

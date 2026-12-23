@@ -37,6 +37,7 @@ function renderWithClient(ui: React.ReactElement) {
 describe('CourseList Component', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        (supabase.rpc as any).mockResolvedValue({ data: null, error: { message: 'no such function' } });
     });
 
     const mockCourses = [
@@ -61,6 +62,50 @@ describe('CourseList Component', () => {
         { id: 'en-12', course_id: 'course-2', status: 'requested', student_id: 'st-12', created_at: '2026-01-12' },
         { id: 'en-13', course_id: 'course-2', status: 'requested', student_id: 'st-13', created_at: '2026-01-13' },
     ];
+
+    const mockTables = () => {
+        (supabase.from as any).mockImplementation((table: string) => ({
+            select: vi.fn().mockReturnValue({
+                order: table === 'courses'
+                    ? vi.fn().mockResolvedValue({ data: mockCourses, error: null })
+                    : vi.fn().mockReturnValue({
+                        order: vi.fn().mockReturnValue({ range: vi.fn().mockResolvedValue({ data: mockEnrollments, error: null }) }),
+                    }),
+            }),
+        }));
+    };
+
+    it('shows the next date and its places, opens the board on it, and sorts by it', async () => {
+        mockTables();
+        (supabase.rpc as any).mockImplementation(async (name: string) => (name === 'get_public_course_schedule'
+            ? {
+                data: [{
+                    course_name: 'Patient moving and handling', max_capacity: 12, queue_count: 3, queue_languages: null,
+                    course_date: '2099-03-02', start_time: null, end_time: null, location: null, days: null, confirmed_count: 2,
+                }],
+                error: null,
+            }
+            : { data: null, error: { message: 'no such function' } }));
+
+        const { unmount } = renderWithClient(<CourseList />);
+        fireEvent.click(await screen.findByRole('button', { name: /2 Mar.*2\/12 confirmed/ }));
+        expect(mockNavigate).toHaveBeenCalledTimes(1);
+        expect(mockNavigate).toHaveBeenCalledWith('/enrollments', { state: { courseId: 'course-1', courseDate: '2099-03-02' } });
+        expect(screen.getByText('No date planned')).toBeInTheDocument();
+
+        const titles = () => screen.getAllByRole('heading', { level: 3 }).map(h => h.textContent);
+        expect(titles()).toEqual(['Manual Handling', 'Patient moving and handling']);
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'next' } });
+        expect(titles()).toEqual(['Patient moving and handling', 'Manual Handling']);
+
+        // The order chosen is still there when the page is opened again
+        unmount();
+        renderWithClient(<CourseList />);
+        await screen.findByText('Manual Handling');
+        expect(screen.getByRole('combobox')).toHaveValue('next');
+        window.localStorage.clear();
+        window.sessionStorage.clear();
+    });
 
     it('accurately renders course list with total enrolled counts and breakdown numbers', async () => {
         (supabase.from as any).mockImplementation((table: string) => {

@@ -4,7 +4,9 @@ import { supabase } from '../lib/supabase';
 import { useSearchParams } from 'react-router-dom';
 import { Briefcase, Calendar, Check, Copy, Download, Loader2, StickyNote, X, Pencil, GraduationCap, Users, MailCheck, Clock } from 'lucide-react';
 import StatTile from './ui/StatTile';
-import { Segmented } from './ui/Tabs';
+import { UnderlineTabs } from './ui/Tabs';
+import { Button } from './ui/Button';
+import { filterPillCls } from './ui/styles';
 import { DateInput } from './ui/DatePicker';
 import { buildStatusEmailBodyHtml, buildStatusEmailSubject } from '../lib/emailTemplates';
 import { fetchOptedOutEmails, listEmailOptOutsSafe, normalizeEmail } from '../lib/emailOptOut';
@@ -115,13 +117,6 @@ const EMPLOYMENT_FILTERS: { value: EmploymentFilter; label: string }[] = [
     { value: 'not_working', label: 'Not working' },
 ];
 
-const pillBtnCls = (active: boolean) =>
-    `text-xs font-semibold px-2.5 py-1 rounded-full transition-all ${
-        active
-            ? 'bg-brand-500 text-white shadow-xs'
-            : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
-    }`;
-
 function sentAgeDays(sentAt: string | null | undefined, todayIso: string): number | null {
     if (!sentAt) return null;
     const d = daysBetween(sentAt.slice(0, 10), todayIso);
@@ -135,7 +130,7 @@ function isMissingColumnError(err: { code?: string; message?: string } | null | 
 
 /** Outcomes page: CRM graduates, or external lists such as Action 11 (from IRIS). */
 export default function OutcomesList({ onOpenStudentDetail, onOpenStudentByEmail }: OutcomesListProps = {}) {
-    const [, setSearchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     // Kept in <Activity>: persist the active tab instead of deriving it reactively from
     // searchParams (which clear when another route is shown).
     const [view, setView] = usePersistentState<'graduates' | 'lists'>(
@@ -143,20 +138,24 @@ export default function OutcomesList({ onOpenStudentDetail, onOpenStudentByEmail
         () => (new URLSearchParams(window.location.search).get('view') === 'lists' ? 'lists' : 'graduates'),
         { validate: (v): v is 'graduates' | 'lists' => v === 'graduates' || v === 'lists' },
     );
+    // A link straight to the lists (Ctrl+K) switches to them, whichever tab was open last
+    const linkedView = searchParams.get('view');
+    useEffect(() => {
+        if (linkedView === 'lists') setView('lists');
+    }, [linkedView, setView]);
 
     return (
         <div className="space-y-4">
-            <Segmented<'graduates' | 'lists'>
+            <UnderlineTabs<'graduates' | 'lists'>
                 ariaLabel="Outcomes source"
                 value={view}
                 onChange={value => {
                     setView(value);
                     setSearchParams(value === 'lists' ? { view: 'lists' } : {}, { replace: true });
                 }}
-                className="w-full sm:w-fit"
-                options={[
-                    { value: 'graduates', label: 'CRM Graduates', icon: <GraduationCap size={13} /> },
-                    { value: 'lists', label: 'External Lists (Action 11…)', icon: <Users size={13} /> },
+                tabs={[
+                    { value: 'graduates', label: 'CRM Graduates', icon: GraduationCap },
+                    { value: 'lists', label: 'External Lists (Action 11…)', icon: Users },
                 ]}
             />
             {view === 'lists'
@@ -464,7 +463,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
         activeMobileFilters.push({
             id: 'status',
             label: 'Status',
-            value: filterStatus === 'not_contacted' ? 'Not Contacted' : filterStatus === 'pending' ? 'Pending' : 'Responded',
+            value: filterStatus === 'not_contacted' ? 'Not contacted' : filterStatus === 'pending' ? 'Pending' : 'Responded',
             onRemove: () => handleSelectStatus('all'),
         });
     }
@@ -881,7 +880,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                 .in('student_id', ids);
             if (error) throw error;
             queryClient.invalidateQueries({ queryKey: ['analytics_employment_statuses_v1'] });
-            showToast(`Reset ${ids.length} graduate${ids.length === 1 ? '' : 's'} to Not Contacted`, 'success');
+            showToast(`Reset ${ids.length} graduate${ids.length === 1 ? '' : 's'} to Not contacted`, 'success');
             setSelectedIds(new Set());
         } catch (err) {
             if (previous) queryClient.setQueryData(['outcomes_graduates'], previous);
@@ -1245,7 +1244,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                             onClick={clearAllFilters}
                             className="hidden md:flex text-xs font-medium text-muted hover:text-primary items-center gap-1 px-2 py-1 rounded-lg hover:bg-surface-elevated transition-colors"
                         >
-                            <X size={12} /> Clear
+                            <X size={12} /> Clear filters
                         </button>
                     )}
 
@@ -1258,7 +1257,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
                         >
                             {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-                            <span>Export Excel</span>
+                            <span>Export to Excel</span>
                         </button>
                         <OutcomeCallBar
                             eligibleCount={callSession.eligibleIds.length}
@@ -1345,9 +1344,9 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                                 type="button"
                                 aria-pressed={filterStatus === s}
                                 onClick={() => handleSelectStatus(s)}
-                                className={pillBtnCls(filterStatus === s)}
+                                className={filterPillCls(filterStatus === s)}
                             >
-                                {s === 'all' ? 'All' : s === 'not_contacted' ? 'Not Contacted' : s === 'pending' ? 'Pending' : 'Responded'}
+                                {s === 'all' ? 'All' : s === 'not_contacted' ? 'Not contacted' : s === 'pending' ? 'Pending' : 'Responded'}
                                 {' '}({statusCounts[s]})
                             </button>
                         ))}
@@ -1364,7 +1363,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                                     type="button"
                                     aria-pressed={filterEmployment === value}
                                     onClick={() => handleSelectEmployment(value)}
-                                    className={pillBtnCls(filterEmployment === value)}
+                                    className={filterPillCls(filterEmployment === value)}
                                 >
                                     {label}{count !== null ? ` (${count})` : ''}
                                 </button>
@@ -1382,7 +1381,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                                     type="button"
                                     aria-pressed={filterCall === value}
                                     onClick={() => setFilterCall(value)}
-                                    className={pillBtnCls(filterCall === value)}
+                                    className={filterPillCls(filterCall === value)}
                                 >
                                     {label}{value !== 'all' ? ` (${callCounts[value]})` : ''}
                                 </button>
@@ -1406,7 +1405,7 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                             type="button"
                             aria-pressed={filterFollowUpDue}
                             onClick={() => setFilterFollowUpDue(v => !v)}
-                            className={pillBtnCls(filterFollowUpDue)}
+                            className={filterPillCls(filterFollowUpDue)}
                             title="Not working graduates last updated over 3 months ago"
                         >
                             Follow-up due (&gt;3m)
@@ -1445,7 +1444,12 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                             <Briefcase size={28} className="text-muted" />
                         </div>
                         <p className="text-lg font-semibold text-primary">No graduates found</p>
-                        <p className="text-sm text-muted mt-1">Try adjusting your filters or wait for students to complete courses</p>
+                        <p className="text-sm text-muted mt-1">
+                            {graduates.length === 0 ? 'Students appear here once they complete a course' : 'Nobody matches the search and filters'}
+                        </p>
+                        {graduates.length > 0 && (
+                            <Button variant="secondary" onClick={clearAllFilters} className="mt-4">Show all graduates</Button>
+                        )}
                     </div>
                 ) : (
                     <GraduatesTable
@@ -1597,8 +1601,8 @@ function GraduateOutcomes({ onOpenStudentDetail }: { onOpenStudentDetail?: (stud
                 <ConfirmDialog
                     key={`reset-${confirmResetMount.key}`}
                     open={confirmResetOpen}
-                    title="Reset to Not Contacted?"
-                    message={`Reset ${selectedGraduates.length} selected graduate${selectedGraduates.length === 1 ? '' : 's'} back to Not Contacted? Their recorded employment outcome and survey timestamps will be cleared.`}
+                    title="Reset to Not contacted?"
+                    message={`Reset ${selectedGraduates.length} selected graduate${selectedGraduates.length === 1 ? '' : 's'} back to Not contacted? Their recorded employment outcome and survey timestamps will be cleared.`}
                     confirmLabel="Reset"
                     variant="danger"
                     onConfirm={() => { void handleBulkResetNotContacted(); }}

@@ -3,9 +3,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import {
     Briefcase, Check, Copy, Link2, Mail, Loader2, X, Pencil, Upload, Download, Plus, Users,
-    AlertCircle, MailCheck, Clock, Trash2, UserPlus, StickyNote, UserCog, ArrowDownToLine,
+    AlertCircle, MailCheck, Clock, Trash2, UserPlus, StickyNote, UserCog, ArrowDownToLine, MoreHorizontal,
 } from 'lucide-react';
 import StatTile from './ui/StatTile';
+import Menu from './ui/Menu';
+import { Button } from './ui/Button';
+import { filterPillCls } from './ui/styles';
 import { buildStatusEmailBodyHtml, buildStatusEmailSubject } from '../lib/emailTemplates';
 import { fetchOptedOutEmails, listEmailOptOutsSafe, normalizeEmail } from '../lib/emailOptOut';
 import { TrackingBadge, EmploymentBadge, CallMarkButton, CallClaimBadge, CallingToggleButton, PhoneLink, EmailStatusBadges } from './OutcomeBadges';
@@ -23,6 +26,7 @@ import OutcomeEditModal, { type OutcomeValues } from './OutcomeEditModal';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
 import { useIsPhone } from '../hooks/useScreenSize';
 import { usePageVirtualizer } from '../hooks/usePageVirtualizer';
+import { useIsSmallScreen } from '../hooks/useScreenSize';
 import { usePersistentState } from '../hooks/usePersistentState';
 import OutreachImportModal from './OutreachImportModal';
 import OutreachAddContactModal from './OutreachAddContactModal';
@@ -110,7 +114,7 @@ const MAX_LIST_TABS = 6;
 
 const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
     { value: 'all', label: 'All' },
-    { value: 'not_contacted', label: 'Not Contacted' },
+    { value: 'not_contacted', label: 'Not contacted' },
     { value: 'pending', label: 'Pending' },
     { value: 'responded', label: 'Responded' },
 ];
@@ -136,6 +140,7 @@ export interface OutreachListsProps {
  */
 export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsProps = {}) {
     const queryClient = useQueryClient();
+    const isSmallScreen = useIsSmallScreen();
     const { data: lists = [], isLoading: listsLoading, error: listsError, refetch: refetchLists } = useQuery({
         queryKey: ['outreach_lists'],
         queryFn: fetchOutreachListsFn,
@@ -263,7 +268,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
         activeMobileFilters.push({
             id: 'status',
             label: 'Status',
-            value: filterStatus === 'not_contacted' ? 'Not Contacted' : filterStatus === 'pending' ? 'Pending' : 'Responded',
+            value: filterStatus === 'not_contacted' ? 'Not contacted' : filterStatus === 'pending' ? 'Pending' : 'Responded',
             onRemove: () => handleSelectStatus('all'),
         });
     }
@@ -935,7 +940,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 })
                 .in('id', ids);
             if (error) throw error;
-            showToast(`Reset ${ids.length} contact${ids.length === 1 ? '' : 's'} to Not Contacted`, 'success');
+            showToast(`Reset ${ids.length} contact${ids.length === 1 ? '' : 's'} to Not contacted`, 'success');
             setSelectedIds(new Set());
         } catch (err) {
             if (previous) queryClient.setQueryData(cacheKey, previous);
@@ -1214,24 +1219,19 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 )}
 
                 {activeList && newListName === null && renamingListName === null && (
-                    <>
-                        <button
-                            type="button"
-                            onClick={() => setRenamingListName(activeList.name)}
-                            title={`Rename "${activeList.name}"`}
-                            className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all cursor-pointer"
-                        >
-                            <Pencil size={12} /> <span className="hidden sm:inline">Rename</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setConfirmDeleteList(true)}
-                            title={`Delete the list "${activeList.name}"`}
-                            className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-red-500 bg-surface-elevated border border-border-subtle hover:border-red-500/30 rounded-lg transition-all cursor-pointer"
-                        >
-                            <Trash2 size={12} /> <span className="hidden sm:inline">Delete list</span><span className="sm:hidden">Delete</span>
-                        </button>
-                    </>
+                    <Menu
+                        label={`Manage the list "${activeList.name}"`}
+                        align="start"
+                        triggerClassName="p-1.5 text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all cursor-pointer"
+                        items={[
+                            { label: 'Rename list', icon: <Pencil size={13} />, onSelect: () => setRenamingListName(activeList.name) },
+                            // Its button in the toolbar has no room on phones
+                            ...(!isSmallScreen || filtered.length === 0 ? [] : [{ label: 'Export to Excel', icon: <Download size={13} />, onSelect: () => { void handleExport(); } }]),
+                            { label: 'Delete list', icon: <Trash2 size={13} />, tone: 'danger' as const, onSelect: () => setConfirmDeleteList(true) },
+                        ]}
+                    >
+                        <MoreHorizontal size={14} />
+                    </Menu>
                 )}
 
                 {activeList && renamingListName !== null && (
@@ -1268,14 +1268,6 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                     )}
                     <button
                         type="button"
-                        onClick={handleExport}
-                        disabled={exporting || filtered.length === 0}
-                        className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all disabled:opacity-50 cursor-pointer"
-                    >
-                        {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Export<span className="hidden sm:inline"> Excel</span>
-                    </button>
-                    <button
-                        type="button"
                         onClick={() => {
                             setEditingDetails(null);
                             setShowAddContact(true);
@@ -1283,7 +1275,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                         disabled={!activeList}
                         className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-lg transition-all disabled:opacity-50 cursor-pointer"
                     >
-                        <UserPlus size={12} /> Add<span className="hidden sm:inline"> person</span>
+                        <UserPlus size={12} /> <span>Add<span className="hidden sm:inline"> person</span></span>
                     </button>
                     <button
                         type="button"
@@ -1291,7 +1283,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                         disabled={!activeList}
                         className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-500 rounded-lg transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                     >
-                        <Upload size={12} /> Import<span className="hidden sm:inline"> from IRIS (Excel/CSV)</span>
+                        <Upload size={12} /> <span>Import<span className="hidden sm:inline"> from IRIS (Excel/CSV)</span></span>
                     </button>
                 </div>
             </div>
@@ -1390,7 +1382,26 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                     <span className="hidden md:inline text-xs text-muted font-medium">
                         {filtered.length} of {contacts.length} contact{contacts.length !== 1 ? 's' : ''}
                     </span>
-                    <div className="hidden md:flex items-center ml-auto">
+                    {hasActiveFilters && (
+                        <button
+                            type="button"
+                            onClick={clearAllFilters}
+                            className="hidden md:flex text-xs font-medium text-muted hover:text-primary items-center gap-1 px-2 py-1 rounded-lg hover:bg-surface-elevated transition-colors"
+                        >
+                            <X size={12} /> Clear filters
+                        </button>
+                    )}
+                    <div className="hidden md:flex items-center gap-2 ml-auto">
+                        <button
+                            type="button"
+                            onClick={handleExport}
+                            disabled={exporting || filtered.length === 0}
+                            title="Export the people shown to Excel"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-muted hover:text-primary bg-surface-elevated border border-border-subtle rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                            {exporting ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                            <span>Export to Excel</span>
+                        </button>
                         <OutcomeCallBar
                             eligibleCount={callSession.eligibleIds.length}
                             retryNoAnswer={retryNoAnswerMode}
@@ -1424,73 +1435,53 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                         Tick people in the list to email them the survey (Shift+click for a range). Click “Status” on a row to change it by hand.
                     </p>
                 )}
-                <div className="hidden md:flex flex-wrap items-center gap-x-3 gap-y-2">
-                    <div className="flex flex-wrap gap-1" role="group" aria-label="Status filter">
+                <div className="hidden md:flex flex-wrap items-center gap-x-4 gap-y-2 pt-2.5 border-t border-border-subtle">
+                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Status filter">
+                        <span className="text-xs font-medium text-muted mr-0.5">Status:</span>
                         {STATUS_FILTERS.map(({ value, label }) => (
                             <button
                                 key={value}
                                 type="button"
                                 aria-pressed={filterStatus === value}
                                 onClick={() => handleSelectStatus(value)}
-                                className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-all ${
-                                    filterStatus === value
-                                        ? 'bg-brand-500 text-white shadow-xs'
-                                        : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
-                                }`}
+                                className={filterPillCls(filterStatus === value)}
                             >
                                 {label} ({statusCounts[value]})
                             </button>
                         ))}
                     </div>
-                    <div className="flex flex-wrap gap-1" role="group" aria-label="Employment filter">
+                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Employment filter">
+                        <span className="text-xs font-medium text-muted mr-0.5">Employment:</span>
                         {EMPLOYMENT_FILTERS.map(({ value, label }) => (
                             <button
                                 key={value}
                                 type="button"
                                 aria-pressed={filterEmployment === value}
                                 onClick={() => handleSelectEmployment(value)}
-                                className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-all ${
-                                    filterEmployment === value
-                                        ? 'bg-brand-500 text-white shadow-xs'
-                                        : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
-                                }`}
+                                className={filterPillCls(filterEmployment === value)}
                             >
                                 {label}{value !== 'all' && ` (${employmentCounts[value]})`}
                             </button>
                         ))}
                     </div>
-                    {hasActiveFilters && (
-                        <button
-                            type="button"
-                            onClick={clearAllFilters}
-                            className="text-xs text-muted hover:text-primary flex items-center gap-1 transition-colors cursor-pointer"
-                        >
-                            <X size={12} /> Clear filters
-                        </button>
-                    )}
-                </div>
-
-                {/* Secondary smart filters (Calls, CRM, Pending age, Follow-up, Contactability, Work type) */}
-                <div className="hidden md:flex flex-wrap items-center gap-2">
                     {callsFilterApplicable && callCounts.all > 0 && (
-                        <div className="flex flex-wrap gap-1" role="group" aria-label="Calls filter">
+                        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Calls filter">
+                            <span className="text-xs font-medium text-muted mr-0.5">Calls:</span>
                             {CALL_FILTERS.map(({ value, label }) => (
                                 <button
                                     key={value}
                                     type="button"
                                     aria-pressed={filterCall === value}
                                     onClick={() => setFilterCall(value)}
-                                    className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-all ${
-                                        filterCall === value
-                                            ? 'bg-brand-500 text-white shadow-xs'
-                                            : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
-                                    }`}
+                                    className={filterPillCls(filterCall === value)}
                                 >
                                     {label}{value !== 'all' && ` (${callCounts[value]})`}
                                 </button>
                             ))}
                         </div>
                     )}
+                    {/* CRM match, follow-up and contactability */}
+                    <div className="flex flex-wrap items-center gap-1.5">
                     <select
                         aria-label="Filter by CRM match"
                         value={filterCrm}
@@ -1516,11 +1507,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                         aria-pressed={filterFollowUpDue}
                         onClick={() => setFilterFollowUpDue(v => !v)}
                         title="Not working contacts last updated over 3 months ago"
-                        className={`text-xs font-semibold px-2.5 py-1 rounded-full transition-all cursor-pointer ${
-                            filterFollowUpDue
-                                ? 'bg-brand-500 text-white shadow-xs'
-                                : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
-                        }`}
+                        className={filterPillCls(filterFollowUpDue)}
                     >
                         Follow-up due (&gt;3m)
                     </button>
@@ -1546,6 +1533,7 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                             <option key={t.value} value={t.value}>{t.label}</option>
                         ))}
                     </select>
+                    </div>
                 </div>
             </div>
 
@@ -1562,8 +1550,11 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                         </div>
                         <p className="text-lg font-semibold text-primary">{contacts.length === 0 ? 'This list is empty' : 'No contacts found'}</p>
                         <p className="text-sm text-muted mt-1">
-                            {contacts.length === 0 ? 'Export the clients from IRIS to Excel and import the file, or add people one by one.' : 'Try adjusting your search or filter'}
+                            {contacts.length === 0 ? 'Export the clients from IRIS to Excel and import the file, or add people one by one.' : 'Nobody matches the search and filters'}
                         </p>
+                        {contacts.length > 0 && (
+                            <Button variant="secondary" onClick={clearAllFilters} className="mt-4">Show all contacts</Button>
+                        )}
                         {contacts.length === 0 && activeList && (
                             <div className="flex flex-wrap justify-center gap-2 mt-5">
                                 <button
@@ -1790,8 +1781,8 @@ export default function OutreachLists({ onOpenStudentByEmail }: OutreachListsPro
                 <ConfirmDialog
                     key={`bulk-reset-${confirmBulkResetMount.key}`}
                     open={confirmBulkReset}
-                    title="Reset to Not Contacted?"
-                    message={`Reset ${selectedContacts.length} selected contact${selectedContacts.length === 1 ? '' : 's'} back to Not Contacted? Their recorded employment outcome and survey timestamps will be cleared.`}
+                    title="Reset to Not contacted?"
+                    message={`Reset ${selectedContacts.length} selected contact${selectedContacts.length === 1 ? '' : 's'} back to Not contacted? Their recorded employment outcome and survey timestamps will be cleared.`}
                     confirmLabel="Reset"
                     variant="danger"
                     onConfirm={() => { void handleBulkResetNotContacted(); }}

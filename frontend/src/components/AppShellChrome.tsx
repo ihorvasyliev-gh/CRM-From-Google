@@ -66,6 +66,9 @@ export const DocumentTitleSync = memo(function DocumentTitleSync({
     return null;
 });
 
+/** Number key of the nth tab: 1–9, then 0 for the tenth. */
+const tabShortcut = (index: number): string | null => (index < 9 ? String(index + 1) : index === 9 ? '0' : null);
+
 /** Isolated To-Do counter in the sidebar so To-Do updates never re-render App or mounted tabs. */
 const SidebarTodoBadge = memo(function SidebarTodoBadge({
     enabled,
@@ -76,13 +79,13 @@ const SidebarTodoBadge = memo(function SidebarTodoBadge({
     enabled: boolean;
     isActive: boolean;
     sidebarCollapsed: boolean;
-    shortcut: number;
+    shortcut: string | null;
 }) {
     const todoStats = useAdminTodoStats(enabled);
     const showTodoCount = todoStats.available && todoStats.openCount > 0;
 
     if (!showTodoCount) {
-        return shortcut <= 9 ? (
+        return shortcut ? (
             <span aria-hidden className={`hidden lg:inline text-xs font-mono text-muted/70 opacity-0 group-hover:opacity-100 transition-opacity ${sidebarCollapsed ? 'lg:hidden!' : ''}`}>
                 {shortcut}
             </span>
@@ -279,7 +282,7 @@ export const AdminSidebar = memo(function AdminSidebar({
                             {navItems.filter(item => item.group === group).map(item => {
                                 const Icon = item.icon;
                                 const isActive = activeTab === item.key;
-                                const shortcut = navItems.indexOf(item) + 1;
+                                const shortcut = tabShortcut(navItems.indexOf(item));
                                 const btn = (
                                     <button
                                         key={item.key}
@@ -309,7 +312,7 @@ export const AdminSidebar = memo(function AdminSidebar({
                                                 shortcut={shortcut}
                                             />
                                         ) : (
-                                            shortcut <= 9 && (
+                                            shortcut && (
                                                 <span aria-hidden className={`hidden lg:inline text-xs font-mono text-muted/70 opacity-0 group-hover:opacity-100 transition-opacity ${sidebarCollapsed ? 'lg:hidden!' : ''}`}>
                                                     {shortcut}
                                                 </span>
@@ -318,7 +321,7 @@ export const AdminSidebar = memo(function AdminSidebar({
                                     </button>
                                 );
                                 if (sidebarCollapsed) {
-                                    const tip = shortcut <= 9 ? `${item.label} (${shortcut})` : item.label;
+                                    const tip = shortcut ? `${item.label} (${shortcut})` : item.label;
                                     return (
                                         <CustomTooltip key={item.key} content={tip} side="right">
                                             {btn}

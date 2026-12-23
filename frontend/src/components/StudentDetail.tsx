@@ -3,18 +3,19 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import { useApproveCompletion, useRejectCompletion } from '../hooks/useApprovals';
-import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, XCircle, GraduationCap, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus, FileText, Hash } from 'lucide-react';
+import { X, Edit2, Pencil, Trash2, UserPlus, Mail, MailX, Phone, MapPin, Calendar, Clock, CheckSquare, Check, Loader2, ExternalLink, GitMerge, Copy, MessageSquare, Navigation, House, Mailbox, Link2, AlertTriangle, Star, ChevronLeft, ChevronRight, Globe, Plus, FileText, Hash } from 'lucide-react';
 import { Student, getAvatarGradient, cleanVariant, fullName, type EnrollmentStatus, type EmploymentStatusRow } from '../lib/types';
-import { changeEnrollmentStatus, restoreEnrollments } from '../lib/enrollmentStatus';
+import { changeEnrollmentStatus, enrollmentStatusRank, restoreEnrollments, ENROLLMENT_STATUS_ORDER } from '../lib/enrollmentStatus';
 import { formatPhoneDisplay, formatPhoneForWhatsApp, formatPhoneForCall, formatGoogleMapsUrl, formatStudentContactSummary, normalizePhone, formatEircode, safeIrisUrl } from '../lib/contactUtils';
 import { emailProblem } from '../lib/emailValidation';
 import { formatDateLongWithWeekday, todayISO, formatDisplayDate, formatLocalDate, formatShortDate } from '../lib/dateUtils';
-import { useCourseSessions } from '../hooks/useCourseSessions';
+import { COURSE_SESSIONS_QUERY_KEY, useCourseSessions } from '../hooks/useCourseSessions';
 import { useStudentFlags } from '../hooks/useStudentFlags';
 import { listEmailOptOutsSafe, normalizeEmail, optInEmail } from '../lib/emailOptOut';
 import { formatTimeRange, hasDayOverrides, sessionDays, sessionForEnrollment, sessionHasSchedule, sessionTooltip, type CourseSession } from '../lib/courseSessions';
 import { STATUS_CONFIG } from '../lib/statusConfig';
 import DialogLayer from './ui/DialogLayer';
+import StudentEnrollmentConfirm from './StudentEnrollmentConfirm';
 import MergeModal from './MergeModal';
 import ConfirmDialog from './ConfirmDialog';
 import StudentFlagModal from './EnrollmentBoard/StudentFlagModal';
@@ -385,6 +386,8 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
     const [mergeModalOpen, setMergeModalOpen] = useState(false);
     const mergeModalMount = useDialogMount(mergeModalOpen);
     const [busyEnrollmentId, setBusyEnrollmentId] = useState<string | null>(null);
+    /** The enrollment whose course date is being chosen to confirm it */
+    const [confirmingId, setConfirmingId] = useState<string | null>(null);
     const [callMarkBusy, setCallMarkBusy] = useState(false);
     const [editingOutcome, setEditingOutcome] = useState<(OutcomeValues & { first_name: string; last_name: string }) | null>(null);
     const outcomeModalMount = useDialogMount(!!editingOutcome);
@@ -435,6 +438,13 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
             return (data || []) as unknown as Enrollment[];
         },
     });
+
+    // Active ones first, like the courses in the students list; the newest first within a status
+    const sortedEnrollments = useMemo(
+        () => [...enrollments].sort((a, b) => enrollmentStatusRank(a.status) - enrollmentStatusRank(b.status)),
+        [enrollments],
+    );
+    const enrollmentsRef = useRef<HTMLDivElement>(null);
 
     const flagCourses = useMemo(() => {
         const seen = new Map<string, string>();
@@ -619,16 +629,19 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
         queryClient.invalidateQueries({ queryKey: ['course_enrollment_counts'] });
     };
 
-    async function handleUpdateStatus(id: string, newStatus: EnrollmentStatus) {
-        if (busyEnrollmentId) return;
+    async function handleUpdateStatus(id: string, newStatus: EnrollmentStatus, confirmedDate?: string): Promise<boolean> {
+        if (busyEnrollmentId) return false;
         const current = enrollments.find(e => e.id === id);
-        if (!current) return;
+        if (!current) return false;
         const label = STATUS_CONFIG[newStatus]?.label || newStatus;
+        const done = newStatus === 'requested'
+            ? 'Back in the queue'
+            : `Marked as ${label.toLowerCase()}${confirmedDate ? ` for ${formatDisplayDate(confirmedDate)}` : ''}`;
         setBusyEnrollmentId(id);
         try {
             // Same rules as the board: withdrawing covers the student's other rows on the course,
             // completing removes the ones still "requested"
-            const { updated, removed, removeFailed, undo } = await changeEnrollmentStatus(enrollments, [current], newStatus, { sessions: courseSessions });
+            const { updated, removed, removeFailed, undo } = await changeEnrollmentStatus(enrollments, [current], newStatus, { confirmedDate, sessions: courseSessions });
             const saved = new Map(updated.map(snap => [snap.id, snap]));
             const removedIds = new Set(removed.map(e => e.id));
             setEnrollments(prev => prev
@@ -641,7 +654,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
             if (removeFailed) {
                 notify({ message: `Marked as ${label.toLowerCase()}, but the requested duplicates could not be removed`, type: 'error' });
             } else {
-                showToast(`Marked as ${label.toLowerCase()}`, 'success', {
+                showToast(done, 'success', {
                     duration: UNDO_TOAST_MS,
                     action: {
                         label: 'Undo',
@@ -658,12 +671,26 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                     },
                 });
             }
+            return true;
         } catch (err) {
             console.error('Status update failed:', err);
             notify({ message: `Failed to mark as ${label.toLowerCase()}`, type: 'error' });
+            return false;
         } finally {
             setBusyEnrollmentId(null);
         }
+    }
+
+    /** Confirms for a course date, which the course then remembers (as confirming on the board does). */
+    async function handleConfirmForDate(en: Enrollment, date: string) {
+        if (!await handleUpdateStatus(en.id, 'confirmed', date)) return;
+        setConfirmingId(null);
+        const { error } = await supabase.from('invite_dates').upsert(
+            { course_id: en.course_id, invite_date: date },
+            { onConflict: 'course_id,invite_date' },
+        );
+        if (error) console.warn('Failed to save course date:', error.message);
+        else void queryClient.invalidateQueries({ queryKey: COURSE_SESSIONS_QUERY_KEY });
     }
 
     async function handleToggleEnrollmentPriority(en: Enrollment) {
@@ -996,7 +1023,26 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                     </div>
                                 )}
                                 <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                                    <p className="text-xs text-muted">{enrollments.length} enrollment{enrollments.length !== 1 ? 's' : ''}</p>
+                                    {enrollments.length === 0 ? (
+                                        <p className="text-xs text-muted">{enrollmentsLoading ? 'Loading…' : 'No enrollments'}</p>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => enrollmentsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
+                                            title="Go to enrollments"
+                                            className="text-xs text-muted hover:text-primary transition-colors text-left"
+                                        >
+                                            {ENROLLMENT_STATUS_ORDER
+                                                .map(status => ({ status, count: enrollments.filter(e => e.status === status).length }))
+                                                .filter(s => s.count > 0)
+                                                .map((s, i) => (
+                                                    <span key={s.status} className="whitespace-nowrap">
+                                                        {i > 0 && ' · '}
+                                                        <span className={`font-semibold tabular-nums ${STATUS_CONFIG[s.status].color}`}>{s.count}</span> {STATUS_CONFIG[s.status].label.toLowerCase()}
+                                                    </span>
+                                                ))}
+                                        </button>
+                                    )}
                                     <AreaBadge area={student.area} long />
                                     <EligibilityBadge eligibility={student.eligibility} reason={studentEligibilityReason(student)} long />
                                     {student.iris_id && (() => {
@@ -1078,7 +1124,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                 title="Copy full contact card (Name, Email, Phone, Address, Eircode, DOB)"
                             >
                                 <Copy size={13} className="text-brand-500 shrink-0" />
-                                <span className="truncate">Copy Contact Summary</span>
+                                <span className="truncate">Copy contact summary</span>
                             </button>
                             {(onQuickTodo || onNavigate) && (
                                 <button
@@ -1109,7 +1155,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                     title="Create a team To-Do linked to this student"
                                 >
                                     <CheckSquare size={13} className="text-brand-500 shrink-0" />
-                                    <span>Add To-Do</span>
+                                    <span>Add to-do</span>
                                 </button>
                             )}
                         </div>
@@ -1418,7 +1464,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                     )}
 
                     {/* Enrollments — with clickable course names */}
-                    <div className="space-y-2">
+                    <div ref={enrollmentsRef} className="space-y-2 scroll-mt-32">
                         <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">Enrollments</h3>
                         {enrollmentsLoading ? (
                             <div className="space-y-2.5" aria-busy="true">
@@ -1443,8 +1489,10 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                             </div>
                         ) : (
                             <div className="space-y-2.5">
-                                {enrollments.map(en => {
+                                {sortedEnrollments.map(en => {
                                     const statusCfg = STATUS_CONFIG[en.status];
+                                    const isAwaitingDate = en.status === 'requested' || en.status === 'invited';
+                                    const isClosed = en.status === 'withdrawn' || en.status === 'rejected';
                                     const steps = [
                                         { label: 'Req', date: en.created_at },
                                         { label: 'Inv', date: en.invited_date || en.invited_at },
@@ -1506,7 +1554,7 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                                             className="inline-flex items-center gap-0.5 text-[11px] text-muted/70 hover:text-brand-500 transition-colors cursor-pointer"
                                                         >
                                                             <Globe size={10} />
-                                                            <span>{en.course_variant ? 'Edit lang' : 'Set language'}</span>
+                                                            <span>{en.course_variant ? 'Change language' : 'Set language'}</span>
                                                         </button>
                                                     </div>
                                                 )}
@@ -1626,53 +1674,84 @@ export default function StudentDetail({ open = true, student: openedWith, onClos
                                             </div>
                                         )}
 
+                                        {confirmingId === en.id && isAwaitingDate && (
+                                            <StudentEnrollmentConfirm
+                                                courseName={en.courses?.name || ''}
+                                                invitedDates={en.invited_dates?.length ? en.invited_dates : en.invited_date ? [en.invited_date] : []}
+                                                busy={busyEnrollmentId === en.id}
+                                                onConfirm={date => void handleConfirmForDate(en, date)}
+                                                onCancel={() => setConfirmingId(null)}
+                                            />
+                                        )}
+
                                         <div className={`flex flex-wrap items-center gap-1.5 sm:opacity-75 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity ${busyEnrollmentId === en.id ? 'pointer-events-none opacity-50' : ''}`}>
-                                            {en.status === 'invited' && (
+                                            {/* The next steps that make sense from this status */}
+                                            {isAwaitingDate && confirmingId !== en.id && (
                                                 <button
                                                     type="button"
-                                                    onClick={() => void handleCopyConfirmToken(en)}
-                                                    className="flex items-center justify-center gap-1 px-2 py-1.5 bg-info/10 border border-info/25 shadow-xs rounded-lg text-xs font-medium text-status-invited hover:bg-info/20 transition-all cursor-pointer"
-                                                    title="Copy /c/:token confirmation link"
+                                                    onClick={() => setConfirmingId(en.id)}
+                                                    className="flex-1 px-2 py-1.5 bg-success/10 border border-success/25 shadow-xs rounded-lg text-xs font-semibold text-status-confirmed hover:bg-success/20 transition-all"
+                                                    title="Confirm for a course date"
                                                 >
-                                                    <Link2 size={12} /> Copy link
+                                                    Confirm
                                                 </button>
                                             )}
-                                            {/* Actions */}
+                                            {isClosed && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void handleUpdateStatus(en.id, 'requested')}
+                                                    className="flex-1 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-status-requested hover:bg-warning/10 hover:border-warning/25 transition-all"
+                                                    title="Return to the queue as requested"
+                                                >
+                                                    Back to queue
+                                                </button>
+                                            )}
                                             {en.status !== 'completed' && (
                                                 <button
                                                     type="button"
                                                     onClick={() => handleUpdateStatus(en.id, 'completed')}
-                                                    className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 hover:border-teal-500/20 transition-all"
-                                                    title="Mark as Completed"
+                                                    className="flex-1 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 hover:border-teal-500/20 transition-all"
+                                                    title="Mark as completed"
                                                 >
-                                                    <GraduationCap size={12} /> Complete
+                                                    Complete
                                                 </button>
                                             )}
-                                            {en.status !== 'withdrawn' && (
+                                            {!isClosed && (
                                                 <button
                                                     type="button"
                                                     onClick={() => handleUpdateStatus(en.id, 'withdrawn')}
-                                                    className="flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-muted hover:bg-surface hover:border-border-strong transition-all"
+                                                    className="flex-1 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-muted hover:bg-surface hover:border-border-strong transition-all"
                                                     title="Withdraw"
                                                 >
-                                                    <XCircle size={12} /> Withdraw
+                                                    Withdraw
                                                 </button>
                                             )}
 
+                                            {en.status === 'invited' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void handleCopyConfirmToken(en)}
+                                                    className="flex items-center justify-center p-2 bg-info/10 border border-info/25 shadow-xs rounded-lg text-status-invited hover:bg-info/20 transition-all cursor-pointer"
+                                                    title="Copy the link where the student confirms"
+                                                    aria-label="Copy confirmation link"
+                                                >
+                                                    <Link2 size={12} />
+                                                </button>
+                                            )}
                                             <button
                                                 type="button"
                                                 onClick={() => setDocTargetEnrollment(en)}
-                                                className="flex items-center justify-center gap-1 px-2 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-brand-600 dark:text-brand-400 hover:bg-brand-500/10 hover:border-brand-500/25 transition-all cursor-pointer"
+                                                className="flex items-center justify-center p-2 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-brand-600 dark:text-brand-400 hover:bg-brand-500/10 hover:border-brand-500/25 transition-all cursor-pointer"
                                                 title="Generate a Word document (.docx) for this enrollment"
                                                 aria-label={`Generate document for ${en.courses?.name || 'course'}`}
                                             >
-                                                <FileText size={12} /> Doc
+                                                <FileText size={12} />
                                             </button>
 
                                             <button
                                                 type="button"
                                                 onClick={() => setConfirmDeleteId(en.id)}
-                                                className="flex items-center justify-center px-2.5 py-1.5 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-xs font-medium text-status-rejected hover:bg-danger/10 hover:border-danger/20 transition-all"
+                                                className="flex items-center justify-center p-2 bg-surface-elevated border border-border-subtle shadow-xs rounded-lg text-status-rejected hover:bg-danger/10 hover:border-danger/20 transition-all"
                                                 title="Delete this enrollment"
                                                 aria-label={`Delete the ${en.courses?.name || 'course'} enrollment`}
                                             >

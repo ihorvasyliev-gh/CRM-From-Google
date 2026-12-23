@@ -20,13 +20,13 @@ describe('MobileFloatingActions Component', () => {
 
         // Open speed dial
         fireEvent.click(fab);
-        expect(screen.getByText('Add Student')).toBeInTheDocument();
-        expect(screen.getByText('New Enrollment')).toBeInTheDocument();
+        expect(screen.getByText('Add student')).toBeInTheDocument();
+        expect(screen.getByText('Add enrollment')).toBeInTheDocument();
         // Search is in the top bar, not repeated here
         expect(screen.queryByText('Quick Search')).not.toBeInTheDocument();
 
         // Click Add Student
-        fireEvent.click(screen.getByText('Add Student'));
+        fireEvent.click(screen.getByText('Add student'));
         expect(handleAddStudent).toHaveBeenCalledTimes(1);
     });
 
