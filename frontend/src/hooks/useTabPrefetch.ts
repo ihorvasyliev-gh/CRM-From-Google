@@ -21,6 +21,25 @@ import {
     fetchSingleTemplate,
     fetchTemplateVariables,
 } from '../lib/documentTemplates';
+import {
+    ADMIN_PAGES,
+    CommandPalette,
+    CourseList,
+    Dashboard,
+    EnrollmentBoard,
+    EnrollmentModal,
+    KeyboardShortcutsModal,
+    OutcomesList,
+    OutreachLists,
+    StudentDetail,
+    StudentDetailDrawer,
+    StudentList,
+    StudentModal,
+    Todos,
+    ViewerCourses,
+    ViewerHome,
+    ViewerStudentsDirectory,
+} from '../components/lazyComponents';
 
 interface PrefetchQuerySpec {
     queryKey: readonly unknown[];
@@ -29,7 +48,7 @@ interface PrefetchQuerySpec {
 
 const enrollmentsQuery: PrefetchQuerySpec = {
     queryKey: ['enrollments'],
-    queryFn: () => fetchAllEnrollments(),
+    queryFn: client => fetchAllEnrollments({ client }),
 };
 const coursesQuery: PrefetchQuerySpec = {
     queryKey: ['courses'],
@@ -44,8 +63,8 @@ const docTemplatesQuery: PrefetchQuerySpec = {
     queryFn: () => fetchDocumentTemplates(),
 };
 
-// Hover prefetch per tab: exact queries the tab blocks on, plus its lazy route chunk.
-const TAB_PREFETCH: Record<string, { queries?: PrefetchQuerySpec[]; chunk?: () => Promise<unknown> }> = {
+// Hover prefetch per tab: the exact queries the tab blocks on (its code comes from ADMIN_PAGES).
+const TAB_PREFETCH: Record<string, { queries?: PrefetchQuerySpec[] }> = {
     dashboard: {
         queries: [
             { queryKey: ['dashboard_stats'], queryFn: qc => fetchDashboardStats(qc) },
@@ -54,7 +73,6 @@ const TAB_PREFETCH: Record<string, { queries?: PrefetchQuerySpec[]; chunk?: () =
     },
     courses: {
         queries: [coursesQuery, courseCountsQuery, docTemplatesQuery],
-        chunk: () => import('../components/CourseList'),
     },
     enrollments: {
         queries: [enrollmentsQuery],
@@ -65,12 +83,6 @@ const TAB_PREFETCH: Record<string, { queries?: PrefetchQuerySpec[]; chunk?: () =
             { queryKey: [...ADMIN_PROFILES_KEY], queryFn: () => fetchAdminProfiles() },
             coursesQuery,
         ],
-        chunk: () => import('../components/Todos'),
-    },
-    outcomes: {
-        // Actual query (graduates vs external lists) is chosen dynamically in prefetchTabData
-        // based on the user's saved `outcomes.view`.
-        chunk: () => import('../components/OutcomesList'),
     },
     documents: {
         queries: [
@@ -83,25 +95,18 @@ const TAB_PREFETCH: Record<string, { queries?: PrefetchQuerySpec[]; chunk?: () =
             { queryKey: ['doc_custom_vars'], queryFn: () => fetchTemplateVariables() },
             { queryKey: ['doc_excel_columns'], queryFn: () => fetchExcelColumns() },
         ],
-        chunk: () => import('../components/DocumentGenerator'),
     },
     analytics: {
         queries: [
             enrollmentsQuery,
             { queryKey: ['analytics_employment_statuses_v1'], queryFn: () => fetchEmploymentStatuses() },
         ],
-        chunk: () => import('../components/Analytics'),
-    },
-    settings: {
-        chunk: () => import('../components/Settings'),
     },
     'pdf-forms': {
         queries: [{ queryKey: [...PDF_FORMS_KEY], queryFn: () => fetchPdfFormTemplates() }],
-        chunk: () => import('../components/PdfForms'),
     },
     'cheque-reqs': {
         queries: [{ queryKey: [...CHEQUE_REQ_KEY], queryFn: () => fetchChequeReqHistory() }],
-        chunk: () => import('../components/ChequeRequisitions'),
     },
 };
 
@@ -190,6 +195,7 @@ export function useTabPrefetch(shell: 'admin' | 'viewer' | null, initialTab?: st
                 queryFn: () => q.queryFn(queryClient),
             });
         });
+        // Graduates or external lists, whichever view this user left open
         if (tab === 'outcomes') {
             if (readSavedOutcomesView() === 'lists') {
                 void queryClient.prefetchQuery({
@@ -217,7 +223,7 @@ export function useTabPrefetch(shell: 'admin' | 'viewer' | null, initialTab?: st
         if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = setTimeout(() => {
             prefetchTabData(tab);
-            TAB_PREFETCH[tab]?.chunk?.();
+            ADMIN_PAGES[tab]?.preload().catch(() => { /* opening the page tries again, with recovery */ });
         }, 150);
     }, [prefetchTabData]);
 
@@ -246,14 +252,14 @@ export function useTabPrefetch(shell: 'admin' | 'viewer' | null, initialTab?: st
         const { skipIdle, slow } = readNetworkProfile();
         if (skipIdle) return;
         const loaders: Array<() => Promise<unknown>> = [
-            () => import('../components/ViewerHome'),
-            () => import('../components/ViewerCourses'),
-            () => import('../components/ViewerStudentsDirectory'),
-            () => import('../components/StudentDetailDrawer'),
-            () => import('../components/CommandPalette'),
+            ViewerHome.preload,
+            ViewerCourses.preload,
+            ViewerStudentsDirectory.preload,
+            StudentDetailDrawer.preload,
+            CommandPalette.preload,
             ...(slow ? [] : [
-                () => import('../components/OutreachLists'),
-                () => import('../components/KeyboardShortcutsModal'),
+                OutreachLists.preload,
+                KeyboardShortcutsModal.preload,
             ]),
         ];
         return runIdleChunkQueue(loaders, 1500);
@@ -268,18 +274,18 @@ export function useTabPrefetch(shell: 'admin' | 'viewer' | null, initialTab?: st
         if (skipIdle) return;
         const loaders: Array<() => Promise<unknown>> = [
             // The dialogs App opens from anywhere (search, add student, enroll, student card)
-            () => import('../components/CommandPalette'),
-            () => import('../components/StudentDetail'),
-            () => import('../components/EnrollmentModal'),
-            () => import('../components/StudentModal'),
-            () => import('../components/KeyboardShortcutsModal'),
-            () => import('../components/Dashboard'),
-            () => import('../components/EnrollmentBoard'),
-            () => import('../components/StudentList'),
-            () => import('../components/Todos'),
+            CommandPalette.preload,
+            StudentDetail.preload,
+            EnrollmentModal.preload,
+            StudentModal.preload,
+            KeyboardShortcutsModal.preload,
+            Dashboard.preload,
+            EnrollmentBoard.preload,
+            StudentList.preload,
+            Todos.preload,
             ...(slow ? [] : [
-                () => import('../components/CourseList'),
-                () => import('../components/OutcomesList'),
+                CourseList.preload,
+                OutcomesList.preload,
             ]),
         ];
         return runIdleChunkQueue(loaders, 2500);

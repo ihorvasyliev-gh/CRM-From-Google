@@ -1,7 +1,7 @@
 import { useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { ENROLLMENT_SELECT, fetchAllPagesWithCount } from '../lib/queries';
+import { ENROLLMENT_SELECT, FETCH_ALL_PAGE_SIZE, FETCH_ALL_PARALLEL_PAGES, fetchAllPagesWithCount, type FetchAllPagesOptions } from '../lib/queries';
 import type { EnrollmentWithRelations } from '../lib/documentUtils';
 import { fullName, type EnrollmentStatus } from '../lib/types';
 import type { ShowToast } from '../lib/toast';
@@ -53,6 +53,31 @@ const RECENT_HISTORY_DAYS = 30;
 /** Phase 2 history loads in controlled chunks of 2 parallel pages to avoid saturating the browser/DB. */
 const HISTORY_PARALLEL_PAGES = 2;
 
+/**
+ * How many enrollments the last load found on this device: `total`, and `current` of them in the
+ * first phase. Numbers only. With them the next load asks for all its pages at once.
+ */
+interface KnownCounts { total: number; current: number }
+const KNOWN_COUNTS_KEY = 'crm_enrollment_counts';
+
+function readKnownCounts(): KnownCounts | null {
+    try {
+        const known = JSON.parse(localStorage.getItem(KNOWN_COUNTS_KEY) ?? 'null') as Partial<KnownCounts> | null;
+        return typeof known?.total === 'number' && typeof known.current === 'number' ? { total: known.total, current: known.current } : null;
+    } catch {
+        return null; // storage unavailable: the first page tells
+    }
+}
+
+function rememberCounts(rows: EnrollmentRow[], since: string) {
+    const current = rows.filter(e => CURRENT_STATUSES.includes(e.status) || (e.updated_at ?? '') >= since).length;
+    try {
+        localStorage.setItem(KNOWN_COUNTS_KEY, JSON.stringify({ total: rows.length, current } satisfies KnownCounts));
+    } catch {
+        // storage unavailable: the next load goes page by page
+    }
+}
+
 type EnrollmentQuery = ReturnType<ReturnType<typeof supabase.from>['select']>;
 
 /**
@@ -63,7 +88,7 @@ type EnrollmentQuery = ReturnType<ReturnType<typeof supabase.from>['select']>;
  */
 function readEnrollmentsWithCount(
     part?: { current: boolean; since: string },
-    options?: { concurrency?: number },
+    options?: FetchAllPagesOptions,
 ): Promise<{ rows: EnrollmentRow[]; count: number | null }> {
     const narrow = (query: EnrollmentQuery) => !part ? query
         : part.current ? query.or(`status.in.${CURRENT_STATUSES},updated_at.gte.${part.since}`)
@@ -124,7 +149,7 @@ export class IncompleteEnrollmentListError extends Error {
  */
 async function readPartitionChecked(
     part: { current: boolean; since: string },
-    options?: { concurrency?: number },
+    options?: FetchAllPagesOptions,
 ): Promise<{ rows: EnrollmentRow[]; count: number | null }> {
     const first = await readEnrollmentsWithCount(part, options);
     if (first.count === null || first.rows.length >= first.count) return first;
@@ -141,16 +166,19 @@ async function readPartitionChecked(
  * phases: Phase 1 loads current enrollments + last 30 days of activity with zero competition and
  * publishes them immediately so Dashboard and Board paint with 100% accurate active queues;
  * Phase 2 starts after Phase 1 commits and loads older history in controlled chunks (2 parallel pages).
+ * A list known to fit in one round of parallel pages is read whole instead: one round trip, one render.
  */
 export async function fetchAllEnrollments(context?: { client?: QueryClient }): Promise<EnrollmentRow[]> {
     const client = context?.client;
     let rows: EnrollmentRow[];
     let verifiedByCount = false;
+    const since = new Date(Date.now() - RECENT_HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
+    const known = readKnownCounts();
+    const oneRound = known !== null && known.total <= FETCH_ALL_PAGE_SIZE * FETCH_ALL_PARALLEL_PAGES;
 
-    if (client && !client.getQueryData(ENROLLMENTS_KEY)) {
-        const since = new Date(Date.now() - RECENT_HISTORY_DAYS * 86_400_000).toISOString().slice(0, 10);
+    if (client && !client.getQueryData(ENROLLMENTS_KEY) && !oneRound) {
         // Phase 1: current queues + recent 30d history without competing against older history
-        const currentRes = await readPartitionChecked({ current: true, since });
+        const currentRes = await readPartitionChecked({ current: true, since }, { expectedCount: known?.current });
         // Shown while Phase 2 loads (the query stays "fetching")
         client.setQueryData(ENROLLMENTS_KEY, currentRes.rows);
         markListPartial(client);
@@ -160,13 +188,13 @@ export async function fetchAllEnrollments(context?: { client?: QueryClient }): P
         // Phase 2: older completed/withdrawn/rejected history in controlled chunks of 2 pages
         const historyRes = await readPartitionChecked(
             { current: false, since },
-            { concurrency: HISTORY_PARALLEL_PAGES },
+            { concurrency: HISTORY_PARALLEL_PAGES, expectedCount: known && known.total - known.current },
         );
         // The current rows as cached now: changes made to them meanwhile are kept
         rows = withHistory(client.getQueryData<EnrollmentRow[]>(ENROLLMENTS_KEY) ?? currentRes.rows, historyRes.rows);
         verifiedByCount = currentRes.count !== null && historyRes.count !== null;
     } else {
-        const fullRes = await readEnrollmentsWithCount();
+        const fullRes = await readEnrollmentsWithCount(undefined, { expectedCount: known?.total });
         rows = fullRes.rows;
         if (fullRes.count !== null) {
             verifiedByCount = true;
@@ -196,6 +224,7 @@ export async function fetchAllEnrollments(context?: { client?: QueryClient }): P
 
     // Later catch-ups (after a dropped realtime channel) read only what changed after this load
     noteFullLoad(rows);
+    rememberCounts(rows, since);
     return rows;
 }
 

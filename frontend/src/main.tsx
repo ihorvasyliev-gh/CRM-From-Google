@@ -19,7 +19,8 @@ import '@fontsource-variable/inter'
 import './index.css'
 
 // Code-split routes so public confirmation pages don't download heavy admin bundles
-const App = lazyWithRetry(() => import('./App.tsx'))
+const loadStaffApp = () => import('./staffApp')
+const App = lazyWithRetry(loadStaffApp)
 const ConfirmationPage = lazyWithRetry(() => import('./components/ConfirmationPage'))
 const StatusUpdatePage = lazyWithRetry(() => import('./components/StatusUpdatePage'))
 // Cheque requisitions without signing in: made and downloaded in the browser, nothing kept
@@ -55,7 +56,7 @@ try {
     // Ignore storage/URL errors in restricted contexts
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+const draw = () => ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
         <ErrorBoundary>
             <QueryClientProvider client={queryClient}>
@@ -83,3 +84,16 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     </React.StrictMode>,
 )
 
+// Public pages are drawn at once. The staff app waits under the boot splash (index.html) until its code
+// and the page it opens on are here: React keeps a loading fallback up for at least 300 ms, so drawing
+// earlier only adds spinners. If something can't be loaded, drawing it tries again, with recovery.
+const { pathname } = window.location
+if (/^\/(confirm|c|status|cheque|certificates|schedule)(\/|$)/.test(pathname)) {
+    draw()
+} else {
+    void App.preload()
+        .then(loadStaffApp)
+        .then(staff => staff.preloadStartPage(pathname))
+        .catch(() => { /* see above */ })
+        .then(draw)
+}

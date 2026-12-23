@@ -44,18 +44,72 @@ const TooltipContent = React.forwardRef<
 ));
 TooltipContent.displayName = TooltipPrimitive.Content.displayName;
 
+/** The events the tooltip listens to on its trigger; Radix decides what each of them does. */
+const TRIGGER_EVENTS = ['onPointerMove', 'onPointerLeave', 'onPointerDown', 'onFocus', 'onBlur', 'onClick'] as const;
+type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
+type TriggerHandler = (event: React.SyntheticEvent) => void;
+type TriggerHandlers = Partial<Record<TriggerEvent, TriggerHandler>>;
+
+/** The first of these on a trigger builds its tooltip; the others mean nothing before that. */
+const ARMING_EVENTS: ReadonlySet<TriggerEvent> = new Set(['onPointerMove', 'onPointerDown', 'onFocus']);
+
 /** The trigger props the tooltip reads or wraps. */
-interface TriggerProps {
+interface TriggerProps extends TriggerHandlers {
   title?: unknown;
   'aria-label'?: string;
+  'aria-describedby'?: string;
 }
+
+/** Carries the trigger's events to Radix, and keeps the ones that came before Radix was mounted. */
+class TriggerLink {
+  private handlers: TriggerHandlers | null = null;
+  private missed: Array<[TriggerEvent, React.SyntheticEvent]> = [];
+
+  connect = (handlers: TriggerHandlers | null) => {
+    this.handlers = handlers;
+    if (!handlers) return;
+    const missed = this.missed;
+    this.missed = [];
+    for (const [name, event] of missed) handlers[name]?.(event);
+  };
+
+  /** False when the event means nothing yet: the tooltip was never needed and still isn't */
+  send(name: TriggerEvent, event: React.SyntheticEvent): boolean {
+    if (this.handlers) {
+      this.handlers[name]?.(event);
+      return true;
+    }
+    if (!ARMING_EVENTS.has(name) && this.missed.length === 0) return false;
+    this.missed.push([name, event]);
+    return true;
+  }
+}
+
+/**
+ * Stands in for the trigger inside Radix: hands it the real element (to place the tooltip by) and
+ * hands back the handlers Radix would have put on that element. Renders nothing itself.
+ */
+const TriggerProxy = React.forwardRef<
+  HTMLElement,
+  TriggerHandlers & { element: HTMLElement; link: TriggerLink }
+>(({ element, link, ...handlers }, ref) => {
+  React.useImperativeHandle(ref, () => element, [element]);
+  React.useLayoutEffect(() => {
+    link.connect(handlers);
+  });
+  React.useLayoutEffect(() => () => link.connect(null), [link]);
+  return null;
+});
+TriggerProxy.displayName = 'TooltipTriggerProxy';
 
 /**
  * Lightweight tooltip wrapper:
  * - Shares the app's single root `<TooltipProvider>` so moving between neighbouring buttons skips
  *   the open delay (`skipDelayDuration`), falling back to a local provider only in isolated tests.
- * - Keeps the trigger's exact tree depth from the very first render (never remounting the button
- *   on hover/focus), while deferring `<TooltipContent>` / Portal mounting until first opened.
+ * - Costs next to nothing until it is needed: a board shows hundreds of these at once and Radix is
+ *   about a dozen components for each, so they are built when the pointer or the focus first
+ *   reaches the trigger, next to it. The trigger itself keeps its place in the tree and is never
+ *   remounted.
  */
 export function CustomTooltip({
   children,
@@ -67,36 +121,57 @@ export function CustomTooltip({
   side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
   const hasProvider = React.useContext(TooltipProviderActiveContext);
+  const contentId = React.useId();
+  // The trigger's element, from the first time the pointer or the focus reaches it
+  const [element, setElement] = React.useState<HTMLElement | null>(null);
+  const [open, setOpen] = React.useState(false);
   const [hasOpened, setHasOpened] = React.useState(false);
+  const [link] = React.useState(() => new TriggerLink());
 
-  if (!content) return <>{children}</>;
+  if (!content || !React.isValidElement<TriggerProps>(children)) return <>{children}</>;
 
+  const childProps = children.props;
+  const triggerProps: TriggerProps & { 'data-state': string } = { 'data-state': open ? 'open' : 'closed' };
+  for (const name of TRIGGER_EVENTS) {
+    const own = childProps[name];
+    triggerProps[name] = event => {
+      const trigger = event.currentTarget as HTMLElement;
+      own?.(event);
+      if (link.send(name, event) && trigger !== element) setElement(trigger);
+    };
+  }
+  if (open) {
+    triggerProps['aria-describedby'] = [childProps['aria-describedby'], contentId].filter(Boolean).join(' ');
+  }
   // Strip native `title` from child to prevent duplicate native OS/browser tooltips from overlaying Radix tooltips
-  let triggerChild = children;
-  if (React.isValidElement<TriggerProps>(children)) {
-    const childProps = children.props;
-    if (childProps.title !== undefined) {
-      const { title } = childProps;
-      // cloneElement merges props, so the native title must be explicitly cleared
-      triggerChild = React.cloneElement(children, {
-        title: undefined,
-        'aria-label': childProps['aria-label'] || (typeof title === 'string' ? title : undefined),
-      });
-    }
+  if (childProps.title !== undefined) {
+    const { title } = childProps;
+    // cloneElement merges props, so the native title must be explicitly cleared
+    triggerProps.title = undefined;
+    triggerProps['aria-label'] = childProps['aria-label'] || (typeof title === 'string' ? title : undefined);
   }
 
-  const tooltipNode = (
+  const tooltipNode = element && (
     <Tooltip
-      onOpenChange={open => {
-        if (open && !hasOpened) setHasOpened(true);
+      open={open}
+      onOpenChange={next => {
+        setOpen(next);
+        if (next) setHasOpened(true);
       }}
     >
-      <TooltipTrigger asChild>{triggerChild}</TooltipTrigger>
-      {hasOpened && <TooltipContent side={side}>{content}</TooltipContent>}
+      <TooltipTrigger asChild>
+        <TriggerProxy element={element} link={link} />
+      </TooltipTrigger>
+      {hasOpened && <TooltipContent id={contentId} side={side}>{content}</TooltipContent>}
     </Tooltip>
   );
 
-  return hasProvider ? tooltipNode : <TooltipProvider>{tooltipNode}</TooltipProvider>;
+  return (
+    <>
+      {React.cloneElement(children, triggerProps)}
+      {tooltipNode && (hasProvider ? tooltipNode : <TooltipProvider>{tooltipNode}</TooltipProvider>)}
+    </>
+  );
 }
 
 export { TooltipProvider };

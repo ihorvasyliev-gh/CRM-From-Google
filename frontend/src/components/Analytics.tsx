@@ -14,6 +14,7 @@ import { Segmented, UnderlineTabs, type UnderlineTab } from './ui/Tabs';
 import { DateInput } from './ui/DatePicker';
 import { fieldCls } from './ui/styles';
 import { SelectField } from './ui/FieldPrimitives';
+import { StudentDetail } from './lazyComponents';
 import DrillDownModal from './Analytics/DrillDownModal';
 import Overview from './Analytics/Overview';
 import { enrollmentRunKey, isReportable, listCourseRuns } from './Analytics/courseRuns';
@@ -28,7 +29,6 @@ import {
 // tool only needs to re-render when its data changes
 const MultiCourseCompletersTab = memo(lazyWithRetry(() => import('./Analytics/MultiCourseCompletersTab')));
 const SummaryReportModal = lazyWithRetry(() => import('./Analytics/SummaryReportModal'));
-const StudentDetail = lazyWithRetry(() => import('./StudentDetail'));
 
 const EMPTY_ENROLLMENTS: EnrollmentWithRelations[] = [];
 const EMPTY_STATUSES: EmploymentStatusRow[] = [];

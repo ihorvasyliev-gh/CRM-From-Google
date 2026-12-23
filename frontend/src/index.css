@@ -381,6 +381,13 @@ textarea:focus-visible {
     }
 }
 
+/* While a column scrolls, its cards pass under a pointer that stands still. Each one would start
+ * the fades of its buttons, and every running fade is a compositor layer of its own: that was the
+ * largest part of a frame. The hover state itself stays, so a click lands where it is seen. */
+.status-column-cards[data-scrolling] :is(.enrollment-card, .enrollment-card *) {
+    transition: none;
+}
+
 .hardware-accelerated {
     transform: translateZ(0);
     backface-visibility: hidden;

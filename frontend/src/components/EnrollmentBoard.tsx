@@ -39,9 +39,8 @@ import SessionManagerModal from './EnrollmentBoard/SessionManagerModal';
 import { outsideInviteQuestion, type OutsideInviteQuestion } from './EnrollmentBoard/dialogPeople';
 import ConfirmDialog from './ConfirmDialog';
 import Modal from './ui/Modal';
+import { EnrollmentModal, StudentDetail } from './lazyComponents';
 
-const StudentDetail = lazyWithRetry(() => import('./StudentDetail'));
-const EnrollmentModal = lazyWithRetry(() => import('./EnrollmentModal'));
 const GenerateDocsModal = lazyWithRetry(() => import('./EnrollmentBoard/GenerateDocsModal'));
 import { Button } from './ui/Button';
 import { DateInput } from './ui/DatePicker';

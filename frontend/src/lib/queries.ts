@@ -7,9 +7,9 @@ import type { EnrollmentWithRelations } from './documentRender';
 const STUDENTS_PAGE_SIZE = 30;
 
 /** Rows per request when reading a whole table; PostgREST's default limit (max-rows). */
-const FETCH_ALL_PAGE_SIZE = 1000;
+export const FETCH_ALL_PAGE_SIZE = 1000;
 /** Pages requested at once after a full first page. */
-const FETCH_ALL_PARALLEL_PAGES = 3;
+export const FETCH_ALL_PARALLEL_PAGES = 3;
 
 export interface PageResult<T> {
     data: T[] | null;
@@ -21,6 +21,8 @@ export interface PageResult<T> {
 export interface FetchAllPagesOptions {
     /** Maximum parallel page requests after page 0 (default 3). */
     concurrency?: number;
+    /** About how many rows there are (last time's count): their pages are read together with the first */
+    expectedCount?: number | null;
 }
 
 /**
@@ -28,9 +30,11 @@ export interface FetchAllPagesOptions {
  * `page(from, to)` must order by a unique key (e.g. created_at, then id): with ties, rows can move
  * between pages from one request to the next and be skipped or read twice.
  *
- * Page 0 is always read alone. When page 0 returns an exact `count` (via `{ count: 'exact' }`),
- * only the exact remaining pages are requested (zero empty tail queries) in batches of `concurrency`.
- * Without `count`, batches are requested until the first short page.
+ * Page 0 is read alone unless `expectedCount` says how many rows to expect: then the pages they
+ * take come with it, up to `concurrency`, and a list of a few pages costs one round trip. When
+ * page 0 returns an exact `count` (via `{ count: 'exact' }`), only the exact remaining pages are
+ * requested (zero empty tail queries) in batches of `concurrency`. Without `count`, batches are
+ * requested until the first short page.
  */
 export async function fetchAllPagesWithCount<T>(
     page: (from: number, to: number) => PromiseLike<PageResult<T>>,
@@ -38,41 +42,25 @@ export async function fetchAllPagesWithCount<T>(
 ): Promise<{ rows: T[]; count: number | null }> {
     const concurrency = Math.max(1, options?.concurrency ?? FETCH_ALL_PARALLEL_PAGES);
     const read = (index: number) => page(index * FETCH_ALL_PAGE_SIZE, (index + 1) * FETCH_ALL_PAGE_SIZE - 1);
+    const pagesOf = (count: number) => Math.ceil(count / FETCH_ALL_PAGE_SIZE);
     const rows: T[] = [];
+    let count: number | null = null;
 
-    const first = await read(0);
-    if (first.error) throw first.error;
-    if (first.data) rows.push(...first.data);
-    const exactCount = typeof first.count === 'number' ? first.count : null;
-    if (!first.data || first.data.length < FETCH_ALL_PAGE_SIZE) {
-        return { rows, count: exactCount };
-    }
-
-    if (exactCount !== null) {
-        const totalPages = Math.ceil(exactCount / FETCH_ALL_PAGE_SIZE);
-        if (totalPages <= 1) return { rows, count: exactCount };
-        for (let next = 1; next < totalPages; next += concurrency) {
-            const batchSize = Math.min(concurrency, totalPages - next);
-            const results = await Promise.all(Array.from({ length: batchSize }, (_, i) => read(next + i)));
-            for (const { data, error } of results) {
-                if (error) throw error;
-                if (data) rows.push(...data);
-                if (!data || data.length < FETCH_ALL_PAGE_SIZE) return { rows, count: exactCount };
-            }
-        }
-        return { rows, count: exactCount };
-    }
-
-    for (let next = 1; ;) {
-        const results = await Promise.all(Array.from({ length: concurrency }, (_, i) => read(next + i)));
-        next += concurrency;
+    let next = 0;
+    let batchSize = Math.min(concurrency, Math.max(1, pagesOf(options?.expectedCount ?? 0)));
+    while (batchSize > 0) {
+        const results = await Promise.all(Array.from({ length: batchSize }, (_, i) => read(next + i)));
+        if (next === 0 && typeof results[0].count === 'number') count = results[0].count;
+        next += batchSize;
         // In order: the first error throws, and the first short page is the end
         for (const { data, error } of results) {
             if (error) throw error;
             if (data) rows.push(...data);
-            if (!data || data.length < FETCH_ALL_PAGE_SIZE) return { rows, count: null };
+            if (!data || data.length < FETCH_ALL_PAGE_SIZE) return { rows, count };
         }
+        batchSize = count === null ? concurrency : Math.min(concurrency, pagesOf(count) - next);
     }
+    return { rows, count };
 }
 
 export async function fetchAllPages<T>(
