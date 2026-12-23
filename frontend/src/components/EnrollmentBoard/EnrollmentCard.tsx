@@ -1,6 +1,6 @@
 import { useMemo, memo, useState, useEffect, useRef, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Star, Pencil, Send, CheckCircle, GraduationCap, AlertTriangle, AlertCircle, Mail, MailX, Phone, Award, Info, Clock, MapPin, MessageSquare, ArrowRightLeft, X, MoreHorizontal, Calendar, Globe } from 'lucide-react';
+import { Check, Star, Pencil, Send, CheckCircle, GraduationCap, AlertTriangle, AlertCircle, Mail, MailX, Award, Info, Clock, MapPin, MessageSquare, ArrowRightLeft, X, MoreHorizontal, Calendar, Globe } from 'lucide-react';
 import { useDraggable, type DraggableSyntheticListeners } from '@dnd-kit/core';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
 import { getCoursePill, type EnrollmentStatus, type StudentArea, type StudentFlag } from '../../lib/types';
@@ -62,7 +62,7 @@ interface EnrollmentCardProps {
     dropIn?: boolean;
     /** True when rendered inside a virtualizer — skips content-visibility:auto to avoid height-measurement jumps */
     virtualized?: boolean;
-    /** The card has the width for course and contacts on one line (two lines instead of three) */
+    /** The column has the width for course and contacts on one line (two lines instead of three) */
     wide?: boolean;
 }
 
@@ -99,12 +99,10 @@ const iconBtn = `${iconBtnBase} text-muted hover:text-brand-500 hover:bg-primary
 const desktopHoverBtnCore = 'h-[var(--card-btn-size)] items-center justify-center rounded-md shrink-0 transition-[width,opacity,color,background-color] duration-150 cursor-pointer';
 const desktopHoverIconTone = 'text-muted hover:text-brand-500 hover:bg-primary/8';
 // Contact action buttons (WhatsApp, email) in the contact row
-const contactBtn = 'card-contact-btn hit-area w-5 h-5 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
-// Left out of the contact row only when the card body is very narrow (<225px) so phone + date stay on one line
-const narrowHidden = '@max-[225px]:hidden';
+const contactBtn = 'card-contact-btn hit-area w-[var(--card-btn-size)] @max-[176px]:w-4.5 h-5 inline-flex items-center justify-center rounded-md transition-colors shrink-0';
 
-/** The invitation timer under the avatar: as narrow as the avatar allows */
-const timerChip = 'card-timer inline-flex items-center justify-center h-4 px-1 rounded-md text-[10px] leading-none font-bold whitespace-nowrap tabular-nums';
+/** The invitation timer: plain text, like the place in the queue */
+const timerChip = 'card-timer inline-flex items-center justify-center h-4 rounded-md text-[11px] leading-none font-semibold tracking-tight whitespace-nowrap tabular-nums';
 // The flag as a count ("⚠ 2"): a red chip in a button as tall as the icon buttons
 const flagCountBtn = 'group/flag h-8 lg:h-[var(--card-btn-size)] min-w-8 lg:min-w-[var(--card-btn-size)] inline-flex items-center justify-center rounded-md shrink-0 cursor-pointer';
 const flagCountChip = 'inline-flex items-center gap-0.5 h-5 px-1.5 rounded-md bg-red-600 group-hover/flag:bg-red-700 text-white text-xs leading-none font-extrabold tabular-nums shadow-xs transition-colors';
@@ -135,7 +133,7 @@ const InviteExpiryBadge = memo(function InviteExpiryBadge({
     if (inviteDeadline.isExpired) {
         const invitedDate = formatLocalDate(new Date(invitedAt), { day: 'numeric', month: 'short', year: 'numeric' });
         const about = `Expired (${days}-day deadline) • Invited on ${invitedDate}`;
-        const cls = `${timerChip} bg-red-500/10 text-status-rejected animate-pulse-timer`;
+        const cls = `${timerChip} text-status-rejected`;
         return onMoveStatus ? (
             <button
                 type="button"
@@ -144,7 +142,7 @@ const InviteExpiryBadge = memo(function InviteExpiryBadge({
                 onClick={e => { e.stopPropagation(); onMoveStatus(enrollmentId, status, 'invited'); }}
                 onPointerDown={e => e.stopPropagation()}
                 onTouchStart={e => e.stopPropagation()}
-                className={`${cls} hit-area cursor-pointer hover:bg-red-500/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-500`}
+                className={`${cls} hit-area cursor-pointer hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-red-500`}
             >
                 Expired
             </button>
@@ -154,8 +152,8 @@ const InviteExpiryBadge = memo(function InviteExpiryBadge({
     return (
         <span
             className={`${timerChip} ${inviteDeadline.isDueSoon
-                ? 'bg-orange-500/10 text-orange-700 dark:text-orange-400 animate-pulse-timer'
-                : 'bg-info/10 text-status-invited'
+                ? 'text-orange-700 dark:text-orange-400'
+                : 'text-status-invited'
             }`}
             title={`${timerText} left to answer (${days}-day deadline)`}
         >
@@ -462,14 +460,14 @@ const EnrollmentCardBody = function EnrollmentCardBody({
 
     // Date shown on the card: the one that matters for the current stage; the full history goes in the tooltip
     const stageDate = status === 'completed' && enrollment.completed_date
-        ? <><GraduationCap size={10} className={narrowHidden} />{formatShortDate(enrollment.completed_date)}</>
+        ? formatShortDate(enrollment.completed_date)
         : status === 'confirmed' && enrollment.confirmed_date
-            ? <><CheckCircle size={10} className={narrowHidden} />{formatShortDate(enrollment.confirmed_date)}</>
+            ? formatShortDate(enrollment.confirmed_date)
             : offeredDates
-                ? <><Send size={10} className={narrowHidden} />{formatShortDateList(offeredDates)}</>
+                ? formatShortDateList(offeredDates)
             : status === 'invited' && enrollment.invited_date
-                ? <><Send size={10} className={narrowHidden} />{formatShortDate(enrollment.invited_date)}</>
-                : <>{formatShortDate(enrollment.created_at)}</>;
+                ? formatShortDate(enrollment.invited_date)
+                : formatShortDate(enrollment.created_at);
     const dateTooltip = [
         `Added ${formatDisplayDate(enrollment.created_at)} (${getRelativeTime(enrollment.created_at)})`,
         offeredDates
@@ -494,6 +492,9 @@ const EnrollmentCardBody = function EnrollmentCardBody({
         ? 'w-[var(--card-btn-size)] opacity-100 pointer-events-auto'
         : 'w-0 overflow-hidden opacity-0 pointer-events-none group-hover:w-[var(--card-btn-size)] group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:w-[var(--card-btn-size)] group-focus-within:opacity-100 group-focus-within:pointer-events-auto';
 
+    // In a wide row the flag and the star keep their place while hidden, so the dates stay in line
+    const slotReveal = `w-[var(--card-btn-size)] transition-opacity ${showQuickMove ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`;
+
     const flagButton = (
         <CustomTooltip content={flagTooltip}>
             <button
@@ -505,12 +506,12 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     ? flagCountBtn
                     : flagCount > 0
                         ? `${iconBtnBase} text-orange-500 hover:text-orange-600 hover:bg-orange-500/10`
-                        : `hidden lg:inline-flex ${desktopHoverBtnCore} text-muted hover:text-orange-500 hover:bg-primary/8 ${desktopHoverReveal}`
+                        : `hidden lg:inline-flex ${desktopHoverBtnCore} text-muted hover:text-orange-500 hover:bg-primary/8 ${wide ? slotReveal : desktopHoverReveal}`
                 }
             >
                 {manyFlags ? (
-                    <span className={flagCountChip}>
-                        <AlertTriangle size={12} strokeWidth={2.5} />
+                    <span className={`${flagCountChip} ${wide ? 'w-4.5 justify-center px-0!' : ''}`}>
+                        {!wide && <AlertTriangle size={12} strokeWidth={2.5} />}
                         {flagCount}
                     </span>
                 ) : (
@@ -531,7 +532,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 onPointerDown={e => e.stopPropagation()}
                 className={enrollment.is_priority
                     ? `${iconBtnBase} text-warning hover:bg-warning/10`
-                    : `${iconBtnCore} text-muted hover:text-warning hover:bg-primary/8 w-8 ${
+                    : `${iconBtnCore} text-muted hover:text-warning hover:bg-primary/8 w-8 ${wide ? 'lg:w-[var(--card-btn-size)] lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100' :
                         showQuickMove
                             ? 'lg:w-[var(--card-btn-size)] lg:opacity-100 lg:pointer-events-auto'
                             : 'lg:w-0 lg:overflow-hidden lg:opacity-0 lg:pointer-events-none lg:group-hover:w-[var(--card-btn-size)] lg:group-hover:opacity-100 lg:group-hover:pointer-events-auto lg:group-focus-within:w-[var(--card-btn-size)] lg:group-focus-within:opacity-100 lg:group-focus-within:pointer-events-auto'
@@ -575,6 +576,9 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     const showCompletedCount = completedCourses.some(c => status !== 'completed' || c.id !== enrollment.course_id);
     const hasEmail = Boolean(enrollment.students?.email?.trim());
     const courseLabel = getCoursePill(enrollment);
+    const courseName = enrollment.courses?.name || 'Unknown';
+    // Keeps the phone numbers of a wide column in line when WhatsApp or the email is missing
+    const emptySlot = wide && <span aria-hidden className="card-contact-btn w-[var(--card-btn-size)] shrink-0" />;
     const completedCount = showCompletedCount && (
         <button
             type="button"
@@ -587,10 +591,28 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             {completedCourses.length}
         </button>
     );
+    // Place in the queue, or the time left to answer (an expired invitation invites again in one click)
+    const placeOrTimer = status === 'requested' && queuePosition !== undefined ? (
+        <span
+            title={queueDetail ? `Position in queue: ${queueDetail}` : 'Position in queue for this course'}
+            className="card-queue shrink-0 text-[11px] leading-4 font-semibold tabular-nums text-violet-700 dark:text-violet-300"
+        >
+            #{queuePosition}
+        </span>
+    ) : status === 'invited' && enrollment.invited_at ? (
+        <InviteExpiryBadge
+            enrollmentId={enrollment.id}
+            status={status}
+            fullName={fullName}
+            invitedAt={enrollment.invited_at}
+            responseDays={enrollment.response_days}
+            onMoveStatus={isOverlay ? undefined : onMoveStatus}
+        />
+    ) : null;
     // Stage date — the most relevant date for the current status; all dates in the tooltip
     const dateLabel = (
         <CustomTooltip content={dateTooltip}>
-            <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0 flex items-center gap-1">
+            <span className={`card-info text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0 text-right ${wide ? 'min-w-11' : 'ml-auto pl-1 @max-[176px]:pl-0 @max-[176px]:text-[10px]'}`}>
                 {stageDate}
             </span>
         </CustomTooltip>
@@ -605,27 +627,20 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             // A group, not a button: the card holds buttons of its own, and the avatar selects it
             role="group"
             aria-label={fullName}
-            className={`group relative enrollment-card ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-1.5 px-2.5 ${wide ? 'py-1.5' : 'py-2'} rounded-xl border ${
-                isOverlay
-                    ? 'cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu'
-                    : isMobile
-                        ? ''
-                        : 'cursor-grab'
-            } ${isSelected
-                ? 'border-brand-500 bg-brand-50/80 dark:bg-brand-500/10 shadow-md ring-1 ring-brand-500'
-                : isDragging
-                    ? 'border-border-subtle bg-surface/50'
-                    : manyFlags
-                        ? 'border-red-500/70 bg-red-50 dark:bg-red-500/10 hover:shadow-card hover:border-red-500'
-                        : 'border-border-subtle bg-surface dark:bg-surface-elevated/70 shadow-2xs hover:shadow-card-hover hover:border-brand-500/40'
-            } ${manyFlags ? 'inset-shadow-[4px_0_0_var(--color-red-500)]' : ''} ${isOverlay ? '' : 'card-transition'} ${isOverlay || isDragging || !playDropIn ? '' : 'animate-card-drop-in'}`}
+            className={`group relative enrollment-card ${virtualized ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-1 px-2.5 xl:px-3 ${wide ? 'py-1.5' : 'py-2'} border-b border-border-subtle ${isMobile ? '' : 'cursor-grab'} ${isSelected
+                ? 'bg-brand-500/10 inset-shadow-[3px_0_0_var(--color-brand-500)]'
+                : manyFlags
+                    ? 'bg-red-50 dark:bg-red-500/10 inset-shadow-[3px_0_0_var(--color-red-500)]'
+                    : 'bg-surface hover:bg-surface-elevated'
+            } card-transition ${isDragging || !playDropIn ? '' : 'animate-card-drop-in'}`}
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             onClick={handleClick}
         >
-            {/* Top block: Left rail (Avatar + queue/timer) & Right column (Name/Actions, Course+Badges, Contacts+Date) */}
-            <div className="card-top flex items-start gap-2.5 min-w-0">
-                <div className={`card-rail w-9 shrink-0 flex flex-col items-center ${wide ? 'gap-0.5' : 'gap-1'}`}>
+            {/* Everything has its place, so rows line up down the column. Wide: name … place, date, flag, star
+                over course … phone, WhatsApp, email. Narrow: name, course, contacts … date. */}
+            <div className={`card-top flex gap-2.5 min-w-0 ${wide ? 'items-center' : 'items-start'}`}>
+                <div className="card-rail w-8 shrink-0 flex flex-col items-center gap-1">
                     {/* Avatar — initials, doubles as the selection checkbox */}
                     <button
                         type="button"
@@ -637,7 +652,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                             select(e);
                         }}
                         onPointerDown={e => e.stopPropagation()}
-                        className={`card-avatar relative ${wide ? 'w-8 h-7.5 text-xs' : 'w-9 h-9 text-[13px]'} rounded-lg flex items-center justify-center shrink-0 font-extrabold select-none transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                        className={`card-avatar relative w-8 h-8 text-xs rounded-lg flex items-center justify-center shrink-0 font-extrabold select-none transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 ${
                             isSelected ? 'bg-brand-500 text-white border border-brand-500' : cfg.pillBg
                         }`}
                     >
@@ -651,33 +666,13 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         )}
                     </button>
 
-                    {/* Queue position sits cleanly below the avatar so it never covers initials or crowds row text */}
-                    {status === 'requested' && queuePosition !== undefined && (
-                        <span
-                            title={queueDetail ? `Position in queue: ${queueDetail}` : 'Position in queue for this course'}
-                            className="card-queue inline-flex items-center justify-center h-4 min-w-[24px] max-w-full px-1 rounded-md text-[10px] leading-none font-bold font-mono tabular-nums border border-violet-500/20 bg-violet-100 text-violet-700 dark:bg-violet-500/20 dark:text-violet-300"
-                        >
-                            #{queuePosition}
-                        </span>
-                    )}
-
-                    {/* Invitation timer; an expired one invites the person again in one click */}
-                    {status === 'invited' && enrollment.invited_at && (
-                        <InviteExpiryBadge
-                            enrollmentId={enrollment.id}
-                            status={status}
-                            fullName={fullName}
-                            invitedAt={enrollment.invited_at}
-                            responseDays={enrollment.response_days}
-                            onMoveStatus={isOverlay ? undefined : onMoveStatus}
-                        />
-                    )}
+                    {!wide && placeOrTimer}
                 </div>
 
-                {/* A size container: in narrow 4-column boards the contact row drops decorative icons so phone + date stay on one line */}
+                {/* A size container: four columns on a small laptop tighten the contact row so phone + date stay on one line */}
                 <div className="flex-1 min-w-0 @container">
                     {/* Row 1: Name & in-flow actions (locked height so hover never overlaps Row 2 or shifts vertically) */}
-                    <div className="card-row-top flex items-center gap-1 min-h-6 lg:min-h-[var(--card-btn-size)] min-w-0">
+                    <div className="card-row-top flex items-center gap-1 h-5 min-w-0">
                         <div className="min-w-0 flex-1 flex items-center">
                             {onShowDetail && !isOverlay ? (
                                 <button
@@ -698,14 +693,8 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                             {wide && completedCount && <span className="ml-1.5 inline-flex shrink-0">{completedCount}</span>}
                         </div>
 
-                        {wide && dateLabel}
-
                         <div
-                            className={`card-actions-col flex items-center shrink-0 h-8 lg:h-[var(--card-btn-size)] rounded-lg ring-1 ring-inset transition-colors -my-1 lg:my-0 ${
-                                showQuickMove
-                                    ? 'ring-transparent lg:bg-surface-elevated/95 lg:ring-border-subtle/80 lg:px-0.5 lg:shadow-2xs'
-                                    : 'ring-transparent lg:group-hover:bg-surface-elevated/95 lg:group-hover:ring-border-subtle/80 lg:group-hover:px-0.5 lg:group-hover:shadow-2xs lg:group-focus-within:bg-surface-elevated/95 lg:group-focus-within:ring-border-subtle/80 lg:group-focus-within:px-0.5 lg:group-focus-within:shadow-2xs'
-                            }`}
+                            className={`card-actions-col flex items-center shrink-0 h-8 lg:h-[var(--card-btn-size)] -my-2`}
                         >
                             {onMoveStatus && nextStep && (
                                 <CustomTooltip content={nextStep.label}>
@@ -754,6 +743,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                 </CustomTooltip>
                             )}
 
+                            {wide && <span className="flex items-center gap-2 pl-1.5 lg:group-hover:pl-1">{placeOrTimer}{dateLabel}</span>}
                             {flagButton}
                             {starButton}
 
@@ -775,14 +765,19 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     </div>
 
                     {/* Row 2: Course (coloured text), schedule & uniform inline status pills (wraps cleanly, never covered by Row 1 actions) */}
-                    <div className={wide ? 'mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0' : 'contents'}>
-                        <div className={`card-meta ${wide ? 'grow' : 'mt-0.5'} flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0`}>
-                            {/* Up to two lines: a long course name still shows its language */}
+                    <div className={wide ? 'card-row-bottom flex items-center gap-3 h-5 min-w-0' : 'contents'}>
+                        <div className={`card-meta flex items-center gap-x-1.5 min-w-0 ${wide ? 'flex-1' : 'flex-wrap gap-y-0.5 min-h-5'}`}>
+                            {/* A long course name still shows its language: on two lines, or cut before it */}
                             <span
                                 title={courseLabel}
-                                className={`card-course min-w-0 line-clamp-2 break-words text-xs font-medium leading-snug text-primary/75`}
+                                className={`card-course min-w-0 text-primary/75 ${wide ? 'flex text-[13px]' : 'line-clamp-2 break-words text-xs leading-snug'}`}
                             >
-                                {courseLabel}
+                                {wide ? (
+                                    <>
+                                        <span className="truncate">{courseName}</span>
+                                        <span className="shrink-0 whitespace-pre">{courseLabel.slice(courseName.length)}</span>
+                                    </>
+                                ) : courseLabel}
                             </span>
                             {scheduleTooltip && (
                                 <CustomTooltip content={scheduleTooltip}>
@@ -813,7 +808,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                         </div>
 
                         {/* Row 3: Contacts & stage date; in a wide card they close row 2 and the date is next to the name */}
-                        <div className={`card-contact ${wide ? '' : 'mt-1 lg:mt-0.5'} flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs min-w-0`}>
+                        <div className={`card-contact flex items-center text-xs min-w-0 ${wide ? 'shrink-0' : 'flex-wrap min-h-5'}`}>
                             {enrollment.students?.phone && (() => {
                                 const rawPhone = enrollment.students.phone;
                                 const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
@@ -859,18 +854,17 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                                 }}
                                                 onPointerDown={e => e.stopPropagation()}
                                                 onTouchStart={e => e.stopPropagation()}
-                                                className={`card-phone hit-area flex items-center gap-1 min-w-0 h-5 font-medium tabular-nums hover:underline transition-colors mr-0.5 @max-2xs:mr-0 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
+                                                className={`card-phone hit-area min-w-0 leading-5 truncate font-medium tabular-nums hover:underline transition-colors ${wide ? 'text-[13px]' : 'mr-0.5 @max-[176px]:mr-0 @max-[176px]:tracking-tight'} ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
                                                 title={copiesContact ? 'Click to copy the number' : 'Click to call'}
                                             >
-                                                <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                                <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
+                                                <span aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
                                             </a>
                                         ) : (
-                                            <span className="card-phone flex items-center gap-1 min-w-0 h-5 tabular-nums text-primary mr-0.5 @max-2xs:mr-0" title={rawPhone}>
-                                                <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                                <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
+                                            <span className={`card-phone min-w-0 leading-5 truncate tabular-nums text-primary ${wide ? 'text-[13px]' : 'mr-0.5 @max-[176px]:mr-0 @max-[176px]:tracking-tight'}`} title={rawPhone}>
+                                                {formatPhoneDisplay(rawPhone)}
                                             </span>
                                         )}
+                                        {!baseWaUrl && emptySlot}
                                         {baseWaUrl && (
                                             <CustomTooltip content={hasWaTemplate ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
                                                 <a
@@ -891,6 +885,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                 );
                             })()}
 
+                            {!enrollment.students?.email && emptySlot}
                             {enrollment.students?.email && (
                                 <CustomTooltip content={emailCopied ? 'Copied!' : copiesContact ? `${enrollment.students.email} (click to copy)` : enrollment.students.email}>
                                     <a
@@ -918,17 +913,17 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                 </div>
             </div>
 
-            {/* Full-width Note strip (3 lines in comfortable, 1 crisp line in compact; hover shows full text) */}
+            {/* Note: up to 3 lines (1 in compact) under the name; hover shows full text */}
             {enrollment.notes && !isEditingNote && (
                 <CustomTooltip content={<><span className="whitespace-pre-wrap">{enrollment.notes}</span>{'\n'}<span className="text-xs text-primary/50">Click to edit</span></>}>
                     <button
                         type="button"
                         onClick={handleStartEditNote}
                         onPointerDown={e => e.stopPropagation()}
-                        className="card-note group/note w-full flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/18 text-xs leading-snug text-status-requested transition-colors text-left cursor-pointer min-w-0"
+                        className="card-note group/note ml-[42px] flex items-start gap-1.5 text-xs leading-[17px] text-status-requested hover:text-primary transition-colors text-left cursor-pointer min-w-0"
                     >
-                        <Pencil size={11} className="shrink-0 mt-[2.5px] opacity-80 group-hover/note:opacity-100 text-status-requested" />
-                        <span className="card-note-text min-w-0 flex-1 line-clamp-3 break-words">{enrollment.notes}</span>
+                        <Pencil size={11} className="shrink-0 mt-[3px] opacity-80 group-hover/note:opacity-100" />
+                        <span className="card-note-text min-w-0 flex-1 line-clamp-3 break-words text-pretty">{enrollment.notes}</span>
                     </button>
                 </CustomTooltip>
             )}

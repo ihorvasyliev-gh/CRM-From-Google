@@ -74,17 +74,13 @@ describe('StatusColumn: Shift+click', () => {
     });
 });
 
-describe('StatusColumn: a wide column', () => {
-    it('puts cards two in a row, in reading order', () => {
-        const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(820);
-        const { selectMany, card } = setup();
-        const list = card(1).closest('.status-column-cards')!;
-        expect(list).toHaveClass('grid', 'grid-cols-2');
-
-        fireEvent.click(card(2));
-        fireEvent.click(card(4), { shiftKey: true });
-        expect(selectMany).toHaveBeenCalledWith(['e-2', 'e-3', 'e-4']);
-        width.mockRestore();
+describe('StatusColumn: row layout', () => {
+    it.each([[276, false], [360, false], [500, true]])('a %ipx column puts contacts next to the course: %s', (width, wide) => {
+        const offsetWidth = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(width);
+        const { card } = setup();
+        const row = card(1).closest('.enrollment-card')!;
+        expect(row.querySelector('.card-row-bottom') !== null).toBe(wide);
+        offsetWidth.mockRestore();
     });
 });
 

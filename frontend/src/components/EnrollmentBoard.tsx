@@ -78,7 +78,7 @@ function BoardSkeleton() {
             {PIPELINE_STATUSES.map(status => (
                 <div
                     key={status}
-                    className="w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:flex-1 xl:min-w-0 xl:w-auto xl:shrink flex flex-col rounded-2xl bg-surface-elevated dark:bg-surface border border-border-subtle overflow-hidden"
+                    className="w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:flex-1 xl:min-w-0 xl:w-auto xl:shrink flex flex-col rounded-2xl bg-surface border border-border-subtle overflow-hidden"
                 >
                     <div className={`h-[73px] shrink-0 px-3 py-2.5 border-b border-border-subtle bg-linear-to-b ${STATUS_CONFIG[status].wash} to-transparent`}>
                         <span className="flex items-center gap-1.5 h-6 text-sm font-semibold text-primary">
@@ -86,14 +86,14 @@ function BoardSkeleton() {
                             {STATUS_CONFIG[status].label}
                         </span>
                     </div>
-                    <div className="p-2 space-y-2 animate-pulse">
-                        {Array.from({ length: 4 }, (_, i) => (
-                            <div key={i} className="flex gap-2.5 p-2.5 h-24 rounded-xl bg-surface dark:bg-surface-elevated/70 border border-border-subtle">
-                                <div className="w-9 h-9 rounded-lg bg-primary/8 shrink-0" />
+                    <div className="animate-pulse">
+                        {Array.from({ length: 6 }, (_, i) => (
+                            <div key={i} className="flex gap-2.5 px-3 py-2 h-[77px] border-b border-border-subtle">
+                                <div className="w-8 h-8 rounded-lg bg-primary/8 shrink-0" />
                                 <div className="flex-1 space-y-2.5 pt-1">
-                                    <div className="h-3 w-2/3 rounded-sm bg-primary/8" />
-                                    <div className="h-2.5 w-full rounded-sm bg-primary/8" />
-                                    <div className="h-2.5 w-1/2 rounded-sm bg-primary/8" />
+                                    <div className="h-3 w-1/2 rounded-sm bg-primary/8" />
+                                    <div className="h-2.5 w-2/3 rounded-sm bg-primary/8" />
+                                    <div className="h-2.5 w-1/3 rounded-sm bg-primary/8" />
                                 </div>
                             </div>
                         ))}
@@ -865,14 +865,6 @@ export default function EnrollmentBoard({
     const boardContainerRef = useRef<HTMLDivElement | null>(null);
     // The columns are there only while something matches: listeners on them follow that
     const hasCards = filteredEnrollments.length > 0;
-    // A stage nobody is in, whatever the filters: its column leaves its width to the others.
-    // Not decided by the filters, so the columns stay put while someone clicks through courses.
-    const emptyStages = useMemo(() => {
-        const empty = new Set<EnrollmentStatus>(PIPELINE_STATUSES);
-        if (!enrollmentsHook.complete) return new Set<EnrollmentStatus>();
-        for (const e of enrollments) empty.delete(e.status as EnrollmentStatus);
-        return empty.size < PIPELINE_STATUSES.length ? empty : new Set<EnrollmentStatus>();
-    }, [enrollments, enrollmentsHook.complete]);
     // The first load: nothing is known yet, which is not "No enrollments found"
     const firstLoad = enrollments.length === 0 && !enrollmentsHook.complete;
 
@@ -1125,9 +1117,7 @@ export default function EnrollmentBoard({
                                     className={`relative min-h-0 flex flex-col snap-center md:snap-align-none ${
                                         isCollapsed
                                             ? 'w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:w-11'
-                                            : `w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 ${
-                                                emptyStages.has(status) ? 'xl:w-[180px]' : 'xl:flex-1 xl:min-w-0 xl:w-auto xl:shrink'
-                                            }`
+                                            : 'w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:flex-1 xl:min-w-0 xl:w-auto xl:shrink'
                                     }`}
                                 >
                                     <span

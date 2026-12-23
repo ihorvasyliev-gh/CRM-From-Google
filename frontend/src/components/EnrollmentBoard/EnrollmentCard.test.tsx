@@ -378,7 +378,7 @@ describe('EnrollmentCard Component', () => {
             expect(button.querySelector('.bg-red-600')).not.toBeNull();
         });
         const card = screen.getByRole('group', { name: 'John Doe' });
-        expect(card.className).toContain('border-red-500/70');
+        expect(card.className).toContain('bg-red-50');
         expect(card.className).toContain('inset-shadow-');
 
         fireEvent.click(screen.getByRole('button', { name: 'More actions for John Doe' }));
@@ -495,7 +495,7 @@ describe('EnrollmentCard Component', () => {
         expect(mockOnMoveStatus).toHaveBeenCalledWith('enrollment-1', 'confirmed', 'confirmed');
     });
 
-    it('puts contacts next to the course and the date next to the name in a wide card', () => {
+    it('puts contacts next to the course, and the place in the queue and the date next to the name in a wide row', () => {
         const props = { ...defaultProps, completedCourses: [{ id: 'c1', name: 'Safe Pass' }] };
         const { container, rerender } = render(<EnrollmentCard {...props} />);
         const row = (cls: string) => container.querySelector(cls) as HTMLElement;
@@ -506,13 +506,13 @@ describe('EnrollmentCard Component', () => {
         expect(row('.card-row-top')).toContainElement(screen.getByTitle(/Completed 1 course/));
         expect(row('.card-meta').parentElement).toContainElement(row('.card-contact'));
         // Nothing is left out
-        expect(screen.getByText('First Aid Course (English)')).toBeInTheDocument();
+        expect(row('.card-course')).toHaveTextContent('First Aid Course (English)');
         expect(screen.getByText('087 123 4567')).toBeInTheDocument();
-        expect(screen.getByText('#3')).toBeInTheDocument();
+        expect(row('.card-row-top')).toContainElement(screen.getByText('#3'));
         expect(screen.getByText('Needs morning session')).toBeInTheDocument();
     });
 
-    it('keeps actions in-flow, places queue badge below the avatar, and renders notes full-width without single-line truncation', () => {
+    it('keeps actions in-flow, places queue badge below the avatar, and renders notes under the name without single-line truncation', () => {
         const { container } = render(
             <EnrollmentCard
                 {...defaultProps}
@@ -538,7 +538,7 @@ describe('EnrollmentCard Component', () => {
         expect(screen.getAllByRole('button', { name: 'Flag student' })).toHaveLength(1);
         expect(screen.getAllByRole('button', { name: 'Mark as priority' })).toHaveLength(1);
 
-        // Note is a full-width direct child of the card and wraps across multiple lines instead of single-line truncate
+        // Note is a direct child of the card and wraps across multiple lines instead of single-line truncate
         const noteBtn = container.querySelector('.card-note') as HTMLElement;
         expect(noteBtn).not.toBeNull();
         expect(noteBtn.parentElement).toBe(card);
