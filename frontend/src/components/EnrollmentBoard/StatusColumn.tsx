@@ -13,7 +13,7 @@ import Menu, { type MenuItem } from '../ui/Menu';
 import { useCardsAnimation } from '../../hooks/useListAnimation';
 import { useIsCompactDensity } from '../../hooks/useDensity';
 import { safeMeasureElement } from '../../hooks/usePageVirtualizer';
-import { todayISO } from '../../lib/dateUtils';
+import { daysBetween, todayISO } from '../../lib/dateUtils';
 import { normalizeEmail } from '../../lib/emailOptOut';
 import type { InviteFilter } from '../../lib/inviteDeadline';
 import type { SortOrder } from './boardSort';
@@ -29,6 +29,23 @@ const ANIMATED_CARDS_MAX = 24;
 const VIRTUALIZE_THRESHOLD = 24;
 const EMPTY_OPTED_OUT: ReadonlySet<string> = new Set();
 
+/** Second line of a column heading while it has no counters of its own to show */
+const STAGE_CAPTION: Record<string, string> = {
+    requested: 'Waiting for an invitation',
+    invited: 'Waiting for an answer',
+    confirmed: 'Ready for training',
+    completed: 'Finished the course',
+};
+
+/** A labelled control at the end of the heading's second line */
+const lineBtn = 'hit-area inline-flex items-center gap-1 h-6 px-1.5 rounded-md text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer';
+const lineBtnTone = (on: boolean) => (on
+    ? 'bg-brand-500/15 text-brand-600 dark:text-brand-400'
+    : 'text-muted hover:text-primary hover:bg-primary/8');
+
+/** From this column width on, a row fits course and contacts on one line: two lines instead of three */
+const WIDE_ROWS_MIN_WIDTH = 460;
+
 type VirtualRow =
     | { kind: 'header'; key: string; group: ColumnGroup }
     | { kind: 'card'; key: string; enrollment: EnrollmentRow };
@@ -40,6 +57,7 @@ type VirtualRow =
 function StatusColumnVirtualList({
     status,
     virtualRows,
+    wide,
     scrollContainerRef,
     renderGroupHeader,
     renderCard,
@@ -47,6 +65,7 @@ function StatusColumnVirtualList({
 }: {
     status: string;
     virtualRows: VirtualRow[];
+    wide: boolean;
     scrollContainerRef: React.RefObject<HTMLDivElement | null>;
     renderGroupHeader: (group: ColumnGroup) => React.ReactNode;
     renderCard: (enrollment: EnrollmentRow) => React.ReactNode;
@@ -58,17 +77,16 @@ function StatusColumnVirtualList({
     const rowVirtualizer = useVirtualizer({
         count: virtualRows.length,
         getScrollElement: () => scrollContainerRef.current,
-        estimateSize: (index) => (virtualRows[index]?.kind === 'header' ? (isCompact ? 28 : 34) : (isCompact ? 68 : 96)),
+        estimateSize: (index) => (virtualRows[index]?.kind === 'header' ? 32 : (wide ? 53 : 77) - (isCompact ? 6 : 0)),
         getItemKey: (index) => virtualRows[index]?.key ?? index,
         measureElement: safeMeasureElement,
         overscan: 4,
-        gap: isCompact ? 4 : 8,
     });
 
-    // Re-measure cached item heights whenever comfortable/compact density changes
+    // Re-measure cached item heights whenever the density or the row layout changes
     useEffect(() => {
         rowVirtualizer.measure();
-    }, [isCompact, rowVirtualizer]);
+    }, [isCompact, wide, rowVirtualizer]);
 
     const vItems = rowVirtualizer.getVirtualItems();
     if (vItems.length === 0) {
@@ -323,6 +341,20 @@ const StatusColumn = function StatusColumn({
     useLayoutEffect(() => {
         if (refiltered) setCardsFilters(filters);
     }, [refiltered, filters]);
+    const [wide, setWide] = useState(false);
+    useLayoutEffect(() => {
+        const node = scrollContainerRef.current;
+        if (!node || collapsed) return;
+        const measure = () => {
+            // 0 while the board's tab is hidden: the layout stays as it was
+            if (node.offsetWidth > 0) setWide(node.offsetWidth >= WIDE_ROWS_MIN_WIDTH);
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, [collapsed]);
     const cardsRef = useCallback((node: HTMLDivElement | null) => {
         scrollContainerRef.current = node;
         animateCards(node);
@@ -428,17 +460,16 @@ const StatusColumn = function StatusColumn({
                 ref={setNodeRef}
                 role="region"
                 aria-label={`${cfg.label} column (collapsed)`}
-                className={`flex-1 min-h-0 w-11 flex flex-col items-center bg-surface rounded-2xl shadow-card border border-border-subtle overflow-hidden transition-all duration-200 ${
+                className={`flex-1 min-h-0 w-11 flex flex-col items-center bg-surface-elevated dark:bg-surface rounded-2xl border border-border-subtle overflow-hidden transition-all duration-200 ${
                     isOver ? 'ring-2 ring-brand-500 bg-brand-50/50 dark:bg-brand-500/10 scale-[1.01]' : ''
                 }`}
             >
-                <div className={`h-[3px] w-full bg-linear-to-r ${cfg.gradient} shrink-0`} />
                 <button
                     type="button"
                     onClick={() => onToggleCollapse?.(status as EnrollmentStatus)}
                     aria-label={`Expand ${cfg.label} column (${items.length})`}
                     title={`Expand ${cfg.label} (${items.length})`}
-                    className="flex-1 w-full flex flex-col items-center py-3 gap-2.5 text-muted hover:text-primary hover:bg-surface-elevated/60 transition-colors cursor-pointer"
+                    className={`flex-1 w-full flex flex-col items-center py-3 gap-2.5 text-muted hover:text-primary hover:bg-primary/5 bg-linear-to-b ${cfg.wash} to-transparent to-40% transition-colors cursor-pointer`}
                 >
                     <ChevronRight size={14} className="shrink-0" />
                     <span className={`${cfg.color} flex items-center shrink-0`}>{cfg.icon}</span>
@@ -459,6 +490,10 @@ const StatusColumn = function StatusColumn({
         );
     }
 
+    const hasCounters = uniquePerCourse < items.length
+        || (status === 'requested' && (priorityCount > 0 || priorityOnly))
+        || (status === 'invited' && !!onToggleInviteFilter && (expiredCount > 0 || dueSoonCount > 0 || inviteFilter === 'expired' || inviteFilter === 'soon'))
+        || (status === 'confirmed' && !!cohortCapacity);
     const canPickTopN = status === 'requested' && items.length > 0 && !!(onSelectTopN || selectMany);
 
     const renderCard = (enrollment: EnrollmentRow) => {
@@ -490,6 +525,7 @@ const StatusColumn = function StatusColumn({
                 session={sessionForEnrollment(enrollment, sessions)}
                 dropIn={!refiltered && !virtualized}
                 virtualized={virtualized}
+                wide={wide}
             />
         );
     };
@@ -505,14 +541,14 @@ const StatusColumn = function StatusColumn({
         const firstCourseName = group.items[0]?.courses?.name || 'Course';
         const singleCourse = Boolean(firstCourseId && group.items.every(e => e.course_id === firstCourseId));
 
-        let remindedBadge: string | null = null;
+        let remindedBadge: { days: string; title: string } | null = null;
         if (status === 'confirmed' && group.kind === 'date' && group.date && singleCourse && firstCourseId) {
             const key = `${firstCourseId}|${group.date}`;
             const sent1d = remindedDayBeforeKeys?.has(key);
             const sent7d = remindedWeekKeys?.has(key);
-            if (sent1d && sent7d) remindedBadge = 'Reminded (7d & 1d)';
-            else if (sent1d) remindedBadge = 'Reminded (1d)';
-            else if (sent7d) remindedBadge = 'Reminded (7d)';
+            if (sent1d && sent7d) remindedBadge = { days: '7d + 1d', title: '7-day and day-before reminders sent' };
+            else if (sent1d) remindedBadge = { days: '1d', title: 'Day-before reminder sent' };
+            else if (sent7d) remindedBadge = { days: '7d', title: '7-day reminder sent' };
         }
 
         const hasCohortMenu = Boolean(
@@ -562,12 +598,8 @@ const StatusColumn = function StatusColumn({
         return (
             <div
                 data-testid={`date-group-${group.key}`}
-                className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold border ${
-                    group.kind === 'priority'
-                        ? 'bg-warning/10 border-warning/25 text-status-requested'
-                        : group.isPast
-                            ? 'bg-amber-500/10 border-amber-500/30 text-status-requested'
-                            : 'bg-surface-elevated/80 border-border-subtle/80 text-muted'
+                className={`flex items-center justify-between gap-1.5 h-8 pl-3 pr-2 bg-surface-elevated border-b border-border-subtle text-xs font-semibold ${
+                    group.kind === 'priority' || group.isPast ? 'text-status-requested' : 'text-primary'
                 }`}
             >
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -576,23 +608,24 @@ const StatusColumn = function StatusColumn({
                     ) : group.isPast ? (
                         <AlertTriangle size={11} className="shrink-0" />
                     ) : (
-                        <Calendar size={11} className="shrink-0" />
+                        <Calendar size={12} className="shrink-0 text-muted" />
                     )}
-                    <span className="truncate">
-                        {group.isPast ? `Past · ${group.label}` : group.label}
+                    <span className="truncate" title={group.label}>
+                        {group.isPast ? `Past · ${group.label}` : nearDayLabel(group, today)}
                     </span>
-                    <span className={`font-mono text-[10px] px-1.5 py-px rounded-full ${
-                        isOverCap ? 'bg-red-500/15 text-status-rejected font-bold' : 'bg-background/70 text-primary'
+                    <span className={`text-[11px] tabular-nums px-1.5 py-px rounded-full shrink-0 ${
+                        isOverCap ? 'bg-red-500/15 text-status-rejected font-bold' : 'bg-primary/8 text-muted'
                     }`}>
                         {capText}
                     </span>
                     {remindedBadge && (
                         <span
-                            title="Attendance reminder marked as sent"
+                            title={remindedBadge.title}
                             className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-px rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0"
                         >
-                            <Check size={9} strokeWidth={3} />
-                            {remindedBadge}
+                            <BellRing size={10} aria-hidden="true" />
+                            <span className="sr-only">{remindedBadge.title}</span>
+                            <span aria-hidden="true">{remindedBadge.days}</span>
                         </span>
                     )}
                 </div>
@@ -603,18 +636,18 @@ const StatusColumn = function StatusColumn({
                             onClick={() => onEditSession(firstCourseId, firstCourseName, group.date!, group.maxCapacity)}
                             aria-label={`Edit schedule for ${group.label}`}
                             title="Edit time, venue & multi-day schedule"
-                            className="p-0.5 rounded-md text-muted hover:text-primary hover:bg-surface transition-colors cursor-pointer"
+                            className="hit-area p-1 rounded-md text-muted hover:text-primary hover:bg-primary/8 transition-colors cursor-pointer"
                         >
-                            <Pencil size={10} />
+                            <Pencil size={12} />
                         </button>
                     )}
                     {hasCohortMenu && (
                         <Menu
                             label={`Cohort actions for ${group.label}`}
                             items={buildCohortMenuItems}
-                            triggerClassName="p-0.5 rounded-md text-muted hover:text-primary hover:bg-surface transition-colors cursor-pointer"
+                            triggerClassName="hit-area p-1 rounded-md text-muted hover:text-primary hover:bg-primary/8 transition-colors cursor-pointer"
                         >
-                            <MoreHorizontal size={11} />
+                            <MoreHorizontal size={14} />
                         </Menu>
                     )}
                     <button
@@ -622,12 +655,12 @@ const StatusColumn = function StatusColumn({
                         onClick={() => selectAllInList(group.items)}
                         aria-label={`${groupAllSelected ? 'Deselect' : 'Select'} all ${group.items.length} in ${group.label}`}
                         title={`${groupAllSelected ? 'Deselect' : 'Select'} all ${group.items.length} in ${group.label}`}
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
                             groupAllSelected
                                 ? 'bg-brand-500 text-white'
                                 : groupSomeSelected
                                     ? 'bg-brand-500/20 text-brand-600 dark:text-brand-400'
-                                    : 'hover:bg-surface text-muted hover:text-primary'
+                                    : 'hover:bg-primary/8 text-muted hover:text-primary'
                         }`}
                     >
                         {groupAllSelected ? <Check size={10} strokeWidth={3} /> : null}
@@ -650,7 +683,7 @@ const StatusColumn = function StatusColumn({
             const visibleInGroup = group.items.slice(0, budget);
             budget -= visibleInGroup.length;
             nodes.push(
-                <div key={group.key} className="space-y-1.5">
+                <div key={group.key}>
                     {renderGroupHeader(group)}
                     {visibleInGroup.map(renderCard)}
                 </div>
@@ -665,6 +698,7 @@ const StatusColumn = function StatusColumn({
                 <StatusColumnVirtualList
                     status={status}
                     virtualRows={virtualRows}
+                    wide={wide}
                     scrollContainerRef={scrollContainerRef}
                     renderGroupHeader={renderGroupHeader}
                     renderCard={renderCard}
@@ -678,22 +712,74 @@ const StatusColumn = function StatusColumn({
     return (
         <div
             ref={setNodeRef}
-            className={`flex-1 min-h-0 flex flex-col bg-transparent md:bg-surface rounded-xl md:rounded-2xl shadow-none md:shadow-card border-0 md:border border-border-subtle overflow-hidden transition-colors duration-200 ${
+            className={`flex-1 min-h-0 flex flex-col bg-surface rounded-2xl border border-border-subtle overflow-hidden transition-colors duration-200 ${
                 isOver ? 'ring-2 ring-brand-500 bg-brand-50/50 dark:bg-brand-500/5' : ''
             }`}
         >
-            <div className={`sticky top-0 z-10 border-b ${cfg.border} bg-surface-elevated`}>
-                <div className={`h-[3px] w-full bg-linear-to-r ${cfg.gradient}`} />
-                <div className="status-column-header px-2 py-2 md:px-3.5 md:py-2.5">
-                    <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-wrap">
-                            <span className={`${cfg.color} flex items-center shrink-0 scale-90 md:scale-100`}>
+            {/* Two lines of a fixed height in every column, so the first cards line up across the board */}
+            <div className="relative z-10 shrink-0 border-b border-border-subtle bg-surface">
+                <div aria-hidden className={`pointer-events-none absolute inset-0 bg-linear-to-b ${cfg.wash} to-transparent`} />
+                <div className="status-column-header @container relative px-2.5 py-2 md:px-3 md:py-2.5">
+                    <div className="flex items-center justify-between gap-1 h-6">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={`${cfg.color} flex items-center shrink-0 @max-[230px]:hidden`}>
                                 {cfg.icon}
                             </span>
-                            <h3 className={`text-[13px] md:text-sm font-semibold ${cfg.color}`}>{cfg.label}</h3>
-                            <span className={`text-xs font-semibold px-1.5 py-0.5 md:px-2 md:py-0.5 rounded-full ${cfg.pillBg} shadow-xs tabular-nums`}>
-                                {items.length}
+                            <h3 className="text-sm font-semibold text-primary tracking-tight truncate">{cfg.label}</h3>
+                            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${cfg.pillBg} tabular-nums`}>
+                                {items.length.toLocaleString('en-IE')}
                             </span>
+                            {loadingOlder && (
+                                <span role="status" className="flex items-center text-muted" title="Loading older enrollments">
+                                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                                    <span className="sr-only">Loading older enrollments</span>
+                                </span>
+                            )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                            {items.length > 0 && (
+                                <CustomTooltip content={`Copy all ${items.length} ${cfg.label} emails`}>
+                                    <button
+                                        onClick={() => handleCopyEmails(items, cfg.label)}
+                                        aria-label={`Copy all ${cfg.label} emails`}
+                                        className="hit-area p-1.5 text-muted hover:text-primary hover:bg-primary/8 rounded-lg transition-colors"
+                                    >
+                                        <Copy size={14} />
+                                    </button>
+                                </CustomTooltip>
+                            )}
+                            {items.length > 0 && (
+                                <CustomTooltip content={allSelected ? `Deselect all ${items.length} in column` : `Select all ${items.length} in column`}>
+                                    <button
+                                        onClick={() => selectAllInList(items)}
+                                        aria-label={allSelected ? 'Deselect all in column' : 'Select all in column'}
+                                        className={`hit-area w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all ${allSelected
+                                            ? 'bg-brand-500 border-brand-500 text-white shadow-xs'
+                                            : someSelected
+                                                ? 'bg-brand-500/20 border-brand-500/50 text-brand-500'
+                                                : 'border-border-strong hover:border-brand-500/50'
+                                            }`}
+                                    >
+                                        {(allSelected || someSelected) && <Check size={12} strokeWidth={3} />}
+                                    </button>
+                                </CustomTooltip>
+                            )}
+                            {canCollapse && onToggleCollapse && (
+                                <CustomTooltip content={`Collapse ${cfg.label} column`}>
+                                    <button
+                                        type="button"
+                                        onClick={() => onToggleCollapse(status as EnrollmentStatus)}
+                                        aria-label={`Collapse ${cfg.label} column`}
+                                        className="hidden xl:inline-flex items-center justify-center p-1 text-muted hover:text-primary hover:bg-primary/8 rounded-lg transition-colors"
+                                    >
+                                        <ChevronLeft size={14} />
+                                    </button>
+                                </CustomTooltip>
+                            )}
+                        </div>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1 h-6">
+                        <div className="flex items-center gap-1.5 min-w-0">
                             {uniquePerCourse < items.length && (
                                 <span
                                     data-testid={`unique-count-${status}`}
@@ -703,13 +789,7 @@ const StatusColumn = function StatusColumn({
                                         : `${uniquePerCourse} unique course requests across ${items.length} cards (multi-language requests for the same course count once in Analytics & Reports)`}
                                 >
                                     <Users size={10} aria-hidden="true" className="shrink-0" />
-                                    {uniquePerCourse} {singleCourse ? (uniquePerCourse === 1 ? 'person' : 'people') : 'unique'}
-                                </span>
-                            )}
-                            {loadingOlder && (
-                                <span role="status" className="flex items-center text-muted" title="Loading older enrollments">
-                                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-                                    <span className="sr-only">Loading older enrollments</span>
+                                    {uniquePerCourse.toLocaleString('en-IE')} {singleCourse ? (uniquePerCourse === 1 ? 'person' : 'people') : 'unique'}
                                 </span>
                             )}
                             {status === 'requested' && (priorityCount > 0 || priorityOnly) && (
@@ -755,7 +835,7 @@ const StatusColumn = function StatusColumn({
                                     }`}
                                 >
                                     <Timer size={10} />
-                                    {expiredCount}
+                                    {expiredCount} expired
                                 </button>
                             )}
                             {status === 'invited' && (dueSoonCount > 0 || inviteFilter === 'soon') && onToggleInviteFilter && (
@@ -770,13 +850,13 @@ const StatusColumn = function StatusColumn({
                                             : 'bg-amber-500/15 text-status-requested hover:bg-amber-500/25'
                                     }`}
                                 >
-                                    {dueSoonCount} soon
+                                    {dueSoonCount} due soon
                                 </button>
                             )}
                             {status === 'confirmed' && cohortCapacity && (
                                 <span
                                     title={`${cohortCapacity.confirmed} confirmed of ${cohortCapacity.max} places`}
-                                    className={`text-[11px] font-bold font-mono px-1.5 py-0.5 rounded-full ${
+                                    className={`text-[11px] font-bold tabular-nums px-1.5 py-0.5 rounded-full ${
                                         cohortCapacity.confirmed > cohortCapacity.max
                                             ? 'bg-red-500/15 text-status-rejected'
                                             : cohortCapacity.confirmed === cohortCapacity.max
@@ -784,11 +864,12 @@ const StatusColumn = function StatusColumn({
                                                 : 'bg-success/15 text-status-confirmed'
                                     }`}
                                 >
-                                    {cohortCapacity.confirmed}/{cohortCapacity.max}
+                                    {cohortCapacity.confirmed}/{cohortCapacity.max} places
                                 </span>
                             )}
+                            {!hasCounters && <span className="text-xs text-muted truncate">{STAGE_CAPTION[status]}</span>}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center shrink-0">
                             {canPickTopN && (
                                 <div ref={topNRef} className="relative">
                                     <CustomTooltip content="Select first N in queue">
@@ -797,13 +878,10 @@ const StatusColumn = function StatusColumn({
                                             onClick={() => setTopNOpen(prev => !prev)}
                                             aria-label="Select top N in queue"
                                             aria-expanded={topNOpen}
-                                            className={`hit-area p-1.5 rounded-lg transition-colors ${
-                                                topNOpen
-                                                    ? 'bg-brand-500/15 text-brand-600 dark:text-brand-400'
-                                                    : 'text-muted hover:text-primary hover:bg-surface'
-                                            }`}
+                                            className={`${lineBtn} ${lineBtnTone(topNOpen)}`}
                                         >
                                             <ListChecks size={14} />
+                                            Top N
                                         </button>
                                     </CustomTooltip>
                                     {topNOpen && (
@@ -875,70 +953,27 @@ const StatusColumn = function StatusColumn({
                                         onClick={onToggleGroupCompleted}
                                         aria-pressed={groupCompletedByDate}
                                         aria-label={groupCompletedByDate ? 'Ungroup completed by date' : 'Group completed by date'}
-                                        className={`hit-area p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                            groupCompletedByDate
-                                                ? 'bg-brand-500/15 text-brand-600 dark:text-brand-400'
-                                                : 'text-muted hover:text-primary hover:bg-surface'
-                                        }`}
+                                        className={`${lineBtn} ${lineBtnTone(groupCompletedByDate)}`}
                                     >
-                                        <Calendar size={14} />
-                                    </button>
-                                </CustomTooltip>
-                            )}
-                            {items.length > 0 && (
-                                <CustomTooltip content={`Copy all ${items.length} ${cfg.label} emails`}>
-                                    <button
-                                        onClick={() => handleCopyEmails(items, cfg.label)}
-                                        aria-label={`Copy all ${cfg.label} emails`}
-                                        className="hit-area p-1.5 text-muted hover:text-primary hover:bg-surface rounded-lg transition-colors"
-                                    >
-                                        <Copy size={14} />
-                                    </button>
-                                </CustomTooltip>
-                            )}
-                            {items.length > 0 && (
-                                <CustomTooltip content={allSelected ? `Deselect all ${items.length} in column` : `Select all ${items.length} in column`}>
-                                    <button
-                                        onClick={() => selectAllInList(items)}
-                                        aria-label={allSelected ? 'Deselect all in column' : 'Select all in column'}
-                                        className={`hit-area w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all ${allSelected
-                                            ? 'bg-brand-500 border-brand-500 text-white shadow-xs'
-                                            : someSelected
-                                                ? 'bg-brand-500/20 border-brand-500/50 text-brand-500'
-                                                : 'border-border-strong hover:border-brand-500/50'
-                                            }`}
-                                    >
-                                        {(allSelected || someSelected) && <Check size={12} strokeWidth={3} />}
-                                    </button>
-                                </CustomTooltip>
-                            )}
-                            {canCollapse && onToggleCollapse && (
-                                <CustomTooltip content={`Collapse ${cfg.label} column`}>
-                                    <button
-                                        type="button"
-                                        onClick={() => onToggleCollapse(status as EnrollmentStatus)}
-                                        aria-label={`Collapse ${cfg.label} column`}
-                                        className="hidden xl:inline-flex items-center justify-center p-1 text-muted hover:text-primary hover:bg-surface rounded-lg transition-colors"
-                                    >
-                                        <ChevronLeft size={14} />
+                                        <Calendar size={13} />
+                                        By date
                                     </button>
                                 </CustomTooltip>
                             )}
                         </div>
                     </div>
-
                 </div>
             </div>
 
             <div className="flex-1 min-h-0 relative" style={{ minHeight: 0 }}>
                 <div
                     ref={cardsRef}
-                    className={`status-column-cards p-2 overflow-y-auto space-y-2 bg-transparent md:bg-surface overscroll-y-contain touch-pan-y ${hasSelection ? 'pb-24' : ''}`}
+                    className={`status-column-cards overflow-y-auto overscroll-y-contain touch-pan-y ${hasSelection ? 'pb-24' : ''}`}
                     style={{ height: '100%' }}
                     onScroll={handleScroll}
                 >
                     {items.length === 0 && (
-                        <div className={`flex flex-col items-center justify-center py-10 mx-1 mt-2 rounded-xl border-2 border-dashed transition-all duration-200 ${
+                        <div className={`flex flex-col items-center justify-center py-10 m-3 rounded-xl border-2 border-dashed transition-all duration-200 ${
                             isOver
                                 ? `${cfg.border} ${cfg.bg}`
                                 : 'border-border-strong/40'
@@ -964,12 +999,19 @@ const StatusColumn = function StatusColumn({
                     )}
                 </div>
                 {items.length > 0 && (
-                    <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-10 bg-linear-to-t from-background md:from-surface to-transparent rounded-b-xl md:rounded-b-2xl" />
+                    <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-10 bg-linear-to-t from-surface to-transparent" />
                 )}
             </div>
         </div>
     );
 };
+
+/** "Today" / "Tomorrow" (the date is on every card and in the tooltip), else the group's own label. */
+function nearDayLabel(group: ColumnGroup, today: string): string {
+    const away = group.date ? daysBetween(today, group.date) : -1;
+    if (!group.date || away < 0 || away > 1) return group.label;
+    return away === 0 ? 'Today' : 'Tomorrow';
+}
 
 export default memo(StatusColumn, (prev, next) => {
     if (prev.status !== next.status) return false;

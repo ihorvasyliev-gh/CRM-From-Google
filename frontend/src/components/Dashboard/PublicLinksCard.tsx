@@ -42,8 +42,8 @@ function LinkRow({ link }: { link: PublicLink }): JSX.Element {
     };
 
     return (
-        <li className="flex items-center gap-3 px-4 py-2.5">
-            <span className="flex items-center justify-center w-8 h-8 rounded-xl bg-brand-500/10 text-brand-600 dark:text-brand-400 shrink-0" aria-hidden>
+        <li className="flex items-center gap-2.5 px-4 sm:px-5 py-2">
+            <span className="flex items-center justify-center w-8 h-8 text-muted shrink-0" aria-hidden>
                 {link.icon}
             </span>
             <div className="min-w-0 flex-1">
@@ -83,16 +83,16 @@ export default function PublicLinksCard({ className = '' }: { className?: string
     const titleId = useId();
     return (
         <section aria-labelledby={titleId} className={`bg-surface rounded-2xl border border-border-subtle shadow-card overflow-hidden ${className}`}>
-            <div className="flex items-center gap-3 px-4 pt-3.5 pb-2.5 border-b border-border-subtle">
-                <span className="flex items-center justify-center w-8 h-8 rounded-xl bg-linear-to-br from-indigo-600 to-violet-700 text-white shrink-0" aria-hidden>
+            <div className="flex items-center gap-2.5 px-4 sm:px-5 pt-4 pb-3 border-b border-border-subtle">
+                <span className="flex items-center justify-center w-8 h-8 rounded-xl bg-brand-500/10 text-brand-600 dark:text-brand-400 shrink-0" aria-hidden>
                     <Globe size={16} />
                 </span>
                 <div className="min-w-0">
-                    <h2 id={titleId} className="text-sm font-bold text-primary">Links to share</h2>
+                    <h2 id={titleId} className="text-sm font-semibold text-primary tracking-tight">Links to share</h2>
                     <p className="text-xs text-muted">They open without signing in</p>
                 </div>
             </div>
-            <ul className="divide-y divide-border-subtle">
+            <ul className="py-1.5">
                 {links.map(link => <LinkRow key={link.key} link={link} />)}
             </ul>
         </section>

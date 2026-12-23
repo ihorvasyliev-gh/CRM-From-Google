@@ -238,9 +238,8 @@ textarea:focus-visible {
 
 .density-compact .enrollment-card {
     --card-btn-size: 1.25rem; /* 20px in Compact */
-    padding: 0.3rem 0.5rem !important;
-    gap: 0.25rem !important;
-    border-radius: 0.5rem !important;
+    padding-top: 0.1875rem !important;
+    padding-bottom: 0.1875rem !important;
 }
 
 .density-compact .enrollment-card .card-top {
@@ -259,16 +258,14 @@ textarea:focus-visible {
     border-radius: 0.375rem !important;
 }
 
-.density-compact .enrollment-card .card-queue,
 .density-compact .enrollment-card .card-timer {
     height: 0.875rem !important; /* 14px */
-    min-width: 1.25rem !important;
-    font-size: 0.5625rem !important; /* 9px */
-    padding: 0 0.2rem !important;
+    font-size: 0.625rem !important; /* 10px */
 }
 
-.density-compact .enrollment-card .card-row-top {
-    min-height: 1.25rem !important; /* 20px */
+.density-compact .enrollment-card .card-row-top,
+.density-compact .enrollment-card .card-row-bottom {
+    height: 1.125rem !important; /* 18px */
 }
 
 .density-compact .enrollment-card .card-title {
@@ -276,13 +273,13 @@ textarea:focus-visible {
     line-height: 1.15 !important;
 }
 
-.density-compact .enrollment-card .card-meta {
-    margin-top: 0.0625rem !important;
-    row-gap: 0.125rem !important;
+.density-compact .enrollment-card .card-meta,
+.density-compact .enrollment-card .card-contact {
+    min-height: 1.125rem !important;
 }
 
 .density-compact .enrollment-card .card-course {
-    font-size: 0.6875rem !important; /* 11px */
+    font-size: 0.75rem !important; /* 12px */
     line-height: 1.2 !important;
 }
 
@@ -300,18 +297,9 @@ textarea:focus-visible {
     line-height: 1 !important;
 }
 
-.density-compact .enrollment-card .card-contact {
-    margin-top: 0.125rem !important;
-    font-size: 0.6875rem !important; /* 11px */
-}
-
+.density-compact .enrollment-card .card-contact,
 .density-compact .enrollment-card .card-phone {
-    height: 1rem !important; /* 16px */
-}
-
-.density-compact .enrollment-card .card-contact-btn {
-    width: 1rem !important; /* 16px visual; .hit-area keeps >=24px target */
-    height: 1rem !important;
+    font-size: 0.75rem !important; /* 12px */
 }
 
 .density-compact .enrollment-card .card-info {
@@ -319,10 +307,8 @@ textarea:focus-visible {
 }
 
 .density-compact .enrollment-card .card-note {
-    padding: 0.1875rem 0.45rem !important;
+    margin-left: 2.25rem !important; /* under the name */
     font-size: 0.6875rem !important; /* 11px */
-    line-height: 1.25 !important;
-    border-radius: 0.375rem !important;
 }
 
 .density-compact .enrollment-card .card-note-text {
@@ -336,15 +322,7 @@ textarea:focus-visible {
 
 /* Status Column Container & Header */
 .density-compact .status-column-header {
-    padding: 0.3rem 0.55rem !important;
-}
-
-.density-compact .status-column-cards {
-    padding: 0.25rem !important;
-    gap: 0.25rem !important;
-}
-.density-compact .status-column-cards > * + * {
-    margin-top: 0.25rem !important;
+    padding: 0.3rem 0.75rem !important;
 }
 
 /* Tables (StudentList, OutcomesList, CourseList, Reports, etc.) */
@@ -399,7 +377,7 @@ textarea:focus-visible {
 @media (min-width: 1024px) {
     .cv-auto-card {
         content-visibility: auto;
-        contain-intrinsic-size: 0 120px;
+        contain-intrinsic-size: 0 77px;
     }
 }
 

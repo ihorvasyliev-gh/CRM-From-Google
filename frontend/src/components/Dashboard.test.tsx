@@ -206,9 +206,10 @@ describe('Dashboard Component - Interactive Feed & Needs Attention', () => {
     it('shows contextual KPI hints derived from enrollments', async () => {
         renderDashboard();
 
-        // Bob's request is 10 days old -> stale; Alice's cohort starts in 5 days
-        expect(await screen.findByText(/1 waiting over 7 days/i, {}, { timeout: 4000 })).toBeInTheDocument();
-        expect(screen.getByText(/1 starting within 7 days/i)).toBeInTheDocument();
+        // Alice's cohort starts in 5 days
+        expect(await screen.findByText(/1 starting within 7 days/i, {}, { timeout: 4000 })).toBeInTheDocument();
+        // Bob's request is 10 days old: how long people wait is not reported
+        expect(screen.queryByText(/waiting over/i)).not.toBeInTheDocument();
     });
 
     it('handles clicking KPI cards to navigate to enrollments with status filter', async () => {

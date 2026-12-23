@@ -118,7 +118,7 @@ function ActivityRow({
                             {group.studentName}
                         </button>
                         {group.isNew && (
-                            <span className="inline-flex items-center px-1 py-px rounded-sm text-xs font-bold bg-brand-500/10 text-brand-500 border border-brand-500/20 tracking-wider shrink-0 select-none">
+                            <span className="inline-flex items-center px-1.5 py-px rounded-full text-[10px] font-bold bg-brand-500/10 text-brand-600 dark:text-brand-400 shrink-0 select-none">
                                 NEW
                             </span>
                         )}
@@ -197,7 +197,7 @@ export default function DashboardActivityFeed({
     return (
         <DashboardCard
             title="Recent Activity"
-            subtitle={loading ? 'Loading…' : `Showing ${groupedActivity.length} of ${total} student updates`}
+            subtitle={loading ? 'Loading…' : `Showing ${groupedActivity.length} of ${total.toLocaleString('en-IE')} student updates`}
             icon={Activity}
             className={className}
             bodyClassName="flex flex-col"
@@ -260,7 +260,7 @@ export default function DashboardActivityFeed({
                                             isActive ? 'bg-black/10 dark:bg-white/15' : 'bg-border-subtle/70'
                                         }`}
                                     >
-                                        {count}
+                                        {count.toLocaleString('en-IE')}
                                     </span>
                                 </button>
                             );
@@ -333,7 +333,7 @@ export default function DashboardActivityFeed({
                                 onClick={onShowMore}
                                 className="w-full h-9 rounded-xl border border-dashed border-border-strong text-xs font-semibold text-muted hover:text-brand-500 hover:border-brand-500/40 hover:bg-brand-500/5 transition-colors cursor-pointer"
                             >
-                                Show more ({total - groupedActivity.length} remaining)
+                                Show more ({(total - groupedActivity.length).toLocaleString('en-IE')} remaining)
                             </button>
                         </div>
                     )}

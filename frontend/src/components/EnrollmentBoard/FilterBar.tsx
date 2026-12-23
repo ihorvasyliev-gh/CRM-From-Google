@@ -223,7 +223,7 @@ function Chip({ active, tone = 'brand', count, countTone, onClick, size = 'sm', 
         >
             {children}
             {count !== undefined && (
-                <span className={`text-xs px-1.5 rounded-full font-mono ${badgeCls}`}>
+                <span className={`text-[11px] px-1.5 py-px rounded-full tabular-nums ${badgeCls}`}>
                     {count}
                 </span>
             )}
@@ -373,7 +373,7 @@ function FilterBar({
     const hasCreatedRange = !!(dateFrom || dateTo);
     const hasCourseRange = !!(courseDateFrom || courseDateTo);
     const isFiltered = filteredCount < enrollmentCount;
-    const shownCount = countLoading ? `${enrollmentCount}+` : enrollmentCount;
+    const shownCount = `${enrollmentCount.toLocaleString('en-IE')}${countLoading ? '+' : ''}`;
     // Language chips only help when there is something to choose between (or one is already picked)
     const showLanguages = selectedCourse !== 'all' && (uniqueVariants.length > 1 || selectedVariant !== 'all');
     const datesTotal = courseDatesTotal ?? availableCourseDates.reduce((sum, d) => sum + d.count, 0);
@@ -699,10 +699,12 @@ function FilterBar({
                         </CustomTooltip>
                     )}
                     <span className="text-xs text-muted whitespace-nowrap" aria-live="polite">
-                        {isFiltered ? (
-                            <><span className="font-mono font-bold text-primary">{filteredCount}</span> of <span className="font-mono">{shownCount}</span></>
+                        {countLoading && enrollmentCount === 0 ? (
+                            'Loading…'
+                        ) : isFiltered ? (
+                            <><span className="tabular-nums font-bold text-primary">{filteredCount.toLocaleString('en-IE')}</span> of <span className="tabular-nums">{shownCount}</span></>
                         ) : (
-                            <><span className="font-mono font-bold text-primary">{shownCount}</span> total</>
+                            <><span className="tabular-nums font-bold text-primary">{shownCount}</span> total</>
                         )}
                     </span>
                     {activeFilters.length > 0 && (
@@ -719,9 +721,9 @@ function FilterBar({
                         onClick={() => setEnrollModalOpen(true)}
                         aria-label="Add enrollment"
                         data-add-enrollment
-                        className={buttonCls('primary', 'md', 'h-9 w-9 md:w-auto px-0 md:px-4 text-sm shrink-0')}
+                        className={buttonCls('primary', 'md', 'h-9 w-9 md:w-auto px-0! md:px-4! text-sm shrink-0')}
                     >
-                        <UserPlus size={16} />
+                        <UserPlus size={16} className="shrink-0" />
                         <span className="hidden md:inline">Add</span>
                     </button>
                 </CustomTooltip>

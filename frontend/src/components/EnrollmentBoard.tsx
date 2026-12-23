@@ -71,6 +71,39 @@ const MOUSE_SENSOR_OPTS = { activationConstraint: { distance: 5 } };
 const MEASURING_CONFIG = { droppable: { strategy: MeasuringStrategy.BeforeDragging } };
 const DROP_ANIMATION = { sideEffects: defaultDropAnimationSideEffects({ styles: { active: { opacity: '0.4' } } }) };
 
+/** Empty columns with card shapes, while the first enrollments load. */
+function BoardSkeleton() {
+    return (
+        <div role="status" aria-label="Loading enrollments" className="flex-1 min-h-0 flex overflow-hidden gap-2 md:gap-4 pb-2">
+            {PIPELINE_STATUSES.map(status => (
+                <div
+                    key={status}
+                    className="w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:flex-1 xl:min-w-0 xl:w-auto xl:shrink flex flex-col rounded-2xl bg-surface border border-border-subtle overflow-hidden"
+                >
+                    <div className={`h-[73px] shrink-0 px-3 py-2.5 border-b border-border-subtle bg-linear-to-b ${STATUS_CONFIG[status].wash} to-transparent`}>
+                        <span className="flex items-center gap-1.5 h-6 text-sm font-semibold text-primary">
+                            <span className={STATUS_CONFIG[status].color}>{STATUS_CONFIG[status].icon}</span>
+                            {STATUS_CONFIG[status].label}
+                        </span>
+                    </div>
+                    <div className="animate-pulse">
+                        {Array.from({ length: 6 }, (_, i) => (
+                            <div key={i} className="flex gap-2.5 px-3 py-2 h-[77px] border-b border-border-subtle">
+                                <div className="w-8 h-8 rounded-lg bg-primary/8 shrink-0" />
+                                <div className="flex-1 space-y-2.5 pt-1">
+                                    <div className="h-3 w-1/2 rounded-sm bg-primary/8" />
+                                    <div className="h-2.5 w-2/3 rounded-sm bg-primary/8" />
+                                    <div className="h-2.5 w-1/3 rounded-sm bg-primary/8" />
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+}
+
 export default function EnrollmentBoard({
     initialCourseFilter,
     initialCourseDate,
@@ -329,6 +362,7 @@ export default function EnrollmentBoard({
         initialCourseFilter,
         initialCourseDate,
         initialInviteFilter,
+        initialStatus,
         navKey,
     });
 
@@ -829,11 +863,15 @@ export default function EnrollmentBoard({
     ]);
 
     const boardContainerRef = useRef<HTMLDivElement | null>(null);
+    // The columns are there only while something matches: listeners on them follow that
+    const hasCards = filteredEnrollments.length > 0;
+    // The first load: nothing is known yet, which is not "No enrollments found"
+    const firstLoad = enrollments.length === 0 && !enrollmentsHook.complete;
 
     // Synchronize activeMobileColumn with currently scrolled column on mobile & tablet (< xl)
     useEffect(() => {
         const container = boardContainerRef.current;
-        if (!container) return;
+        if (!container || !hasCards) return;
 
         let timer: ReturnType<typeof setTimeout> | null = null;
         const handleScroll = () => {
@@ -865,7 +903,7 @@ export default function EnrollmentBoard({
             container.removeEventListener('scroll', handleScroll);
             if (timer) clearTimeout(timer);
         };
-    }, []);
+    }, [hasCards]);
 
     // п.9: scroll-to-column handler
     const handleStatusBadgeClick = useCallback((status: string) => {
@@ -873,6 +911,8 @@ export default function EnrollmentBoard({
         const el = columnRefs.current[status];
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
     }, []);
+
+    const [pointedColumn, setPointedColumn] = useState<EnrollmentStatus | null>(null);
 
     // Dashboard status links: show that status — its column, or the opened "Withdrawn & Rejected" section
     useEffect(() => {
@@ -884,7 +924,11 @@ export default function EnrollmentBoard({
         // Expand the target column if it was collapsed
         setCollapsedColumns(prev => prev.includes(initialStatus) ? prev.filter(s => s !== initialStatus) : prev);
         handleStatusBadgeClick(initialStatus);
-    }, [initialStatus, handleStatusBadgeClick, setCollapsedColumns]);
+        // On a wide screen every column is already in view: outline the one that was asked for
+        setPointedColumn(initialStatus);
+        const timer = setTimeout(() => setPointedColumn(null), 1800);
+        return () => clearTimeout(timer);
+    }, [initialStatus, navKey, handleStatusBadgeClick, setCollapsedColumns]);
 
     const handleSetEnrollModalOpen = useCallback((open: boolean) => {
         if (open) setEnrollStudentId(undefined);
@@ -945,37 +989,39 @@ export default function EnrollmentBoard({
                 onOpenSecondary={openSecondary}
             />
 
-            {/* Mobile & Tablet (< xl) Column Quick Switcher Bar */}
-            {filteredEnrollments.length > 0 && (
-                <div className="xl:hidden flex items-center gap-1.5 overflow-x-auto pb-1 px-1 scrollbar-none shrink-0">
-                    {PIPELINE_STATUSES.map(s => {
-                        const c = STATUS_CONFIG[s];
-                        const count = byStatus[s]?.length || 0;
-                        const isActive = activeMobileColumn === s;
-                        return (
-                            <button
-                                key={s}
-                                onClick={() => handleStatusBadgeClick(s)}
-                                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
-                                    isActive
-                                        ? `${c.pillBg} border-current shadow-2xs scale-[1.02]`
-                                        : 'bg-surface border-border-subtle text-muted hover:text-primary hover:bg-surface-elevated'
-                                }`}
-                            >
-                                <span className={c.color}>{c.icon}</span>
-                                <span>{c.label}</span>
-                                <span className="text-xs font-mono">({count})</span>
-                            </button>
-                        );
-                    })}
+            {/* Mobile & Tablet (< xl): the four columns as tabs, all in view */}
+            {hasCards && (
+                <div className="xl:hidden shrink-0 flex items-stretch gap-1.5">
+                    <div role="group" aria-label="Go to a column" className="flex-1 min-w-0 grid grid-cols-4 gap-1 p-1 rounded-2xl bg-surface border border-border-subtle">
+                        {PIPELINE_STATUSES.map(s => {
+                            const c = STATUS_CONFIG[s];
+                            const isActive = activeMobileColumn === s;
+                            return (
+                                <button
+                                    key={s}
+                                    type="button"
+                                    aria-pressed={isActive}
+                                    onClick={() => handleStatusBadgeClick(s)}
+                                    className={`min-w-0 flex flex-col items-center justify-center gap-0.5 h-11 px-0.5 rounded-xl transition-colors ${
+                                        isActive ? c.pillBg : 'border border-transparent text-muted hover:text-primary hover:bg-surface-elevated'
+                                    }`}
+                                >
+                                    <span className="text-sm leading-none font-bold tabular-nums">{(byStatus[s]?.length || 0).toLocaleString('en-IE')}</span>
+                                    <span className="text-[11px] leading-none font-medium truncate max-w-full">{c.label}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
                     {secondaryCount > 0 && (
                         <button
+                            type="button"
                             onClick={openSecondary}
-                            className="md:hidden flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border bg-surface border-border-subtle text-muted"
+                            aria-label={`Withdrawn & Rejected (${secondaryCount})`}
+                            title="Withdrawn & Rejected"
+                            className="md:hidden shrink-0 w-13 flex flex-col items-center justify-center gap-1 rounded-2xl border bg-surface border-border-subtle text-muted"
                         >
-                            <Archive size={13} />
-                            <span>Withdrawn & Rejected</span>
-                            <span className="text-xs font-mono">({secondaryCount})</span>
+                            <Archive size={14} />
+                            <span className="text-[11px] leading-none font-bold tabular-nums">{secondaryCount}</span>
                         </button>
                     )}
                 </div>
@@ -1029,7 +1075,9 @@ export default function EnrollmentBoard({
                 </div>
             )}
 
-            {filteredEnrollments.length === 0 ? (
+            {firstLoad ? (
+                <BoardSkeleton />
+            ) : !hasCards ? (
                 <div className="flex-1 flex flex-col items-center justify-center text-center py-12 px-4">
                     <div className="w-16 h-16 bg-surface-elevated border border-border-subtle rounded-full flex items-center justify-center mx-auto mb-4 shadow-xs">
                         <GraduationCap size={28} className="text-muted" />
@@ -1066,12 +1114,16 @@ export default function EnrollmentBoard({
                                 <div
                                     key={status}
                                     ref={el => { columnRefs.current[status] = el; }}
-                                    className={`min-h-0 flex flex-col snap-center md:snap-align-none ${
+                                    className={`relative min-h-0 flex flex-col snap-center md:snap-align-none ${
                                         isCollapsed
                                             ? 'w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:w-11'
                                             : 'w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:flex-1 xl:min-w-0 xl:w-auto xl:shrink'
                                     }`}
                                 >
+                                    <span
+                                        aria-hidden
+                                        className={`pointer-events-none absolute inset-0 z-20 rounded-2xl border-2 border-brand-500 transition-opacity duration-500 ${pointedColumn === status ? 'opacity-100' : 'opacity-0'}`}
+                                    />
                                     <StatusColumn
                                         status={status}
                                         items={byStatus[status] || EMPTY_ITEMS}

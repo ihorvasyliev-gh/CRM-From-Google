@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react
 import { usePersistentState } from '../../hooks/usePersistentState';
 import { useNowMinute } from '../../hooks/useNow';
 import type { EnrollmentRow } from '../../hooks/useEnrollments';
-import { ALL_STATUSES, cleanVariant, PIPELINE_STATUSES, type StudentArea, type StudentFlag } from '../../lib/types';
+import { ALL_STATUSES, cleanVariant, PIPELINE_STATUSES, type EnrollmentStatus, type StudentArea, type StudentFlag } from '../../lib/types';
 import type { EligibilityMark } from '../../lib/eligibility';
 import { todayISO } from '../../lib/dateUtils';
 import { prepareSearchQuery, matchesPreparedSearch } from '../../lib/searchUtils';
@@ -47,6 +47,8 @@ export interface UseBoardFiltersOptions {
     initialCourseFilter?: string;
     initialCourseDate?: string;
     initialInviteFilter?: InviteFilter;
+    /** A status link: the whole column, so the filters are cleared for it too */
+    initialStatus?: EnrollmentStatus;
     /** Bumped by App when navigating to the kept EnrollmentBoard with fresh navState */
     navKey?: string | number;
 }
@@ -60,6 +62,7 @@ export function useBoardFilters({
     initialCourseFilter,
     initialCourseDate,
     initialInviteFilter,
+    initialStatus,
     navKey,
 }: UseBoardFiltersOptions) {
     // Board filters survive navigating away and back within the tab (session) — preferences like sort
@@ -121,23 +124,8 @@ export function useBoardFilters({
         validate: isSortOrder,
     });
 
-    // Navigation from elsewhere (course card, dashboard, student drawer) overrides the remembered filters
-    useEffect(() => {
-        if (initialCourseFilter) {
-            setSelectedCourse(prev => {
-                if (prev !== initialCourseFilter) setSelectedVariant('all');
-                return initialCourseFilter;
-            });
-            setSelectedCourseDate(initialCourseDate || 'all');
-        } else if (initialCourseDate) {
-            setSelectedCourseDate(initialCourseDate);
-        }
-    }, [initialCourseFilter, initialCourseDate, navKey, setSelectedCourse, setSelectedVariant, setSelectedCourseDate]);
-
-    // Dashboard "Expired invites" link pre-selects the invite filter
-    useEffect(() => {
-        if (initialInviteFilter) setInviteFilter(initialInviteFilter);
-    }, [initialInviteFilter, navKey, setInviteFilter]);
+    /** The navigation whose filters were applied last */
+    const [appliedNav, setAppliedNav] = usePersistentState<string>('board.appliedNav', '', { validate: isString });
 
     // Keep ?course=, ?date=, ?invite= in sync with the URL when on the enrollments page
     useEffect(() => {
@@ -413,6 +401,24 @@ export function useBoardFilters({
         setSelectedCourse, setSelectedVariant, setSelectedCourseDate, setSearchQuery, setInviteFilter,
         setDateFrom, setDateTo, setCourseDateFrom, setCourseDateTo,
         setPriorityOnly, setFlagFilter, setPendingApprovalOnly, setHasNoteOnly, setEmailFilter, setAreaFilter,
+    ]);
+
+    // A link from elsewhere (dashboard number, course card, student drawer) shows exactly what it
+    // names: a search or filter left on the board would hide some of those people. Applied once per
+    // navigation, so a reload or "Back" keeps what was filtered here since.
+    useEffect(() => {
+        if (!initialCourseFilter && !initialCourseDate && !initialInviteFilter && !initialStatus) return;
+        if (navKey !== undefined) {
+            if (appliedNav === String(navKey)) return;
+            setAppliedNav(String(navKey));
+        }
+        resetFilters();
+        if (initialCourseFilter) setSelectedCourse(initialCourseFilter);
+        if (initialCourseDate) setSelectedCourseDate(initialCourseDate);
+        if (initialInviteFilter) setInviteFilter(initialInviteFilter);
+    }, [
+        initialCourseFilter, initialCourseDate, initialInviteFilter, initialStatus, navKey, appliedNav, setAppliedNav,
+        resetFilters, setSelectedCourse, setSelectedCourseDate, setInviteFilter,
     ]);
 
     return {

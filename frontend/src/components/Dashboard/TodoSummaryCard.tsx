@@ -98,7 +98,7 @@ export default function TodoSummaryCard({ onNavigate, onQuickAdd, className = ''
     return (
         <DashboardCard
             title="To-Do"
-            subtitle="Shared with the team"
+            subtitle="Team list"
             icon={CheckSquare}
             tone="brand"
             className={className}
@@ -160,7 +160,7 @@ export default function TodoSummaryCard({ onNavigate, onQuickAdd, className = ''
                 </div>
             ) : (
                 <>
-                    <AnimatedList className="divide-y divide-border-subtle -mx-2">
+                    <AnimatedList className="-mx-2">
                         {topItems.map(item => {
                             const dueState = getDueState(item.due_date, item.status, today);
                             const dueLabel = formatDueLabel(item.due_date, item.status, today);

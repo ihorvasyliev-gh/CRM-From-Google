@@ -74,6 +74,16 @@ describe('StatusColumn: Shift+click', () => {
     });
 });
 
+describe('StatusColumn: row layout', () => {
+    it.each([[276, false], [360, false], [500, true]])('a %ipx column puts contacts next to the course: %s', (width, wide) => {
+        const offsetWidth = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(width);
+        const { card } = setup();
+        const row = card(1).closest('.enrollment-card')!;
+        expect(row.querySelector('.card-row-bottom') !== null).toBe(wide);
+        offsetWidth.mockRestore();
+    });
+});
+
 describe('StatusColumn: a changed row', () => {
     it('shows a student\'s new phone number as soon as the row changes', () => {
         const props = {

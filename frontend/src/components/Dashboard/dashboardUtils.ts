@@ -395,13 +395,22 @@ export function untilLabel(dateKey: string, todayKey: string = localDateKey(new 
     return `In ${diff} days`;
 }
 
-/** Requests that have been waiting longer than `days`. */
-export function countStaleRequests(enrollments: DashboardEnrollment[], days = 7, nowMs: number = Date.now()): number {
+/** People who asked for a course within the last `days` and are still in the queue. */
+export function countNewRequests(enrollments: DashboardEnrollment[], days = 7, nowMs: number = Date.now()): number {
     let count = 0;
     for (const en of enrollments) {
         if (en.status !== 'requested' || !en.created_at) continue;
-        const t = new Date(en.created_at).getTime();
-        if (!isNaN(t) && nowMs - t > days * DAY_MS) count++;
+        if (nowMs - Date.parse(en.created_at) <= days * DAY_MS) count++;
+    }
+    return count;
+}
+
+/** Courses completed within the last `days`, by completion date. */
+export function countRecentlyCompleted(enrollments: DashboardEnrollment[], days = 30, todayIso: string = todayISO()): number {
+    let count = 0;
+    for (const en of enrollments) {
+        const date = en.status === 'completed' ? (en.completed_date ?? en.completed_at)?.slice(0, 10) : null;
+        if (date && date <= todayIso && daysBetween(date, todayIso) <= days) count++;
     }
     return count;
 }

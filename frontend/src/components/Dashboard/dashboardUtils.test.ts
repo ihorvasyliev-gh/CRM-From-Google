@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
     buildActivityGroups,
     calculateExpiredInvites,
-    countStaleRequests,
+    countNewRequests,
+    countRecentlyCompleted,
     dueReminders,
     groupUpcomingCohorts,
     relativeDayLabel,
@@ -304,15 +305,27 @@ describe('dashboardUtils - labels & metrics', () => {
         expect(untilLabel('2026-10-02', '2026-09-28')).toBe('In 4 days');
     });
 
-    it('counts stale requests older than the threshold', () => {
+    it('counts requests that came in within the last days', () => {
         const now = new Date('2026-09-20T12:00:00Z').getTime();
         const enrollments: DashboardEnrollment[] = [
             { id: '1', course_id: 'c1', status: 'requested', created_at: '2026-09-01T12:00:00Z' },
             { id: '2', course_id: 'c1', status: 'requested', created_at: '2026-09-18T12:00:00Z' },
-            { id: '3', course_id: 'c1', status: 'invited', created_at: '2026-09-01T12:00:00Z' },
+            { id: '3', course_id: 'c1', status: 'invited', created_at: '2026-09-18T12:00:00Z' },
             { id: '4', course_id: 'c1', status: 'requested' },
         ];
-        expect(countStaleRequests(enrollments, 7, now)).toBe(1);
+        expect(countNewRequests(enrollments, 7, now)).toBe(1);
+    });
+
+    it('counts recently completed courses by completion date', () => {
+        const enrollments: DashboardEnrollment[] = [
+            { id: '1', course_id: 'c1', status: 'completed', completed_date: '2026-09-10' },
+            // Marked later: the course date counts, not the day it was entered
+            { id: '2', course_id: 'c1', status: 'completed', completed_date: '2026-06-01', completed_at: '2026-09-19T10:00:00Z' },
+            { id: '3', course_id: 'c1', status: 'completed', completed_at: '2026-09-19T10:00:00Z' },
+            { id: '4', course_id: 'c1', status: 'confirmed', completed_date: '2026-09-10' },
+            { id: '5', course_id: 'c1', status: 'completed' },
+        ];
+        expect(countRecentlyCompleted(enrollments, 30, '2026-09-20')).toBe(2);
     });
 });
 

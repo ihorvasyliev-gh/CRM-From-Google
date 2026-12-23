@@ -27,7 +27,7 @@ const SEGMENT_GAP = 1.5;
 
 function SkeletonStatusBreakdown() {
     return (
-        <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-5 animate-pulse">
+        <div className="flex flex-col sm:flex-row lg:flex-col 2xl:flex-row items-center gap-5 animate-pulse">
             <div className="w-32 h-32 rounded-full border-14 border-surface-elevated shrink-0" />
             <div className="flex flex-col gap-2 w-full">
                 {Array.from({ length: 6 }).map((_, i) => (
@@ -79,7 +79,7 @@ export default function StatusBreakdownCard({
                     <p className="text-sm text-muted">No enrollments yet</p>
                 </div>
             ) : (
-                <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-4 xl:gap-5">
+                <div className="flex flex-col sm:flex-row lg:flex-col 2xl:flex-row items-center gap-4 2xl:gap-5">
                     {/* Donut */}
                     <div className="relative w-32 h-32 shrink-0" role="img" aria-label="Enrollment status distribution">
                         <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
@@ -117,7 +117,7 @@ export default function StatusBreakdownCard({
                             ))}
                         </svg>
                         <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                            <span className="text-2xl font-bold text-primary tabular-nums leading-none">{centerValue}</span>
+                            <span className="text-2xl font-bold text-primary tabular-nums leading-none">{centerValue.toLocaleString('en-IE')}</span>
                             <span className="text-xs font-semibold text-muted uppercase tracking-wide mt-1">{centerLabel}</span>
                         </div>
                     </div>
@@ -143,7 +143,7 @@ export default function StatusBreakdownCard({
                                 >
                                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${s.color}`} />
                                     <span className="text-[13px] text-primary font-medium flex-1 truncate">{s.label}</span>
-                                    <span className="text-[13px] font-semibold text-primary tabular-nums">{count}</span>
+                                    <span className="text-[13px] font-semibold text-primary tabular-nums">{count.toLocaleString('en-IE')}</span>
                                     <span className="text-xs text-muted w-9 text-right tabular-nums">{pct}%</span>
                                     <ChevronRight size={13} className="text-muted opacity-0 group-hover:opacity-100 transition-opacity -mr-1" />
                                 </button>
