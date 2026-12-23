@@ -391,7 +391,7 @@ export default function StudentDetailDrawer({ studentId, onClose, onPrev, onNext
                                                             )}
                                                         </div>
                                                         {en.course_variant && (
-                                                            <p className="text-xs text-muted mt-0.5">Variant: <span className="font-medium text-primary/80">{cleanVariant(en.course_name, en.course_variant)}</span></p>
+                                                            <p className="text-xs text-muted mt-0.5">Language: <span className="font-medium text-primary/80">{cleanVariant(en.course_name, en.course_variant)}</span></p>
                                                         )}
                                                     </div>
                                                     <StatusBadge status={en.status} queuePosition={en.queue_position} pendingApproval={pending} />

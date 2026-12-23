@@ -215,7 +215,7 @@ export default function CustomVariablesPanel({ setup, showToast, confirmDelete }
                                                 }}
                                                 aria-label={`Rename ${v.var_key}`}
                                                 placeholder="Variable name"
-                                                className={`${fieldCls} font-mono text-xs sm:w-44 shrink-0`}
+                                                className={`${fieldCls} font-mono text-xs sm:w-44! shrink-0`}
                                                 autoFocus
                                             />
                                             {editingKind === 'text' && (

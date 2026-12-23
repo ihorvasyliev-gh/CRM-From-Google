@@ -227,7 +227,7 @@ The invoice is read in the browser and never uploaded; the OCR engine and its En
 </tr>
 </table>
 
-**And everywhere:** <kbd>Ctrl</kbd> <kbd>K</kbd> command palette · global Quick To-Do (<kbd>T</kbd>) · keyboard shortcuts (<kbd>?</kbd>) · collapsible sidebar · header notification bell · light and dark themes · compact density · pages that stay as you left them · smooth page transitions, dialogs that animate in and out and keep keyboard focus, lists that glide instead of jumping (reduced motion respected) · stacked, swipeable notifications · mobile bottom navigation · offline / sync indicator · web push with self-push suppression.
+**And everywhere:** <kbd>Ctrl</kbd> <kbd>K</kbd> command palette · global Quick To-Do (<kbd>T</kbd>) · keyboard shortcuts (<kbd>?</kbd>) · number keys for every section · collapsible sidebar · next date and places on every course card · confirm for a date or return to the queue from the student profile · header notification bell · light and dark themes · compact density · pages that stay as you left them · smooth page transitions, dialogs that animate in and out and keep keyboard focus, lists that glide instead of jumping (reduced motion respected) · stacked, swipeable notifications · mobile bottom navigation · offline / sync indicator · web push with self-push suppression.
 
 ---
 

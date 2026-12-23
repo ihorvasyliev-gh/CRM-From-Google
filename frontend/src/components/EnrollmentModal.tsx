@@ -362,7 +362,7 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
             const { data: inserted, error: dbError } = await supabase.from('enrollments').insert(payload).select('id');
             if (dbError) {
                 if (dbError.message.includes('duplicate') || dbError.message.includes('unique')) {
-                    throw new Error('This student is already enrolled in this course with this variant');
+                    throw new Error('This student is already enrolled in this course in this language');
                 }
                 throw new Error(dbError.message);
             }
@@ -438,7 +438,7 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
                             <div className="p-2 bg-emerald-500/10 rounded-xl text-status-confirmed">
                                 <UserPlus size={18} />
                             </div>
-                            <h2 id="enrollment-modal-title" className="text-lg font-bold text-primary">Add Enrollment</h2>
+                            <h2 id="enrollment-modal-title" className="text-lg font-bold text-primary">Add enrollment</h2>
                         </div>
                         <button type="button" onClick={requestClose} aria-label="Close" className="p-2 text-muted hover:text-primary hover:bg-surface-elevated rounded-lg transition-all">
                             <X size={18} />
@@ -633,10 +633,10 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
                         )}
                     </div>
 
-                    {/* Variant with clickable language chips */}
+                    {/* Language with clickable language chips */}
                     <div>
                         <label htmlFor="enroll-variant" className={LABEL_CLASS}>
-                            Variant <span className="text-muted font-normal normal-case">(optional)</span>
+                            Language <span className="text-muted font-normal normal-case">(optional)</span>
                         </label>
                         {variantSuggestions.length > 0 && (
                             <div className="flex flex-wrap gap-1.5 mb-2" role="group" aria-label="Course languages">
@@ -677,7 +677,7 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
                     {/* Status & Priority row */}
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
                         <div>
-                            <label htmlFor="enroll-status" className={LABEL_CLASS}>Initial Status</label>
+                            <label htmlFor="enroll-status" className={LABEL_CLASS}>Status</label>
                             <select
                                 id="enroll-status"
                                 value={status}
@@ -806,7 +806,7 @@ export default function EnrollmentModal({ open, preselectedStudentId, preselecte
                             className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl transition-all shadow-xs hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                         >
                             {saving && <Loader2 size={16} className="animate-spin" />}
-                            Enroll Student
+                            Enroll student
                         </button>
                     </div>
                 </form>

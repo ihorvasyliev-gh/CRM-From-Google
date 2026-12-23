@@ -10,6 +10,14 @@ import { courseDateKey, sessionLastDay, type CourseSession } from './courseSessi
 import type { Enrollment, EnrollmentStatus } from './types';
 import { pluralize } from './plural';
 
+/** Listing order of one student's enrollments: what is still going on first, then what is over. */
+export const ENROLLMENT_STATUS_ORDER: readonly EnrollmentStatus[] = ['confirmed', 'invited', 'requested', 'completed', 'withdrawn', 'rejected'];
+
+export function enrollmentStatusRank(status: string): number {
+    const at = (ENROLLMENT_STATUS_ORDER as readonly string[]).indexOf(status);
+    return at === -1 ? ENROLLMENT_STATUS_ORDER.length : at;
+}
+
 /** The columns a status change writes, and an undo puts back. */
 export interface StatusFields {
     status: EnrollmentStatus;

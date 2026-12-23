@@ -28,7 +28,7 @@ describe('OutcomeBadges', () => {
     describe('TrackingBadge', () => {
         it('renders each tracking status pill', () => {
             const { rerender } = render(<TrackingBadge status="not_contacted" />);
-            expect(screen.getByText('Not Contacted')).toBeInTheDocument();
+            expect(screen.getByText('Not contacted')).toBeInTheDocument();
 
             rerender(<TrackingBadge status="pending" />);
             expect(screen.getByText('Pending')).toBeInTheDocument();

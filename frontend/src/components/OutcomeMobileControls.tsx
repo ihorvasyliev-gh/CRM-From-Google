@@ -367,7 +367,7 @@ export function OutcomeFiltersSheet({
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Sheet status filter">
                     {([
                         { value: 'all', label: 'All' },
-                        { value: 'not_contacted', label: 'Not Contacted' },
+                        { value: 'not_contacted', label: 'Not contacted' },
                         { value: 'pending', label: 'Pending' },
                         { value: 'responded', label: 'Responded' },
                     ] as const).map(({ value, label }) => (

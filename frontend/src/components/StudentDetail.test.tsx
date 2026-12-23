@@ -6,6 +6,7 @@ import type { Student, EmploymentStatusRow } from '../lib/types';
 
 const mockDb = vi.hoisted(() => ({
     enrollments: [] as Record<string, unknown>[],
+    schedule: [] as Record<string, unknown>[],
     employmentStatus: [] as EmploymentStatusRow[],
     upsertCalls: [] as { table: string; payload: Record<string, unknown>; options?: Record<string, unknown> }[],
     updateCalls: [] as { table: string; payload: Record<string, unknown> }[],
@@ -14,6 +15,9 @@ const mockDb = vi.hoisted(() => ({
 
 vi.mock('../lib/supabase', () => ({
     supabase: {
+        rpc: vi.fn(async (name: string) => (name === 'get_public_course_schedule'
+            ? { data: mockDb.schedule, error: null }
+            : { data: null, error: { code: 'PGRST202', message: 'no such function' } })),
         from: vi.fn((table: string) => ({
             select: vi.fn(() => ({
                 eq: vi.fn(() => ({
@@ -85,6 +89,7 @@ describe('StudentDetail Component', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mockDb.enrollments = [];
+        mockDb.schedule = [];
         mockDb.employmentStatus = [];
         mockDb.upsertCalls = [];
         mockDb.updateCalls = [];
@@ -265,10 +270,10 @@ describe('StudentDetail Component', () => {
         expect(screen.getByText(/Sent 2 Apr 2026/)).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /called, no answer/i })).toBeInTheDocument();
 
-        // Resetting to Not Contacted keeps the row (updates instead of deleting) so called_no_answer_at isn't lost
+        // Resetting to Not contacted keeps the row (updates instead of deleting) so called_no_answer_at isn't lost
         fireEvent.click(screen.getByTitle('Edit employment outcome'));
         expect(await screen.findByText('Edit Employment Status')).toBeInTheDocument();
-        fireEvent.click(screen.getByRole('button', { name: 'Not Contacted' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Not contacted' }));
         fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
         await waitFor(() => {
@@ -315,7 +320,7 @@ describe('StudentDetail Component', () => {
         );
 
         expect(await screen.findByText('Employment Outcome')).toBeInTheDocument();
-        expect(screen.getByText('Not Contacted')).toBeInTheDocument();
+        expect(screen.getByText('Not contacted')).toBeInTheDocument();
         expect(screen.getByText('No data')).toBeInTheDocument();
 
         const callBtn = screen.getByRole('button', { name: /mark john doe as called, no answer/i });
@@ -334,6 +339,69 @@ describe('StudentDetail Component', () => {
             table: 'employment_status',
             payload: { called_no_answer_at: expect.any(String), call_attempts: 1 },
         });
+    });
+
+    const enrollmentRow = (id: string, status: string, course: string) => ({
+        id,
+        student_id: mockStudent.id,
+        course_id: `course-${id}`,
+        status,
+        course_variant: null,
+        created_at: '2026-02-01T00:00:00Z',
+        confirmed_date: null,
+        confirmed_at: null,
+        invited_date: null,
+        invited_dates: null,
+        invited_at: null,
+        courses: { name: course },
+    });
+
+    it('lists active enrollments first, with a summary by status in the header', async () => {
+        mockDb.enrollments = [
+            enrollmentRow('1', 'withdrawn', 'Forklift'),
+            enrollmentRow('2', 'completed', 'Safe Pass'),
+            enrollmentRow('3', 'requested', 'Barista Skills'),
+        ];
+        renderWithQueryClient(<StudentDetail student={mockStudent} onClose={mockOnClose} />);
+
+        await screen.findByRole('button', { name: 'Forklift' });
+        const names = screen.getAllByTitle('View in Enrollment Board').map(b => b.textContent);
+        expect(names).toEqual(['Barista Skills', 'Safe Pass', 'Forklift']);
+        expect(screen.getByTitle('Go to enrollments')).toHaveTextContent('1 requested · 1 completed · 1 withdrawn');
+    });
+
+    it('confirms a requested enrollment for the soonest course date with a place left', async () => {
+        const date = (day: string, confirmed: number) => ({
+            course_name: 'Barista Skills', max_capacity: 10, queue_count: 0, queue_languages: null,
+            course_date: day, start_time: null, end_time: null, location: null, days: null, confirmed_count: confirmed,
+        });
+        mockDb.schedule = [date('2099-03-02', 10), date('2099-03-09', 4)];
+        mockDb.enrollments = [enrollmentRow('1', 'requested', 'Barista Skills')];
+        renderWithQueryClient(<StudentDetail student={mockStudent} onClose={mockOnClose} />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+        // The full date is offered but not suggested
+        expect(await screen.findByRole('button', { name: /10\/10 full/ })).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(await screen.findByRole('button', { name: /^Confirm for .*9 Mar/ }));
+
+        await waitFor(() => expect(mockDb.updateCalls).toEqual([
+            { table: 'enrollments', payload: expect.objectContaining({ status: 'confirmed', confirmed_date: '2099-03-09' }) },
+        ]));
+        // The course remembers the date, as when confirming on the board
+        await waitFor(() => expect(mockDb.upsertCalls).toEqual([
+            { table: 'invite_dates', payload: { course_id: 'course-1', invite_date: '2099-03-09' }, options: { onConflict: 'course_id,invite_date' } },
+        ]));
+        expect(screen.queryByRole('group', { name: 'Confirm for a course date' })).not.toBeInTheDocument();
+    });
+
+    it('returns a withdrawn enrollment to the queue instead of offering to withdraw it', async () => {
+        mockDb.enrollments = [enrollmentRow('1', 'withdrawn', 'Forklift')];
+        renderWithQueryClient(<StudentDetail student={mockStudent} onClose={mockOnClose} />);
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Back to queue' }));
+        await waitFor(() => expect(mockDb.updateCalls).toEqual([
+            { table: 'enrollments', payload: expect.objectContaining({ status: 'requested' }) },
+        ]));
     });
 
     it('asks in a confirm dialog before deleting an enrollment', async () => {

@@ -59,7 +59,7 @@ describe('OutcomeEditModal', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Self-employed' }));
         expect(screen.getByRole('button', { name: 'Self-employed' })).toHaveAttribute('aria-pressed', 'true');
 
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
         expect(onSave).toHaveBeenCalledWith({
@@ -73,7 +73,7 @@ describe('OutcomeEditModal', () => {
         expect(onClose).toHaveBeenCalledTimes(1);
     });
 
-    it('auto-switches from Not Contacted to Responded on 1-click No and saves nulls for job details', async () => {
+    it('auto-switches from Not contacted to Responded on 1-click No and saves nulls for job details', async () => {
         render(
             <OutcomeEditModal
                 isOpen={true}
@@ -90,7 +90,7 @@ describe('OutcomeEditModal', () => {
         expect(screen.getByRole('button', { name: 'Responded' })).toHaveAttribute('aria-pressed', 'true');
         expect(noBtn).toHaveAttribute('aria-pressed', 'true');
 
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
         expect(onSave).toHaveBeenCalledWith({
@@ -123,7 +123,7 @@ describe('OutcomeEditModal', () => {
         fireEvent.click(ceTusBtn);
         expect(ceTusBtn).toHaveAttribute('aria-pressed', 'true');
 
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
         expect(onSave).toHaveBeenCalledWith({
@@ -161,7 +161,7 @@ describe('OutcomeEditModal', () => {
         expect(screen.getByRole('button', { name: 'No' })).toHaveAttribute('aria-pressed', 'false');
         expect(screen.queryByRole('button', { name: 'Full-time' })).not.toBeInTheDocument();
 
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
         expect(onSave).toHaveBeenCalledWith({
@@ -184,7 +184,7 @@ describe('OutcomeEditModal', () => {
             />,
         );
 
-        const saveBtn = screen.getByRole('button', { name: /Save Changes/i });
+        const saveBtn = screen.getByRole('button', { name: /Save changes/i });
         expect(saveBtn).not.toBeDisabled();
 
         fireEvent.click(screen.getByRole('button', { name: 'Responded' }));

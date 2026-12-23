@@ -27,7 +27,7 @@ export interface CallMarkOptions {
 
 /**
  * Marks (or clears) "called, no answer" for a graduate. The tracking status stays as it is:
- * a graduate with no survey row yet gets one with status 'not_contacted', which still reads as Not Contacted.
+ * a graduate with no survey row yet gets one with status 'not_contacted', which still reads as Not contacted.
  */
 export async function setGraduateCallMark(
     grad: GraduateRow,

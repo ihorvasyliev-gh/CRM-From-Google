@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
-import { Plus, Edit2, Trash2, Users, BookOpen, Languages, Globe, ArrowRight, FileOutput, FileText, Archive, ArchiveRestore, Copy, ArrowUpDown } from 'lucide-react';
+import { Plus, Edit2, Trash2, Users, BookOpen, Languages, Globe, ArrowRight, FileOutput, FileText, Archive, ArchiveRestore, Copy, ArrowUpDown, CalendarDays, CalendarPlus } from 'lucide-react';
 import SearchInput from './ui/SearchInput';
 import Badge from './ui/Badge';
 import { Toolbar } from './ui/Card';
@@ -15,6 +15,10 @@ import { useDialogMount } from '../hooks/usePresence';
 import ConfirmDialog from './ConfirmDialog';
 import { notify } from '../lib/toast';
 import { useDebounce } from '../hooks/useDebounce';
+import { usePersistentState } from '../hooks/usePersistentState';
+import { useCourseDates } from '../hooks/useCourseDates';
+import { formatDayDateShort } from '../lib/dateUtils';
+import { placesOf, whenLabel, type ScheduleCourse } from '../lib/publicSchedule';
 import { readAllEnrollments, type EnrollmentRow } from '../hooks/useEnrollments';
 import { coursePreset, fetchDocumentTemplates } from '../lib/documentTemplates';
 import {
@@ -31,7 +35,43 @@ const CourseModal = lazyWithRetry(() => import('./CourseModal'));
 
 type EnrollmentCount = CourseEnrollmentCount;
 
-type CourseSort = 'name' | 'requested' | 'active';
+type CourseSort = 'name' | 'next' | 'requested' | 'active';
+
+const isCourseSort = (v: unknown): v is CourseSort => v === 'name' || v === 'next' || v === 'requested' || v === 'active';
+const isString = (v: unknown): v is string => typeof v === 'string';
+const isBoolean = (v: unknown): v is boolean => typeof v === 'boolean';
+
+/** The course's next date and how full it is; opens the board on that date. */
+function NextDate({ schedule, onOpen }: { schedule: ScheduleCourse | undefined; onOpen: (date: string) => void }) {
+    const next = schedule?.dates[0];
+    if (!schedule || !next) {
+        return (
+            <p className="flex items-center gap-1.5 h-8 text-xs text-muted">
+                <CalendarPlus size={13} className="shrink-0" aria-hidden /> No date planned
+            </p>
+        );
+    }
+    const { date } = next.session;
+    const { state } = placesOf(schedule.capacity, next.confirmed);
+    const more = schedule.dates.length - 1;
+    return (
+        <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onOpen(date); }}
+            title="Open the board on this date"
+            className="w-full flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-surface-elevated/60 hover:bg-surface-elevated border border-border-subtle hover:border-border-strong text-xs text-muted text-left transition-colors"
+        >
+            <CalendarDays size={13} className="shrink-0 text-brand-500" aria-hidden />
+            <span className="font-semibold text-primary whitespace-nowrap">{formatDayDateShort(date)}</span>
+            <span className="truncate">{whenLabel(date)}{more > 0 && ` · +${more} more`}</span>
+            <span className={`ml-auto shrink-0 font-semibold tabular-nums ${
+                state === 'full' ? 'text-status-rejected' : state === 'filling' ? 'text-status-requested' : 'text-status-confirmed'
+            }`}>
+                {schedule.capacity == null ? `${next.confirmed} confirmed` : `${next.confirmed}/${schedule.capacity}${state === 'full' ? ' full' : ' confirmed'}`}
+            </span>
+        </button>
+    );
+}
 
 // ─── Status Bar (extracted to module-level) ────────────────
 function StatusBar({
@@ -111,9 +151,12 @@ export default function CourseList() {
         queryFn: () => fetchCourseEnrollmentCounts(readAllEnrollments),
     });
 
+    const { data: courseDates } = useCourseDates();
+
     const loading = coursesLoading || countsLoading;
 
-    const [search, setSearch] = useState('');
+    // This page is not kept in the background like the others, so it remembers what was typed and chosen
+    const [search, setSearch] = usePersistentState('courses.search', '', { validate: isString });
     const debouncedSearch = useDebounce(search, 300);
     const [modalOpen, setModalOpen] = useState(false);
     // Kept while it animates out; each opening starts fresh
@@ -190,7 +233,7 @@ export default function CourseList() {
             notify({
                 message: `${course.name}: invitation letter switched to ${requiresEnglish ? 'High English' : 'Standard'}`,
                 type: 'success',
-                ...(offerUndo && { action: { label: 'Undo', onClick: () => void setCourseEnglish(course, !requiresEnglish, false) } }),
+                ...(offerUndo && { action: { label: 'Undo', kind: 'undo', onClick: () => void setCourseEnglish(course, !requiresEnglish, false) } }),
             });
         } catch {
             // Rollback on error
@@ -216,8 +259,8 @@ export default function CourseList() {
         setDeleteTarget(null);
     }
 
-    const [showArchived, setShowArchived] = useState(false);
-    const [sortBy, setSortBy] = useState<CourseSort>('name');
+    const [showArchived, setShowArchived] = usePersistentState('courses.showArchived', false, { validate: isBoolean });
+    const [sortBy, setSortBy] = usePersistentState<CourseSort>('courses.sort', 'name', { storage: 'local', validate: isCourseSort });
 
     async function toggleArchiveCourse(course: Course) {
         const archiving = !course.archived_at;
@@ -260,6 +303,11 @@ export default function CourseList() {
             if (sortBy === 'requested') {
                 const diff = (enrollmentCounts[b.id]?.requested ?? 0) - (enrollmentCounts[a.id]?.requested ?? 0);
                 if (diff !== 0) return diff;
+            } else if (sortBy === 'next') {
+                // Courses without a date go last
+                const aNext = courseDates?.[a.name.trim()]?.dates[0]?.session.date ?? '9999';
+                const bNext = courseDates?.[b.name.trim()]?.dates[0]?.session.date ?? '9999';
+                if (aNext !== bNext) return aNext < bNext ? -1 : 1;
             } else if (sortBy === 'active') {
                 const aActive = (enrollmentCounts[a.id]?.requested ?? 0) + (enrollmentCounts[a.id]?.invited ?? 0) + (enrollmentCounts[a.id]?.confirmed ?? 0);
                 const bActive = (enrollmentCounts[b.id]?.requested ?? 0) + (enrollmentCounts[b.id]?.invited ?? 0) + (enrollmentCounts[b.id]?.confirmed ?? 0);
@@ -267,7 +315,7 @@ export default function CourseList() {
             }
             return a.name.localeCompare(b.name);
         });
-    }, [courses, debouncedSearch, showArchived, sortBy, enrollmentCounts]);
+    }, [courses, debouncedSearch, showArchived, sortBy, enrollmentCounts, courseDates]);
 
     // Check max confirmed on any single date (rather than summing across all dates) when editing capacity
     const editingMaxPerDateConfirmed = useMemo(() => {
@@ -388,6 +436,7 @@ export default function CourseList() {
                             className="h-10 pl-7 pr-7 rounded-xl bg-surface border border-border-subtle text-xs font-medium text-primary focus:outline-hidden focus:border-brand-500 cursor-pointer"
                         >
                             <option value="name">A–Z</option>
+                            <option value="next">Next date first</option>
                             <option value="requested">Most requested</option>
                             <option value="active">Most active</option>
                         </select>
@@ -406,8 +455,8 @@ export default function CourseList() {
                             <span>{showArchived ? 'Hide' : 'Show'} archived ({archivedCount})</span>
                         </button>
                     )}
-                    <Button variant="primary" size="lg" onClick={openCreate} aria-label="Add Course" className="order-1 sm:order-3">
-                        <Plus size={16} /> <span className="hidden sm:inline">Add Course</span>
+                    <Button variant="primary" size="lg" onClick={openCreate} aria-label="Add course" className="order-1 sm:order-3">
+                        <Plus size={16} /> <span className="hidden sm:inline">Add course</span>
                     </Button>
                 </div>
             </Toolbar>
@@ -439,7 +488,7 @@ export default function CourseList() {
                     description={search.trim() ? `Nothing matches "${search.trim()}"` : 'Create your first course to get started'}
                     action={search.trim()
                         ? <Button variant="secondary" onClick={() => setSearch('')}>Clear search</Button>
-                        : <Button variant="primary" onClick={openCreate}><Plus size={16} /> Add Course</Button>}
+                        : <Button variant="primary" onClick={openCreate}><Plus size={16} /> Add course</Button>}
                 />
             ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
@@ -500,6 +549,15 @@ export default function CourseList() {
                                     </div>
 
                                     <StatusBar counts={counts} onSelectStatus={status => openBoard(status)} />
+
+                                    {courseDates && !isArchived && (
+                                        <div className="mt-auto">
+                                            <NextDate
+                                                schedule={courseDates[course.name.trim()]}
+                                                onOpen={courseDate => navigate('/enrollments', { state: { courseId: course.id, courseDate } })}
+                                            />
+                                        </div>
+                                    )}
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2 px-5 py-3 border-t border-border-subtle">
@@ -559,7 +617,7 @@ export default function CourseList() {
                                             className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-semibold border bg-surface border-border-subtle text-muted hover:text-brand-600 dark:hover:text-brand-400 hover:border-brand-500/40 transition active:scale-95"
                                         >
                                             <FileOutput size={12} />
-                                            <span>Make documents</span>
+                                            <span>Documents</span>
                                         </button>
                                     </CustomTooltip>
                                     {/* Always there (a touch screen has no hover); brightens on hover */}

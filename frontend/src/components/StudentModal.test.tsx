@@ -95,7 +95,7 @@ describe('StudentModal — Save and enroll', () => {
         const onSaveAndEnroll = vi.fn();
         const { onSave, onClose } = setup(onSaveAndEnroll);
 
-        fireEvent.click(screen.getByRole('button', { name: 'Add Student' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Add student' }));
 
         await waitFor(() => expect(onClose).toHaveBeenCalled());
         expect(onSave).toHaveBeenCalledTimes(1);
@@ -113,7 +113,7 @@ describe('StudentModal — errors under the fields', () => {
         const onSave = vi.fn();
         render(<StudentModal open student={null} onSave={onSave} onClose={vi.fn()} />);
         fireEvent.change(screen.getByLabelText('First Name *'), { target: { value: 'Olena' } });
-        fireEvent.click(screen.getByRole('button', { name: 'Add Student' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Add student' }));
 
         const lastName = screen.getByLabelText('Last Name *');
         expect(await screen.findByText('Last Name is required')).toBeInTheDocument();

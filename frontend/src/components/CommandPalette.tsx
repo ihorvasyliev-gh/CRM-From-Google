@@ -13,10 +13,11 @@ import {
     Moon, Sun, Rows3, CheckCircle, CheckSquare, UserPlus, HelpCircle,
     X, CornerDownLeft, Sparkles, Loader2, Receipt,
     SlidersHorizontal, Mail, Award, GitMerge, MailX, ShieldCheck,
-    FileArchive, FolderOpen, Braces, History, Building2, ArrowRight, Plus
+    FileArchive, FolderOpen, Braces, History, Building2, ArrowRight, Plus, Activity
 } from 'lucide-react';
 import type { NavigateFn } from '../lib/navigation';
 import { kbdLabel } from '../lib/platform';
+import { formatDisplayDate } from '../lib/dateUtils';
 import { useAdminTodos } from '../hooks/useTodos';
 import { useChequeSuppliersSummary, type ChequeSupplierSummary } from '../hooks/useChequeRequisitions';
 
@@ -175,16 +176,16 @@ export default function CommandPalette({
         // 1. Navigation
         if (!isViewer) {
             const navs = [
-                { id: 'nav-dash', title: 'Dashboard', subtitle: 'Overview & metrics', tab: 'dashboard', icon: <LayoutDashboard size={17} />, shortcut: '1' },
+                { id: 'nav-dash', title: 'Dashboard', subtitle: 'What needs doing today', tab: 'dashboard', icon: <LayoutDashboard size={17} />, shortcut: '1' },
                 { id: 'nav-stud', title: 'Students', subtitle: 'Manage student records', tab: 'students', icon: <Users size={17} />, shortcut: '2' },
                 { id: 'nav-cour', title: 'Courses', subtitle: 'Course catalog & statistics', tab: 'courses', icon: <BookOpen size={17} />, shortcut: '3' },
-                { id: 'nav-enro', title: 'Enrollments', subtitle: 'Kanban registration board', tab: 'enrollments', icon: <GraduationCap size={17} />, shortcut: '4' },
+                { id: 'nav-enro', title: 'Enrollments', subtitle: 'Board of requests, invitations and course dates', tab: 'enrollments', icon: <GraduationCap size={17} />, shortcut: '4' },
                 { id: 'nav-outc', title: 'Outcomes', subtitle: 'Graduate employment tracking', tab: 'outcomes', icon: <Briefcase size={17} />, shortcut: '5' },
-                { id: 'nav-docs', title: 'Documents', subtitle: 'Generate registration forms', tab: 'documents', icon: <FileText size={17} />, shortcut: '6' },
+                { id: 'nav-docs', title: 'Documents', subtitle: 'Letters, attendance sheets and labels from templates', tab: 'documents', icon: <FileText size={17} />, shortcut: '6' },
                 { id: 'nav-anal', title: 'Analytics', subtitle: 'Figures for a period and the PDF report', tab: 'analytics', icon: <PieChart size={17} />, shortcut: '7' },
                 { id: 'nav-sett', title: 'Settings', subtitle: 'Preferences, email studio, certificates, data hygiene & users', tab: 'settings', icon: <SettingsIcon size={17} />, shortcut: '8' },
                 { id: 'nav-pdff', title: 'PDF Forms', subtitle: 'Fill PDF and Word forms from a spreadsheet', tab: 'pdf-forms', icon: <FileInput size={17} />, shortcut: '9' },
-                { id: 'nav-cheq', title: 'Cheque Requisitions', subtitle: 'SICAP cheque requisitions from supplier invoices', tab: 'cheque-reqs', icon: <Receipt size={17} /> },
+                { id: 'nav-cheq', title: 'Cheque Requisitions', subtitle: 'SICAP cheque requisitions from supplier invoices', tab: 'cheque-reqs', icon: <Receipt size={17} />, shortcut: '0' },
                 { id: 'nav-todo', title: 'Team To-Do', subtitle: 'Shared admin tasks, bookings and notes', tab: 'todos', icon: <CheckSquare size={17} /> },
             ];
 
@@ -262,6 +263,38 @@ export default function CommandPalette({
                         tab: 'settings?tab=users',
                         icon: <ShieldCheck size={17} />,
                         keywords: ['users', 'roles', 'admin', 'viewer', 'outreach', 'forms', 'access', 'permissions', 'settings'],
+                    },
+                    {
+                        id: 'nav-sett-sync',
+                        title: 'Settings → Sync Health',
+                        subtitle: 'Google Form sync runs and errors',
+                        tab: 'settings?tab=data&sub=sync',
+                        icon: <Activity size={17} />,
+                        keywords: ['sync', 'health', 'google', 'form', 'apps script', 'errors', 'data', 'settings'],
+                    },
+                    {
+                        id: 'nav-outc-lists',
+                        title: 'Outcomes → External Lists',
+                        subtitle: 'People from IRIS lists such as Action 11',
+                        tab: 'outcomes?view=lists',
+                        icon: <Briefcase size={17} />,
+                        keywords: ['external', 'lists', 'action 11', 'iris', 'outreach', 'survey', 'calls', 'outcomes'],
+                    },
+                    {
+                        id: 'nav-cheq-history',
+                        title: 'Cheque Requisitions → History',
+                        subtitle: 'Saved requisitions: status, search and export',
+                        tab: 'cheque-reqs?tab=history',
+                        icon: <Receipt size={17} />,
+                        keywords: ['cheque', 'history', 'paid', 'ready', 'draft', 'invoice', 'requisitions'],
+                    },
+                    {
+                        id: 'nav-cheq-suppliers',
+                        title: 'Cheque Requisitions → Suppliers & €5k',
+                        subtitle: 'Yearly spend per supplier against the €5,000 limit',
+                        tab: 'cheque-reqs?tab=suppliers',
+                        icon: <Building2 size={17} />,
+                        keywords: ['cheque', 'suppliers', 'limit', '5000', '5k', 'quotes', 'requisitions'],
                     },
                     {
                         id: 'nav-docs-generate',
@@ -375,7 +408,7 @@ export default function CommandPalette({
         if (!isViewer && onOpenAddEnrollment) {
             actions.unshift({
                 id: 'act-add-enrollment',
-                title: 'New Enrollment',
+                title: 'Add enrollment',
                 subtitle: 'Enroll an existing student into a course',
                 icon: <Plus size={17} className="text-brand-500" />,
                 shortcut: 'E',
@@ -455,7 +488,7 @@ export default function CommandPalette({
                 result.push({
                     id: `todo-${t.id}`,
                     title: t.title,
-                    subtitle: [t.courses?.name, t.due_date ? `Due ${t.due_date}` : null].filter(Boolean).join(' · ') || 'Open team task',
+                    subtitle: [t.courses?.name, t.due_date ? `Due ${formatDisplayDate(t.due_date)}` : null].filter(Boolean).join(' · ') || 'Open team task',
                     category: 'To-Do',
                     icon: <CheckSquare size={17} className="text-brand-500" />,
                     badge: t.priority === 'urgent' ? 'Urgent' : undefined,

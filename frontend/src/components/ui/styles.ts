@@ -15,6 +15,14 @@ export const inputCls =
 /** Single-line input (36px). */
 export const fieldCls = `${inputCls} h-9`;
 
+/** Round toggle in a filter bar ("Not contacted (12)"). */
+export const filterPillCls = (active: boolean) =>
+    `text-xs font-semibold px-2.5 py-1 rounded-full transition-all ${
+        active
+            ? 'bg-brand-500 text-white shadow-xs'
+            : 'bg-surface-elevated text-muted hover:text-primary border border-border-subtle'
+    }`;
+
 /** Form field label. */
 export const labelCls = 'block text-xs font-semibold text-muted mb-1.5';
 

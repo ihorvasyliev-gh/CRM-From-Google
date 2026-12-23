@@ -292,8 +292,8 @@ describe('OutcomesList', () => {
         expect(screen.queryByRole('group', { name: 'Filter by calls' })).not.toBeInTheDocument();
         expect(screen.getByText('2 of 6 graduates')).toBeInTheDocument();
 
-        // Reset to All, click Not Contacted then Not working -> resets Status to All and shows Brian & Cara (both Not working + re-sent pending)
-        fireEvent.click(within(statusGroup).getByRole('button', { name: /Not Contacted/i }));
+        // Reset to All, click Not contacted then Not working -> resets Status to All and shows Brian & Cara (both Not working + re-sent pending)
+        fireEvent.click(within(statusGroup).getByRole('button', { name: /Not contacted/i }));
         fireEvent.click(within(employmentGroup).getByRole('button', { name: /Not working \(2\)/i }));
         expect(screen.getByText('2 of 6 graduates')).toBeInTheDocument();
         expect(screen.getByText('Brian Byrne')).toBeInTheDocument();
@@ -460,7 +460,7 @@ describe('OutcomesList', () => {
         await waitFor(() => expect(showToast).toHaveBeenCalledWith('Pending status undone', 'info'));
     });
 
-    it('shows error toast without calling RPC when every selected graduate is skipped, and Copy Emails keeps Working people', async () => {
+    it('shows error toast without calling RPC when every selected graduate is skipped, and Copy emails keeps Working people', async () => {
         renderOutcomes();
         await screen.findByText('Alice Adams');
 
@@ -470,7 +470,7 @@ describe('OutcomesList', () => {
         fireEvent.click(screen.getByLabelText('Select Eva Egan'));
 
         // Copy Emails still includes Working (Alice), skipping unsubscribed & no email
-        fireEvent.click(screen.getByRole('button', { name: 'Copy Emails' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Copy emails' }));
         await waitFor(() => expect(copyEligibleEmails).toHaveBeenCalledTimes(1));
         expect(copyEligibleEmails).toHaveBeenCalledWith(
             ['alice@example.com'],
@@ -497,7 +497,7 @@ describe('OutcomesList', () => {
         expect(mockOutreachLists).toHaveBeenCalledWith({ onOpenStudentByEmail });
     });
 
-    it('preserves called_no_answer_at when saving Not Contacted, deletes otherwise, and clears call mark when Responded', async () => {
+    it('preserves called_no_answer_at when saving Not contacted, deletes otherwise, and clears call mark when Responded', async () => {
         const updateEq = vi.fn().mockResolvedValue({ error: null });
         const update = vi.fn().mockReturnValue({ eq: updateEq });
         const deleteEq = vi.fn().mockResolvedValue({ error: null });
@@ -508,11 +508,11 @@ describe('OutcomesList', () => {
         renderOutcomes();
         await screen.findByText('David Doyle');
 
-        // 1. David Doyle has called_no_answer_at -> saving Not Contacted updates row instead of deleting
+        // 1. David Doyle has called_no_answer_at -> saving Not contacted updates row instead of deleting
         const davidRow = screen.getByText('David Doyle').closest('tr')!;
         fireEvent.click(within(davidRow).getByRole('button', { name: /Status/i }));
-        fireEvent.click(screen.getByRole('button', { name: 'Not Contacted' }));
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: 'Not contacted' }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
         expect(update).toHaveBeenCalledWith({
@@ -527,11 +527,11 @@ describe('OutcomesList', () => {
         expect(updateEq).toHaveBeenCalledWith('student_id', 's4');
         expect(del).not.toHaveBeenCalled();
 
-        // 2. Cara Collins has no call mark -> saving Not Contacted deletes row
+        // 2. Cara Collins has no call mark -> saving Not contacted deletes row
         const caraRow = screen.getByText('Cara Collins').closest('tr')!;
         fireEvent.click(within(caraRow).getByRole('button', { name: /Status/i }));
-        fireEvent.click(screen.getByRole('button', { name: 'Not Contacted' }));
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: 'Not contacted' }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
         expect(deleteEq).toHaveBeenCalledWith('student_id', 's3');
@@ -540,7 +540,7 @@ describe('OutcomesList', () => {
         fireEvent.click(within(davidRow).getByRole('button', { name: /Status/i }));
         fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
         fireEvent.click(screen.getByRole('button', { name: 'Self-employed' }));
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => expect(upsert).toHaveBeenCalledTimes(1));
         expect(upsert).toHaveBeenCalledWith(
@@ -592,7 +592,7 @@ describe('OutcomesList', () => {
         expect(screen.queryByText('Alice Adams')).not.toBeInTheDocument();
 
         // Clear resets both Course and Completion date filters
-        fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
         expect(screen.getByText('6 of 6 graduates')).toBeInTheDocument();
         expect(dateSelect).toHaveValue('all');
         expect(courseSelect).toHaveValue('all');
@@ -613,7 +613,7 @@ describe('OutcomesList', () => {
         expect(screen.getByText('6 of 6 graduates')).toBeInTheDocument();
 
         // Clear exits custom mode back to "all"
-        fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
         expect(screen.queryByRole('group', { name: 'Custom completion date range' })).not.toBeInTheDocument();
 
         // 6. Sorting by Completed column header: first click newest first, second click oldest first, missing date always last

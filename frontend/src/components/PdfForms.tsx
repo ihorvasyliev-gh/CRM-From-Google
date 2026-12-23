@@ -6,7 +6,7 @@ import { Button, IconButton } from './ui/Button';
 import Badge from './ui/Badge';
 import Modal from './ui/Modal';
 import FileDropzone from './ui/FileDropzone';
-import { Segmented } from './ui/Tabs';
+import { UnderlineTabs } from './ui/Tabs';
 import { EmptyState, ErrorState, SkeletonRows } from './ui/States';
 import ConfirmDialog from './ConfirmDialog';
 import { toast } from '../lib/toast';
@@ -192,48 +192,42 @@ export default function PdfForms({ canManage, admin = false, crmRole, onNavigate
 
     return (
         <div className="space-y-5">
-            <SectionHeader
-                icon={FileInput}
-                title="PDF & Word Forms"
-                description={
-                    tab === 'word'
-                        ? 'Turn a PDF form into a Word template: laid out exactly like the PDF, with placeholders in its blanks.'
-                        : 'Fill PDF or Word (.docx) forms from an Excel or CSV file: one filled form per row.'
-                }
-                actions={
-                    tab === 'sheet' ? (
-                        <div className="flex items-center gap-2">
+            {/* The admin top bar already names the page; other roles see no other title */}
+            {!admin && <SectionHeader icon={FileInput} title="PDF & Word Forms" />}
+
+            <div className="space-y-2.5">
+                <div className="flex items-end justify-between gap-3 border-b border-border-subtle">
+                    <UnderlineTabs
+                        ariaLabel="PDF & Word Forms"
+                        value={tab}
+                        onChange={handleTabChange}
+                        className="border-b-0 min-w-0"
+                        tabs={[
+                            { value: 'sheet', label: 'Fill from a spreadsheet', icon: FileSpreadsheet },
+                            { value: 'word', label: 'Make a Word template', icon: FileText },
+                        ]}
+                    />
+                    {tab === 'sheet' && (
+                        <div className="flex items-center gap-2 shrink-0 pb-1.5">
                             {guideHidden && (
                                 <IconButton label="How it works" onClick={() => toggleGuide(false)}>
                                     <HelpCircle size={17} />
                                 </IconButton>
                             )}
                             {canManage && (
-                                <Button variant={templates.length ? 'secondary' : 'primary'} onClick={() => setView({ mode: 'edit', id: null })}>
-                                    <Plus size={15} /> Add a new form
+                                <Button variant={templates.length ? 'secondary' : 'primary'} onClick={() => setView({ mode: 'edit', id: null })} aria-label="Add a new form">
+                                    <Plus size={15} /> <span className="hidden sm:inline">Add a new form</span>
                                 </Button>
                             )}
                         </div>
-                    ) : undefined
-                }
-            />
-
-            <Segmented
-                ariaLabel="PDF & Word Forms"
-                value={tab}
-                onChange={handleTabChange}
-                className="w-fit"
-                options={[
-                    { value: 'sheet', label: 'Fill from a spreadsheet', icon: <FileSpreadsheet size={13} /> },
-                    { value: 'word', label: 'Make a Word template', icon: <FileText size={13} /> },
-                ]}
-            />
-
-            <p className="text-xs text-muted -mt-2">
-                {tab === 'word'
-                    ? 'Turn a PDF form into a Word template you can edit, then fill in from a spreadsheet or in Documents.'
-                    : 'Fill in the same PDF or Word (.docx) form for many people, using a spreadsheet or a CRM course roster.'}
-            </p>
+                    )}
+                </div>
+                <p className="text-xs text-muted">
+                    {tab === 'word'
+                        ? 'Turn a PDF form into a Word template you can edit, then fill in from a spreadsheet or in Documents.'
+                        : 'Fill in the same PDF or Word (.docx) form for many people, using a spreadsheet or a CRM course roster.'}
+                </p>
+            </div>
 
             {/* Mount WordConverter lazily on first visit, then keep it mounted so drafts survive tab switches */}
             {(wordVisited || tab === 'word') && (

@@ -1,6 +1,7 @@
 import { memo, Suspense, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient, keepPreviousData, type InfiniteData } from '@tanstack/react-query';
 import { Plus, Edit2, Trash2, ChevronRight, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Users, Phone, MessageSquare, X, Copy, Check, ExternalLink } from 'lucide-react';
+import { enrollmentStatusRank } from '../lib/enrollmentStatus';
 import { lazyWithRetry } from '../lib/lazyWithRetry';
 import StudentModal from './StudentModal';
 import { useDialogMount, useLastPresent } from '../hooks/usePresence';
@@ -71,14 +72,6 @@ function SkeletonRow() {
 }
 
 // A student's courses, the ones still going first
-const STATUS_RANK: Record<string, number> = {
-    confirmed: 0,
-    invited: 1,
-    requested: 2,
-    completed: 3,
-    withdrawn: 4,
-    rejected: 5,
-};
 const SHOWN_COURSES = 2;
 
 /** The courses a student is in (already pre-sorted by status rank in enrollmentsByStudent). */
@@ -249,7 +242,7 @@ const StudentMobileCard = memo(function StudentMobileCard({
                                 <p className="text-xs text-muted truncate mt-0.5">{student.email}</p>
                                 {student.created_at && (
                                     <span className="text-xs text-muted block mt-0.5">
-                                        Joined {formatDisplayDate(student.created_at)}
+                                        Added {formatDisplayDate(student.created_at)}
                                     </span>
                                 )}
                             </div>
@@ -698,7 +691,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
         }
         map.forEach(list => {
             if (list.length > 1) {
-                list.sort((a, b) => (STATUS_RANK[a.status] ?? 99) - (STATUS_RANK[b.status] ?? 99));
+                list.sort((a, b) => enrollmentStatusRank(a.status) - enrollmentStatusRank(b.status));
             }
         });
         return map;
@@ -978,7 +971,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
         } else {
             const created = await createStudent(formData);
             addStudentToCache();
-            notify({ message: `Added ${name}`, type: 'success' });
+            notify({ message: `${name} added`, type: 'success' });
             return created;
         }
     }
@@ -1114,8 +1107,8 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                         loading={searchPending}
                         aria-label="Search students"
                     />
-                    <Button variant="primary" size="lg" onClick={openCreate} aria-label="Add Student">
-                        <Plus size={16} /> <span className="hidden xs:inline sm:inline">Add Student</span>
+                    <Button variant="primary" size="lg" onClick={openCreate} aria-label="Add student">
+                        <Plus size={16} /> <span className="hidden xs:inline sm:inline">Add student</span>
                     </Button>
                 </div>
                 <div className="w-full sm:basis-full pt-3 border-t border-border-subtle">
@@ -1168,7 +1161,7 @@ export default function StudentList({ onNavigate, onOpenStudentDetail, navState,
                             ) : filtering ? (
                                 <Button variant="secondary" onClick={() => setFilters(NO_FILTERS)}><X size={14} /> Reset filters</Button>
                             ) : (
-                                <Button variant="primary" onClick={openCreate}><Plus size={16} /> Add Student</Button>
+                                <Button variant="primary" onClick={openCreate}><Plus size={16} /> Add student</Button>
                             )
                         }
                     />

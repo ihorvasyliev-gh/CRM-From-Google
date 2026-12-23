@@ -198,7 +198,7 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
         <Modal
             open={open}
             onClose={requestClose}
-            title={isEditing ? 'Edit Course' : 'Add Course'}
+            title={isEditing ? 'Edit course' : 'Add course'}
             icon={BookOpen}
             tone="completed"
             size="xl"
@@ -208,7 +208,7 @@ export default function CourseModal({ open, course, templates, onSave, onClose, 
                 <>
                     <Button variant="ghost" onClick={requestClose}>Cancel</Button>
                     <Button variant="primary" type="submit" form="course-form" loading={saving} disabled={emailTemplatesLoading}>
-                        {saving ? 'Saving...' : isEditing ? 'Update Course' : 'Add Course'}
+                        {saving ? 'Saving...' : isEditing ? 'Save changes' : 'Add course'}
                     </Button>
                 </>
             }

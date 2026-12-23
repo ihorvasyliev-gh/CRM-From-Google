@@ -279,7 +279,7 @@ describe('ChequeRequisitions', () => {
         expect(within(table).getByText('INV-1001')).toBeInTheDocument();
 
         // Export Excel triggers exportChequeReqsToExcel with the currently filtered rows
-        fireEvent.click(screen.getByRole('button', { name: /Export Excel/ }));
+        fireEvent.click(screen.getByRole('button', { name: /Export to Excel/ }));
         await waitFor(() =>
             expect(mockExportChequeReqsToExcel).toHaveBeenCalledWith(
                 [expect.objectContaining({ id: 'req-1', invoice_number: 'INV-1001' })],

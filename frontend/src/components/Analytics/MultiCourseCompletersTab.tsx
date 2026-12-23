@@ -444,7 +444,7 @@ export default function MultiCourseCompletersTab({
                     <div className="flex items-center gap-2">
                         <Button variant="secondary" size="sm" onClick={() => { void handleSendBulkEmail(); }} disabled={filteredProfiles.length === 0}>
                             <Mail size={13} />
-                            <span className="hidden sm:inline">Send Bulk Email</span>
+                            <span className="hidden sm:inline">Send bulk email</span>
                         </Button>
                         <Button variant="secondary" size="sm" onClick={handleCopyEmails} disabled={filteredProfiles.length === 0}>
                             {copied ? <Check size={13} className="text-status-confirmed" /> : <Copy size={13} />}
@@ -452,7 +452,7 @@ export default function MultiCourseCompletersTab({
                         </Button>
                         <Button variant="success" size="sm" onClick={handleExportExcel} loading={isExporting} disabled={filteredProfiles.length === 0}>
                             {!isExporting && <FileSpreadsheet size={13} />}
-                            <span className="hidden sm:inline">{isExporting ? 'Generating…' : 'Export Excel'}</span>
+                            <span className="hidden sm:inline">{isExporting ? 'Generating…' : 'Export to Excel'}</span>
                         </Button>
                     </div>
                 }

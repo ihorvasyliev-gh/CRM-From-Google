@@ -25,7 +25,7 @@ describe('CourseModal', () => {
         const onSave = setup({ confirmedCount: 8 });
         fireEvent.change(screen.getByLabelText('Max participants per date'), { target: { value: '5' } });
         expect(screen.getByText(/already has 8 confirmed participants/)).toBeInTheDocument();
-        fireEvent.click(screen.getByRole('button', { name: 'Update Course' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         expect(onSave).toHaveBeenCalled();
     });
 
@@ -33,7 +33,7 @@ describe('CourseModal', () => {
         const onSave = setup({ existingCourses: [{ id: 'c2', name: 'Manual Handling' }] });
         fireEvent.change(screen.getByLabelText('Course name *'), { target: { value: ' manual  handling ' } });
         expect(screen.getByText(/A course called "Manual Handling" already exists/)).toBeInTheDocument();
-        fireEvent.click(screen.getByRole('button', { name: 'Update Course' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         expect(onSave).not.toHaveBeenCalled();
     });
 });

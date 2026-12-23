@@ -163,7 +163,7 @@ export default function SuppliersTab({
                             aria-label="Select supplier spend period"
                             value={selectedYear}
                             onChange={e => setSelectedYear(e.target.value)}
-                            className={`${fieldCls} w-full sm:w-auto pl-8 pr-8 h-9 sm:h-10 text-xs font-semibold cursor-pointer`}
+                            className={`${fieldCls} w-full sm:w-auto! pl-8 pr-8 h-9 sm:h-10 text-xs font-semibold cursor-pointer`}
                         >
                             {years.map(yr => (
                                 <option key={yr} value={yr}>

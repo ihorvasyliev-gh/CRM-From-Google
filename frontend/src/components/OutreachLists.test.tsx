@@ -350,9 +350,9 @@ describe('OutreachLists', () => {
         expect(screen.queryByText('Alice Byrne')).not.toBeInTheDocument();
         expect(screen.queryByText('Cara Nolan')).not.toBeInTheDocument();
 
-        // Conflict prevention: choosing Not Contacted then Working resets status to All
+        // Conflict prevention: choosing Not contacted then Working resets status to All
         const statusGroup = screen.getByRole('group', { name: 'Status filter' });
-        fireEvent.click(within(statusGroup).getByRole('button', { name: /Not Contacted/i }));
+        fireEvent.click(within(statusGroup).getByRole('button', { name: /Not contacted/i }));
         expect(screen.getByText('Cara Nolan')).toBeInTheDocument();
         fireEvent.click(within(employmentGroup).getByRole('button', { name: /^Working/i }));
         expect(screen.getByText('Alice Byrne')).toBeInTheDocument();
@@ -513,7 +513,7 @@ describe('OutreachLists', () => {
         });
     });
 
-    it('shows error toast and skips RPC when every selected contact is ineligible, while Copy Emails still includes working contacts', async () => {
+    it('shows error toast and skips RPC when every selected contact is ineligible, while Copy emails still includes working contacts', async () => {
         renderOutreach();
         await screen.findByText('Alice Byrne');
 
@@ -530,7 +530,7 @@ describe('OutreachLists', () => {
         expect(mockDb.rpcCalls).toHaveLength(0);
 
         // Copy Emails: includes working contact Alice, skips unsubscribed Dan and no-email Eve
-        fireEvent.click(screen.getByRole('button', { name: 'Copy Emails' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Copy emails' }));
         await waitFor(() => {
             expect(clipboardWriteText).toHaveBeenCalledWith('alice@example.com');
         });
@@ -542,7 +542,7 @@ describe('OutreachLists', () => {
         )).toBe(true);
     });
 
-    it('clears called_no_answer_at when saving Responded and preserves it when resetting to Not Contacted', async () => {
+    it('clears called_no_answer_at when saving Responded and preserves it when resetting to Not contacted', async () => {
         renderOutreach();
         await screen.findByText('Bob Kelly');
 
@@ -554,7 +554,7 @@ describe('OutreachLists', () => {
         // Save as Responded -> No (not working)
         fireEvent.click(screen.getByRole('button', { name: 'Responded' }));
         fireEvent.click(screen.getByRole('button', { name: 'No' }));
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => {
             expect(mockDb.updateCalls).toHaveLength(1);
@@ -571,12 +571,12 @@ describe('OutreachLists', () => {
             }),
         });
 
-        // Re-open OutcomeEditModal for Bob and reset to Not Contacted
+        // Re-open OutcomeEditModal for Bob and reset to Not contacted
         mockDb.updateCalls = [];
         fireEvent.click(within(bobRow).getByRole('button', { name: /Status/i }));
         expect(await screen.findByText('Edit Employment Status')).toBeInTheDocument();
-        fireEvent.click(screen.getByRole('button', { name: 'Not Contacted' }));
-        fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+        fireEvent.click(screen.getByRole('button', { name: 'Not contacted' }));
+        fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
 
         await waitFor(() => {
             expect(mockDb.updateCalls).toHaveLength(1);

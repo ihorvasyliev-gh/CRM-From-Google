@@ -156,7 +156,7 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
                                         : 'bg-background text-muted border-border-strong hover:border-border-subtle hover:text-primary'
                                 }`}
                             >
-                                Not Contacted
+                                Not contacted
                             </button>
                             <button
                                 type="button"
@@ -335,7 +335,7 @@ export default function OutcomeEditModal({ isOpen, person: graduate, onClose, on
                     {saving ? (
                         <><Loader2 size={16} className="animate-spin" /> Saving...</>
                     ) : (
-                        <><Save size={16} /> Save Changes</>
+                        <><Save size={16} /> Save changes</>
                     )}
                 </button>
             </div>

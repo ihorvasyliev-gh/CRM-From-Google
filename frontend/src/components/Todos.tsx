@@ -623,7 +623,7 @@ export default function Todos({
     const listResetKey = `${filters.tab}|${filters.focus}|${filters.category}|${filters.assignee}|${groupBy}|${deferredSearch}`;
 
     return (
-        <div className={`w-full max-w-5xl mx-auto space-y-4 sm:space-y-5 ${selectedIds.size > 0 ? 'pb-20' : ''}`}>
+        <div className={`w-full space-y-4 sm:space-y-5 ${selectedIds.size > 0 ? 'pb-20' : ''}`}>
             {inRouter && (
                 <RouterTodoSync
                     selectedTodoId={selectedTodoId}

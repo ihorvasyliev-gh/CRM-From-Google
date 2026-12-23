@@ -56,7 +56,7 @@ export default function StudentBulkBar({
                     {onCopyEmails && (
                         <button type="button" onClick={onCopyEmails} title="Copy BCC emails (skips unsubscribed)" className={`${actionCls} bg-white/10 hover:bg-white/20`}>
                             <Copy size={14} aria-hidden />
-                            <span className="hidden sm:inline">Copy Emails</span>
+                            <span className="hidden sm:inline">Copy emails</span>
                         </button>
                     )}
                     {onCopyPhones && (

@@ -19,7 +19,7 @@ function hasMouse(): boolean {
 export function TrackingBadge({ status }: { status: OutcomeTrackingStatus }) {
     if (status === 'responded') return <span className={`${pillCls} bg-success/15 text-status-confirmed`}><CheckCircle size={10} /> Responded</span>;
     if (status === 'pending') return <span className={`${pillCls} bg-info/15 text-status-invited whitespace-nowrap`}><Send size={10} /> Pending</span>;
-    return <span className={`${pillCls} bg-muted/15 text-muted whitespace-nowrap`}><Mail size={10} /> Not Contacted</span>;
+    return <span className={`${pillCls} bg-muted/15 text-muted whitespace-nowrap`}><Mail size={10} /> Not contacted</span>;
 }
 
 export function EmploymentBadge({ status, row }: {

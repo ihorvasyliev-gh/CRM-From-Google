@@ -30,7 +30,7 @@ describe('call mark', () => {
         expect(eq).toHaveBeenCalledWith('student_id', 's1');
     });
 
-    it('gives a not-contacted graduate a row only if missing, still Not Contacted', async () => {
+    it('gives a not-contacted graduate a row only if missing, still Not contacted', async () => {
         const { update, upsert } = mockTable();
         await setGraduateCallMark(grad('not_contacted'), '2026-11-12T10:00:00Z');
         expect(upsert).toHaveBeenCalledWith(

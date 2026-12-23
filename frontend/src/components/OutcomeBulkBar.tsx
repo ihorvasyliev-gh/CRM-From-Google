@@ -131,7 +131,7 @@ export default function OutcomeBulkBar({
                             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-primary hover:bg-surface-elevated transition-colors cursor-pointer disabled:opacity-50"
                         >
                             <RotateCcw size={14} className="text-muted" />
-                            <span>Reset to Not Contacted</span>
+                            <span>Reset to Not contacted</span>
                         </button>
                     )}
                     {onRemoveFromList && (
@@ -187,12 +187,12 @@ export default function OutcomeBulkBar({
                     type="button"
                     onClick={onCopyEmails}
                     disabled={busy}
-                    aria-label="Copy Emails"
+                    aria-label="Copy emails"
                     title="Copy eligible emails (BCC)"
                     className={`${actionCls} bg-white/10 hover:bg-white/20`}
                 >
                     <Copy size={13} />
-                    <span className="hidden sm:inline">Copy Emails</span>
+                    <span className="hidden sm:inline">Copy emails</span>
                     <span className="inline sm:hidden">Emails</span>
                 </button>
 

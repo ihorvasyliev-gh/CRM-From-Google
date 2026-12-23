@@ -47,7 +47,7 @@ export default function MobileFloatingActions({
                                 }}
                                 className="flex items-center gap-2.5 px-3.5 py-2 bg-surface text-primary border border-border-subtle rounded-xl shadow-float text-xs font-semibold hover:bg-surface active:scale-95 transition-all"
                             >
-                                <span>New Enrollment</span>
+                                <span>Add enrollment</span>
                                 <div className="w-8 h-8 rounded-lg bg-success/15 text-status-confirmed flex items-center justify-center">
                                     <GraduationCap size={16} />
                                 </div>
@@ -61,7 +61,7 @@ export default function MobileFloatingActions({
                             }}
                             className="flex items-center gap-2.5 px-3.5 py-2 bg-surface text-primary border border-border-subtle rounded-xl shadow-float text-xs font-semibold hover:bg-surface active:scale-95 transition-all"
                         >
-                            <span>Add Student</span>
+                            <span>Add student</span>
                             <div className="w-8 h-8 rounded-lg bg-brand-500/10 text-brand-600 dark:text-brand-400 flex items-center justify-center">
                                 <UserPlus size={16} />
                             </div>

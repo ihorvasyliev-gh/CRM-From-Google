@@ -43,8 +43,8 @@ function setup(existing: EnrollmentRow[], insertedRows: { id: string }[] = [{ id
     return { insert, onSave, onClose };
 }
 
-const enrollButton = () => screen.getByRole('button', { name: 'Enroll Student' });
-const typeVariant = (value: string) => fireEvent.change(screen.getByLabelText(/Variant/), { target: { value } });
+const enrollButton = () => screen.getByRole('button', { name: 'Enroll student' });
+const typeVariant = (value: string) => fireEvent.change(screen.getByLabelText(/Language/), { target: { value } });
 
 describe('EnrollmentModal — languages of a course', () => {
     beforeEach(() => {
@@ -72,7 +72,7 @@ describe('EnrollmentModal — languages of a course', () => {
         await screen.findByText('Already in the English queue for this course');
 
         typeVariant('Arabic');
-        fireEvent.change(screen.getByLabelText('Initial Status'), { target: { value: 'confirmed' } });
+        fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'confirmed' } });
         expect(screen.getByText('Already in the English queue: another language can only be added as Requested')).toBeInTheDocument();
         expect(enrollButton()).toBeDisabled();
     });
@@ -102,7 +102,7 @@ describe('EnrollmentModal — languages of a course', () => {
         await waitFor(() => expect(screen.getByRole('button', { name: 'Ukrainian' })).toBeInTheDocument());
 
         fireEvent.click(screen.getByRole('button', { name: 'Ukrainian' }));
-        fireEvent.change(screen.getByLabelText('Initial Status'), { target: { value: 'confirmed' } });
+        fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'confirmed' } });
         fireEvent.click(screen.getByRole('button', { name: /Priority/ }));
 
         // Date picker is visible for Confirmed status
