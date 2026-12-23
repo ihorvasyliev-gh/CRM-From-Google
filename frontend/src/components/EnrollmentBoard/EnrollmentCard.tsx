@@ -62,6 +62,8 @@ interface EnrollmentCardProps {
     dropIn?: boolean;
     /** True when rendered inside a virtualizer — skips content-visibility:auto to avoid height-measurement jumps */
     virtualized?: boolean;
+    /** The card has the width for course and contacts on one line (two lines instead of three) */
+    wide?: boolean;
 }
 
 /** Props the thin draggable wrapper hands down to the (memoised) card body. */
@@ -267,6 +269,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     session,
     dropIn = true,
     virtualized = false,
+    wide = false,
     isMobile,
     isEditingNote,
     setIsEditingNote,
@@ -572,6 +575,26 @@ const EnrollmentCardBody = function EnrollmentCardBody({
     const showCompletedCount = completedCourses.some(c => status !== 'completed' || c.id !== enrollment.course_id);
     const hasEmail = Boolean(enrollment.students?.email?.trim());
     const courseLabel = getCoursePill(enrollment);
+    const completedCount = showCompletedCount && (
+        <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setShowCompleted(true); }}
+            onPointerDown={e => e.stopPropagation()}
+            title={`Completed ${completedCourses.length} course${completedCourses.length > 1 ? 's' : ''}. Click to view.`}
+            className="card-pill hit-area inline-flex items-center justify-center gap-0.5 h-[18px] px-1.5 text-[10px] leading-none font-semibold tabular-nums rounded-md text-status-requested bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 cursor-pointer shrink-0 transition-colors"
+        >
+            <Award size={10} strokeWidth={2.5} className="shrink-0" />
+            {completedCourses.length}
+        </button>
+    );
+    // Stage date — the most relevant date for the current status; all dates in the tooltip
+    const dateLabel = (
+        <CustomTooltip content={dateTooltip}>
+            <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0 flex items-center gap-1">
+                {stageDate}
+            </span>
+        </CustomTooltip>
+    );
 
     return (
         // eslint-disable-next-line jsx-a11y-x/click-events-have-key-events, jsx-a11y-x/no-noninteractive-element-interactions -- pointer shortcut to select card; keyboard selection uses the avatar checkbox inside
@@ -582,7 +605,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
             // A group, not a button: the card holds buttons of its own, and the avatar selects it
             role="group"
             aria-label={fullName}
-            className={`group relative enrollment-card ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-2 p-2.5 rounded-xl border ${
+            className={`group relative enrollment-card ${virtualized || isOverlay ? 'contain-card' : 'cv-auto-card'} flex flex-col gap-1.5 px-2.5 ${wide ? 'py-1.5' : 'py-2'} rounded-xl border ${
                 isOverlay
                     ? 'cursor-grabbing shadow-2xl ring-2 ring-brand-500 bg-surface z-100 scale-[1.02] transform-gpu'
                     : isMobile
@@ -602,7 +625,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
         >
             {/* Top block: Left rail (Avatar + queue/timer) & Right column (Name/Actions, Course+Badges, Contacts+Date) */}
             <div className="card-top flex items-start gap-2.5 min-w-0">
-                <div className="card-rail w-9 shrink-0 flex flex-col items-center gap-1">
+                <div className={`card-rail w-9 shrink-0 flex flex-col items-center ${wide ? 'gap-0.5' : 'gap-1'}`}>
                     {/* Avatar — initials, doubles as the selection checkbox */}
                     <button
                         type="button"
@@ -614,7 +637,7 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                             select(e);
                         }}
                         onPointerDown={e => e.stopPropagation()}
-                        className={`card-avatar relative w-9 h-9 rounded-lg flex items-center justify-center shrink-0 text-[13px] font-extrabold select-none transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                        className={`card-avatar relative ${wide ? 'w-8 h-7.5 text-xs' : 'w-9 h-9 text-[13px]'} rounded-lg flex items-center justify-center shrink-0 font-extrabold select-none transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-brand-500 ${
                             isSelected ? 'bg-brand-500 text-white border border-brand-500' : cfg.pillBg
                         }`}
                     >
@@ -672,7 +695,10 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                                     {fullName}
                                 </p>
                             )}
+                            {wide && completedCount && <span className="ml-1.5 inline-flex shrink-0">{completedCount}</span>}
                         </div>
+
+                        {wide && dateLabel}
 
                         <div
                             className={`card-actions-col flex items-center shrink-0 h-8 lg:h-[var(--card-btn-size)] rounded-lg ring-1 ring-inset transition-colors -my-1 lg:my-0 ${
@@ -749,159 +775,145 @@ const EnrollmentCardBody = function EnrollmentCardBody({
                     </div>
 
                     {/* Row 2: Course (coloured text), schedule & uniform inline status pills (wraps cleanly, never covered by Row 1 actions) */}
-                    <div className="card-meta mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
-                        {/* Up to two lines: a long course name still shows its language */}
-                        <span
-                            title={courseLabel}
-                            className={`card-course min-w-0 line-clamp-2 break-words text-xs font-medium leading-snug text-primary/75`}
-                        >
-                            {courseLabel}
-                        </span>
-                        {scheduleTooltip && (
-                            <CustomTooltip content={scheduleTooltip}>
-                                <span className="card-schedule inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-muted whitespace-nowrap tabular-nums" data-testid="card-schedule">
-                                    {scheduleNote ? <><Clock size={10} />{scheduleNote}</> : <MapPin size={10} aria-label="Place set" />}
+                    <div className={wide ? 'mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0' : 'contents'}>
+                        <div className={`card-meta ${wide ? 'grow' : 'mt-0.5'} flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0`}>
+                            {/* Up to two lines: a long course name still shows its language */}
+                            <span
+                                title={courseLabel}
+                                className={`card-course min-w-0 line-clamp-2 break-words text-xs font-medium leading-snug text-primary/75`}
+                            >
+                                {courseLabel}
+                            </span>
+                            {scheduleTooltip && (
+                                <CustomTooltip content={scheduleTooltip}>
+                                    <span className="card-schedule inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-muted whitespace-nowrap tabular-nums" data-testid="card-schedule">
+                                        {scheduleNote ? <><Clock size={10} />{scheduleNote}</> : <MapPin size={10} aria-label="Place set" />}
+                                    </span>
+                                </CustomTooltip>
+                            )}
+                            {!wide && completedCount}
+                            {!hasEmail && (
+                                <span
+                                    className="card-pill inline-flex items-center gap-0.5 h-[18px] px-1.5 rounded-md bg-warning/15 text-status-requested border border-warning/25 text-[10px] leading-none font-semibold whitespace-nowrap shrink-0"
+                                    title="No email address on file — skipped by email actions"
+                                >
+                                    <AlertCircle size={10} className="shrink-0" /> No email
                                 </span>
-                            </CustomTooltip>
-                        )}
-                        {showCompletedCount && (
-                            <button
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); setShowCompleted(true); }}
-                                onPointerDown={e => e.stopPropagation()}
-                                title={`Completed ${completedCourses.length} course${completedCourses.length > 1 ? 's' : ''}. Click to view.`}
-                                className="card-pill hit-area inline-flex items-center justify-center gap-0.5 h-[18px] px-1.5 text-[10px] leading-none font-semibold tabular-nums rounded-md text-status-requested bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/25 cursor-pointer shrink-0 transition-colors"
-                            >
-                                <Award size={10} strokeWidth={2.5} className="shrink-0" />
-                                {completedCourses.length}
-                            </button>
-                        )}
-                        {!hasEmail && (
-                            <span
-                                className="card-pill inline-flex items-center gap-0.5 h-[18px] px-1.5 rounded-md bg-warning/15 text-status-requested border border-warning/25 text-[10px] leading-none font-semibold whitespace-nowrap shrink-0"
-                                title="No email address on file — skipped by email actions"
-                            >
-                                <AlertCircle size={10} className="shrink-0" /> No email
-                            </span>
-                        )}
-                        {hasEmail && emailOptedOut && (
-                            <span
-                                className="card-pill inline-flex items-center gap-0.5 h-[18px] px-1.5 rounded-md bg-danger/12 text-status-rejected border border-danger/20 text-[10px] leading-none font-semibold whitespace-nowrap shrink-0"
-                                title="Unsubscribed from emails — skipped automatically"
-                            >
-                                <MailX size={10} className="shrink-0" /> Unsub
-                            </span>
-                        )}
-                        <AreaBadge area={area} variant="card" />
-                        <EligibilityBadge eligibility={eligibility?.eligibility} reason={eligibility?.reason} variant="card" />
-                    </div>
+                            )}
+                            {hasEmail && emailOptedOut && (
+                                <span
+                                    className="card-pill inline-flex items-center gap-0.5 h-[18px] px-1.5 rounded-md bg-danger/12 text-status-rejected border border-danger/20 text-[10px] leading-none font-semibold whitespace-nowrap shrink-0"
+                                    title="Unsubscribed from emails — skipped automatically"
+                                >
+                                    <MailX size={10} className="shrink-0" /> Unsub
+                                </span>
+                            )}
+                            <AreaBadge area={area} variant="card" />
+                            <EligibilityBadge eligibility={eligibility?.eligibility} reason={eligibility?.reason} variant="card" />
+                        </div>
 
-                    {/* Row 3: Contacts & stage date */}
-                    <div className="card-contact mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs min-w-0">
-                        {enrollment.students?.phone && (() => {
-                            const rawPhone = enrollment.students.phone;
-                            const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
-                            const hasWaTemplate = status === 'confirmed' || status === 'invited';
-                            const telUrl = formatPhoneForCall(rawPhone);
-                            const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-                                e.stopPropagation();
-                                if (!hasWaTemplate) return;
-                                const waTemplateText = status === 'confirmed'
-                                    ? formatWhatsAppReminderMessage({
-                                        courseName: courseLabel,
-                                        date: enrollment.confirmed_date || enrollment.invited_date,
-                                        session,
-                                    })
-                                    : formatWhatsAppInviteMessage({
-                                        courseName: courseLabel,
-                                        dates: enrollment.invited_dates?.length
-                                            ? enrollment.invited_dates
-                                            : enrollment.invited_date ? [enrollment.invited_date] : [],
-                                        sessions: session ? [session] : null,
-                                        responseDays: enrollment.response_days,
-                                        isFollowUp: true,
-                                    });
-                                if (!waTemplateText) return;
-                                const templatedUrl = formatWhatsAppUrlWithText(rawPhone, waTemplateText);
-                                if (templatedUrl) {
-                                    e.preventDefault();
-                                    window.open(templatedUrl, '_blank', 'noopener,noreferrer');
-                                }
-                            };
-                            return (
-                                <>
-                                    {telUrl ? (
-                                        <a
-                                            href={telUrl}
-                                            onClick={e => {
-                                                e.stopPropagation();
-                                                // A computer has nothing to call with: the number is copied instead
-                                                if (copiesContact) {
-                                                    e.preventDefault();
-                                                    copyPhone(formatPhoneDisplay(rawPhone));
-                                                }
-                                            }}
-                                            onPointerDown={e => e.stopPropagation()}
-                                            onTouchStart={e => e.stopPropagation()}
-                                            className={`card-phone hit-area flex items-center gap-1 min-w-0 h-5 font-medium tabular-nums hover:underline transition-colors mr-0.5 @max-2xs:mr-0 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
-                                            title={copiesContact ? 'Click to copy the number' : 'Click to call'}
-                                        >
-                                            <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                            <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
-                                        </a>
-                                    ) : (
-                                        <span className="card-phone flex items-center gap-1 min-w-0 h-5 tabular-nums text-primary mr-0.5 @max-2xs:mr-0" title={rawPhone}>
-                                            <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
-                                            <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
-                                        </span>
-                                    )}
-                                    {baseWaUrl && (
-                                        <CustomTooltip content={hasWaTemplate ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
+                        {/* Row 3: Contacts & stage date; in a wide card they close row 2 and the date is next to the name */}
+                        <div className={`card-contact ${wide ? '' : 'mt-1 lg:mt-0.5'} flex flex-wrap items-center gap-x-1 gap-y-0.5 text-xs min-w-0`}>
+                            {enrollment.students?.phone && (() => {
+                                const rawPhone = enrollment.students.phone;
+                                const baseWaUrl = formatPhoneForWhatsApp(rawPhone);
+                                const hasWaTemplate = status === 'confirmed' || status === 'invited';
+                                const telUrl = formatPhoneForCall(rawPhone);
+                                const handleWhatsAppClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+                                    e.stopPropagation();
+                                    if (!hasWaTemplate) return;
+                                    const waTemplateText = status === 'confirmed'
+                                        ? formatWhatsAppReminderMessage({
+                                            courseName: courseLabel,
+                                            date: enrollment.confirmed_date || enrollment.invited_date,
+                                            session,
+                                        })
+                                        : formatWhatsAppInviteMessage({
+                                            courseName: courseLabel,
+                                            dates: enrollment.invited_dates?.length
+                                                ? enrollment.invited_dates
+                                                : enrollment.invited_date ? [enrollment.invited_date] : [],
+                                            sessions: session ? [session] : null,
+                                            responseDays: enrollment.response_days,
+                                            isFollowUp: true,
+                                        });
+                                    if (!waTemplateText) return;
+                                    const templatedUrl = formatWhatsAppUrlWithText(rawPhone, waTemplateText);
+                                    if (templatedUrl) {
+                                        e.preventDefault();
+                                        window.open(templatedUrl, '_blank', 'noopener,noreferrer');
+                                    }
+                                };
+                                return (
+                                    <>
+                                        {telUrl ? (
                                             <a
-                                                href={baseWaUrl}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                onClick={handleWhatsAppClick}
+                                                href={telUrl}
+                                                onClick={e => {
+                                                    e.stopPropagation();
+                                                    // A computer has nothing to call with: the number is copied instead
+                                                    if (copiesContact) {
+                                                        e.preventDefault();
+                                                        copyPhone(formatPhoneDisplay(rawPhone));
+                                                    }
+                                                }}
                                                 onPointerDown={e => e.stopPropagation()}
                                                 onTouchStart={e => e.stopPropagation()}
-                                                className={`${contactBtn} text-status-confirmed hover:bg-emerald-500/15`}
-                                                aria-label="Chat on WhatsApp"
+                                                className={`card-phone hit-area flex items-center gap-1 min-w-0 h-5 font-medium tabular-nums hover:underline transition-colors mr-0.5 @max-2xs:mr-0 ${phoneCopied ? 'text-status-confirmed' : 'text-primary hover:text-blue-600 dark:hover:text-blue-400'}`}
+                                                title={copiesContact ? 'Click to copy the number' : 'Click to call'}
                                             >
-                                                <MessageSquare size={12.5} />
+                                                <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
+                                                <span className="truncate" aria-live="polite">{phoneCopied ? 'Copied' : formatPhoneDisplay(rawPhone)}</span>
                                             </a>
-                                        </CustomTooltip>
-                                    )}
-                                </>
-                            );
-                        })()}
+                                        ) : (
+                                            <span className="card-phone flex items-center gap-1 min-w-0 h-5 tabular-nums text-primary mr-0.5 @max-2xs:mr-0" title={rawPhone}>
+                                                <Phone size={11} className={`shrink-0 text-primary/50 ${narrowHidden}`} />
+                                                <span className="truncate">{formatPhoneDisplay(rawPhone)}</span>
+                                            </span>
+                                        )}
+                                        {baseWaUrl && (
+                                            <CustomTooltip content={hasWaTemplate ? `WhatsApp with ${status === 'confirmed' ? 'reminder' : 'follow-up'} message` : 'Chat on WhatsApp'}>
+                                                <a
+                                                    href={baseWaUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    onClick={handleWhatsAppClick}
+                                                    onPointerDown={e => e.stopPropagation()}
+                                                    onTouchStart={e => e.stopPropagation()}
+                                                    className={`${contactBtn} text-status-confirmed hover:bg-emerald-500/15`}
+                                                    aria-label="Chat on WhatsApp"
+                                                >
+                                                    <MessageSquare size={12.5} />
+                                                </a>
+                                            </CustomTooltip>
+                                        )}
+                                    </>
+                                );
+                            })()}
 
-                        {enrollment.students?.email && (
-                            <CustomTooltip content={emailCopied ? 'Copied!' : copiesContact ? `${enrollment.students.email} (click to copy)` : enrollment.students.email}>
-                                <a
-                                    href={`mailto:${enrollment.students.email}`}
-                                    onClick={e => {
-                                        e.stopPropagation();
-                                        if (copiesContact) {
-                                            e.preventDefault();
-                                            copyEmail(enrollment.students!.email!);
-                                        }
-                                    }}
-                                    onPointerDown={e => e.stopPropagation()}
-                                    onTouchStart={e => e.stopPropagation()}
-                                    className={`${contactBtn} ${emailCopied ? 'text-status-confirmed bg-success/10' : 'text-primary/60 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-primary/8'}`}
-                                    aria-label={copiesContact ? `Copy email ${enrollment.students.email}` : `Send email to ${enrollment.students.email}`}
-                                >
-                                    {emailCopied ? <Check size={12.5} strokeWidth={2.5} /> : <Mail size={12.5} />}
-                                </a>
-                            </CustomTooltip>
-                        )}
+                            {enrollment.students?.email && (
+                                <CustomTooltip content={emailCopied ? 'Copied!' : copiesContact ? `${enrollment.students.email} (click to copy)` : enrollment.students.email}>
+                                    <a
+                                        href={`mailto:${enrollment.students.email}`}
+                                        onClick={e => {
+                                            e.stopPropagation();
+                                            if (copiesContact) {
+                                                e.preventDefault();
+                                                copyEmail(enrollment.students!.email!);
+                                            }
+                                        }}
+                                        onPointerDown={e => e.stopPropagation()}
+                                        onTouchStart={e => e.stopPropagation()}
+                                        className={`${contactBtn} ${emailCopied ? 'text-status-confirmed bg-success/10' : 'text-primary/60 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-primary/8'}`}
+                                        aria-label={copiesContact ? `Copy email ${enrollment.students.email}` : `Send email to ${enrollment.students.email}`}
+                                    >
+                                        {emailCopied ? <Check size={12.5} strokeWidth={2.5} /> : <Mail size={12.5} />}
+                                    </a>
+                                </CustomTooltip>
+                            )}
 
-                        {/* Stage date — the most relevant date for the current status; all dates in the tooltip */}
-                        <CustomTooltip content={dateTooltip}>
-                            <span className="card-info ml-auto pl-1 text-[11px] text-muted whitespace-nowrap tabular-nums shrink-0 flex items-center gap-1">
-                                {stageDate}
-                            </span>
-                        </CustomTooltip>
+                            {!wide && dateLabel}
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1284,6 +1296,7 @@ const sameCardData = (prev: EnrollmentCardProps, next: EnrollmentCardProps) =>
     prev.eligibility === next.eligibility &&
     prev.onOpenApprovals === next.onOpenApprovals &&
     prev.session === next.session &&
+    prev.wide === next.wide &&
     (prev.studentFlags?.length || 0) === (next.studentFlags?.length || 0) &&
     (prev.completedCourses?.length || 0) === (next.completedCourses?.length || 0);
 

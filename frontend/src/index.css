@@ -343,7 +343,7 @@ textarea:focus-visible {
     padding: 0.25rem !important;
     gap: 0.25rem !important;
 }
-.density-compact .status-column-cards > * + * {
+.density-compact .status-column-cards:not(.grid) > * + * {
     margin-top: 0.25rem !important;
 }
 

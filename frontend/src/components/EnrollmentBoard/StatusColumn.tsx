@@ -17,6 +17,7 @@ import { daysBetween, todayISO } from '../../lib/dateUtils';
 import { normalizeEmail } from '../../lib/emailOptOut';
 import type { InviteFilter } from '../../lib/inviteDeadline';
 import type { SortOrder } from './boardSort';
+import { cardLayout } from './cardLayout';
 import { computeColumnGroups, pickTopN, type ColumnGroup } from './boardFilters';
 import { pluralize } from '../../lib/plural';
 
@@ -45,7 +46,11 @@ const lineBtnTone = (on: boolean) => (on
 
 type VirtualRow =
     | { kind: 'header'; key: string; group: ColumnGroup }
-    | { kind: 'card'; key: string; enrollment: EnrollmentRow };
+    | { kind: 'card'; key: string; enrollment: EnrollmentRow }
+    /** Cards side by side in a wide column */
+    | { kind: 'pair'; key: string; enrollments: EnrollmentRow[] };
+
+const PAIR_GRID = 'grid grid-cols-2 gap-1.5 items-start';
 
 /**
  * Isolated virtualized body so scroll ticks from `@tanstack/react-virtual` never re-render
@@ -54,6 +59,7 @@ type VirtualRow =
 function StatusColumnVirtualList({
     status,
     virtualRows,
+    wide,
     scrollContainerRef,
     renderGroupHeader,
     renderCard,
@@ -61,6 +67,7 @@ function StatusColumnVirtualList({
 }: {
     status: string;
     virtualRows: VirtualRow[];
+    wide: boolean;
     scrollContainerRef: React.RefObject<HTMLDivElement | null>;
     renderGroupHeader: (group: ColumnGroup) => React.ReactNode;
     renderCard: (enrollment: EnrollmentRow) => React.ReactNode;
@@ -72,17 +79,17 @@ function StatusColumnVirtualList({
     const rowVirtualizer = useVirtualizer({
         count: virtualRows.length,
         getScrollElement: () => scrollContainerRef.current,
-        estimateSize: (index) => (virtualRows[index]?.kind === 'header' ? (isCompact ? 28 : 34) : (isCompact ? 68 : 96)),
+        estimateSize: (index) => (virtualRows[index]?.kind === 'header' ? (isCompact ? 28 : 34) : (isCompact ? 68 : wide ? 62 : 86)),
         getItemKey: (index) => virtualRows[index]?.key ?? index,
         measureElement: safeMeasureElement,
         overscan: 4,
-        gap: isCompact ? 4 : 8,
+        gap: isCompact ? 4 : 6,
     });
 
-    // Re-measure cached item heights whenever comfortable/compact density changes
+    // Re-measure cached item heights whenever the density or the card layout changes
     useEffect(() => {
         rowVirtualizer.measure();
-    }, [isCompact, rowVirtualizer]);
+    }, [isCompact, wide, rowVirtualizer]);
 
     const vItems = rowVirtualizer.getVirtualItems();
     if (vItems.length === 0) {
@@ -110,7 +117,11 @@ function StatusColumnVirtualList({
                             transform: `translateY(${virtualItem.start}px)`,
                         }}
                     >
-                        {row.kind === 'header' ? renderGroupHeader(row.group) : renderCard(row.enrollment)}
+                        {row.kind === 'header'
+                            ? renderGroupHeader(row.group)
+                            : row.kind === 'pair'
+                                ? <div className={PAIR_GRID}>{row.enrollments.map(renderCard)}</div>
+                                : renderCard(row.enrollment)}
                     </div>
                 );
             })}
@@ -337,6 +348,22 @@ const StatusColumn = function StatusColumn({
     useLayoutEffect(() => {
         if (refiltered) setCardsFilters(filters);
     }, [refiltered, filters]);
+    const [{ perRow, wide }, setLayout] = useState(() => cardLayout(0));
+    useLayoutEffect(() => {
+        const node = scrollContainerRef.current;
+        if (!node || collapsed) return;
+        const measure = () => {
+            // 0 while the board's tab is hidden: the layout stays as it was
+            if (node.offsetWidth === 0) return;
+            const next = cardLayout(node.offsetWidth);
+            setLayout(prev => (prev.perRow === next.perRow && prev.wide === next.wide ? prev : next));
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, [collapsed]);
     const cardsRef = useCallback((node: HTMLDivElement | null) => {
         scrollContainerRef.current = node;
         animateCards(node);
@@ -396,16 +423,27 @@ const StatusColumn = function StatusColumn({
 
     const virtualRows = useMemo<VirtualRow[]>(() => {
         if (!virtualized) return [];
-        if (!groups) return items.map(enrollment => ({ kind: 'card', key: enrollment.id, enrollment }));
         const rows: VirtualRow[] = [];
+        const addCards = (cards: EnrollmentRow[], prefix: string) => {
+            if (perRow === 1) {
+                for (const enrollment of cards) rows.push({ kind: 'card', key: enrollment.id, enrollment });
+                return;
+            }
+            // Keyed by place, so a card that leaves does not mount every row after it anew
+            for (let i = 0; i < cards.length; i += perRow) {
+                rows.push({ kind: 'pair', key: `row:${prefix}:${i}`, enrollments: cards.slice(i, i + perRow) });
+            }
+        };
+        if (!groups) {
+            addCards(items, 'all');
+            return rows;
+        }
         for (const group of groups) {
             rows.push({ kind: 'header', key: `hdr:${group.key}`, group });
-            for (const enrollment of group.items) {
-                rows.push({ kind: 'card', key: enrollment.id, enrollment });
-            }
+            addCards(group.items, group.key);
         }
         return rows;
-    }, [virtualized, groups, items]);
+    }, [virtualized, groups, items, perRow]);
 
     const { allSelected, someSelected, priorityCount, uniquePerCourse, singleCourse } = useMemo(() => {
         if (items.length === 0) {
@@ -507,6 +545,7 @@ const StatusColumn = function StatusColumn({
                 session={sessionForEnrollment(enrollment, sessions)}
                 dropIn={!refiltered && !virtualized}
                 virtualized={virtualized}
+                wide={wide}
             />
         );
     };
@@ -664,9 +703,11 @@ const StatusColumn = function StatusColumn({
             const visibleInGroup = group.items.slice(0, budget);
             budget -= visibleInGroup.length;
             nodes.push(
-                <div key={group.key} className="space-y-1.5">
+                <div key={group.key} className="space-y-1.5 col-span-full">
                     {renderGroupHeader(group)}
-                    {visibleInGroup.map(renderCard)}
+                    {perRow === 1
+                        ? visibleInGroup.map(renderCard)
+                        : <div className={PAIR_GRID}>{visibleInGroup.map(renderCard)}</div>}
                 </div>
             );
         }
@@ -679,6 +720,7 @@ const StatusColumn = function StatusColumn({
                 <StatusColumnVirtualList
                     status={status}
                     virtualRows={virtualRows}
+                    wide={wide}
                     scrollContainerRef={scrollContainerRef}
                     renderGroupHeader={renderGroupHeader}
                     renderCard={renderCard}
@@ -948,7 +990,7 @@ const StatusColumn = function StatusColumn({
             <div className="flex-1 min-h-0 relative" style={{ minHeight: 0 }}>
                 <div
                     ref={cardsRef}
-                    className={`status-column-cards p-2 overflow-y-auto space-y-2 overscroll-y-contain touch-pan-y ${hasSelection ? 'pb-24' : ''}`}
+                    className={`status-column-cards p-2 overflow-y-auto ${perRow === 1 || items.length === 0 || virtualized ? 'space-y-1.5' : `${PAIR_GRID} content-start`} overscroll-y-contain touch-pan-y ${hasSelection ? 'pb-24' : ''}`}
                     style={{ height: '100%' }}
                     onScroll={handleScroll}
                 >
@@ -969,7 +1011,7 @@ const StatusColumn = function StatusColumn({
                     {renderCardsList()}
                     {/* Sentinel for IntersectionObserver lazy load (short non-virtualized columns) */}
                     {!virtualized && visibleCount < items.length && (
-                        <div ref={sentinelRef} className="py-3 flex items-center justify-center">
+                        <div ref={sentinelRef} className="col-span-full py-3 flex items-center justify-center">
                             <div className="flex gap-1">
                                 <div className="w-1.5 h-1.5 rounded-full bg-brand-400/50" />
                                 <div className="w-1.5 h-1.5 rounded-full bg-brand-400/50" />

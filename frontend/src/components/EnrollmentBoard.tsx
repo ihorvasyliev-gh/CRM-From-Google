@@ -865,6 +865,14 @@ export default function EnrollmentBoard({
     const boardContainerRef = useRef<HTMLDivElement | null>(null);
     // The columns are there only while something matches: listeners on them follow that
     const hasCards = filteredEnrollments.length > 0;
+    // A stage nobody is in, whatever the filters: its column leaves its width to the others.
+    // Not decided by the filters, so the columns stay put while someone clicks through courses.
+    const emptyStages = useMemo(() => {
+        const empty = new Set<EnrollmentStatus>(PIPELINE_STATUSES);
+        if (!enrollmentsHook.complete) return new Set<EnrollmentStatus>();
+        for (const e of enrollments) empty.delete(e.status as EnrollmentStatus);
+        return empty.size < PIPELINE_STATUSES.length ? empty : new Set<EnrollmentStatus>();
+    }, [enrollments, enrollmentsHook.complete]);
     // The first load: nothing is known yet, which is not "No enrollments found"
     const firstLoad = enrollments.length === 0 && !enrollmentsHook.complete;
 
@@ -1117,7 +1125,9 @@ export default function EnrollmentBoard({
                                     className={`relative min-h-0 flex flex-col snap-center md:snap-align-none ${
                                         isCollapsed
                                             ? 'w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:w-11'
-                                            : 'w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 xl:flex-1 xl:min-w-0 xl:w-auto xl:shrink'
+                                            : `w-[calc(100vw-2.5rem)] sm:w-[350px] md:w-[360px] shrink-0 ${
+                                                emptyStages.has(status) ? 'xl:w-[180px]' : 'xl:flex-1 xl:min-w-0 xl:w-auto xl:shrink'
+                                            }`
                                     }`}
                                 >
                                     <span

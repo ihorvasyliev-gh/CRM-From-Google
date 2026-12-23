@@ -74,6 +74,20 @@ describe('StatusColumn: Shift+click', () => {
     });
 });
 
+describe('StatusColumn: a wide column', () => {
+    it('puts cards two in a row, in reading order', () => {
+        const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(820);
+        const { selectMany, card } = setup();
+        const list = card(1).closest('.status-column-cards')!;
+        expect(list).toHaveClass('grid', 'grid-cols-2');
+
+        fireEvent.click(card(2));
+        fireEvent.click(card(4), { shiftKey: true });
+        expect(selectMany).toHaveBeenCalledWith(['e-2', 'e-3', 'e-4']);
+        width.mockRestore();
+    });
+});
+
 describe('StatusColumn: a changed row', () => {
     it('shows a student\'s new phone number as soon as the row changes', () => {
         const props = {

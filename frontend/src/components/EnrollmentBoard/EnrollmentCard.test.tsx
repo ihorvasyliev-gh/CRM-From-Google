@@ -495,6 +495,23 @@ describe('EnrollmentCard Component', () => {
         expect(mockOnMoveStatus).toHaveBeenCalledWith('enrollment-1', 'confirmed', 'confirmed');
     });
 
+    it('puts contacts next to the course and the date next to the name in a wide card', () => {
+        const props = { ...defaultProps, completedCourses: [{ id: 'c1', name: 'Safe Pass' }] };
+        const { container, rerender } = render(<EnrollmentCard {...props} />);
+        const row = (cls: string) => container.querySelector(cls) as HTMLElement;
+        expect(row('.card-contact')).toContainElement(row('.card-info'));
+
+        rerender(<EnrollmentCard {...props} wide />);
+        expect(row('.card-row-top')).toContainElement(row('.card-info'));
+        expect(row('.card-row-top')).toContainElement(screen.getByTitle(/Completed 1 course/));
+        expect(row('.card-meta').parentElement).toContainElement(row('.card-contact'));
+        // Nothing is left out
+        expect(screen.getByText('First Aid Course (English)')).toBeInTheDocument();
+        expect(screen.getByText('087 123 4567')).toBeInTheDocument();
+        expect(screen.getByText('#3')).toBeInTheDocument();
+        expect(screen.getByText('Needs morning session')).toBeInTheDocument();
+    });
+
     it('keeps actions in-flow, places queue badge below the avatar, and renders notes full-width without single-line truncation', () => {
         const { container } = render(
             <EnrollmentCard
